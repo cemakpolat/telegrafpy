@@ -2,11 +2,15 @@
 
 `python agent.py --version` shows the version that is running.
 
-## Unreleased
+## 1.1.1 (2026-12-25)
+
+If a URL in your configuration contains a login or token, update, and then change that password or
+token: earlier versions could write it to the log, and some inputs to the database.
 
 ### Fixed
 - Logs and error messages no longer show logins and tokens that are part of a URL, such as
-  `http://user:password@host` or `?token=...`. Older log files may still contain them.
+  `http://user:password@host`, `?token=...` or the end of a Slack, Discord or Telegram webhook.
+  Older log files may still contain them.
 - The HTTP API, WebSocket, Jenkins, CoAP and certificate inputs no longer store them in the database
   as part of the tag `url`, `uri` or `source`. If your URL contains a login or token, its values
   continue in a new series, with `***` in the tag: adjust dashboards that filter by it. Older values
