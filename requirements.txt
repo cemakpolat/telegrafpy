@@ -27,7 +27,7 @@ botocore>=1.29.0
 prometheus-client>=0.15.0
 
 # Container support
-docker>=6.0.0
+docker>=7.2.0
 
 # Network protocols
 pysnmp>=4.4.12
