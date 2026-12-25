@@ -543,17 +543,16 @@ timeout = 30.0         # Adjust based on output latency
 circuit_breaker = true # Enable fault tolerance
 retry_attempts = 3     # Retry failed operations
 metric_buffer_limit = 10000 # Undelivered metrics kept per output (default)
-# undelivered_path = "/var/lib/telegrafpy/data/undelivered" # Keep them while the agent is stopped
+# undelivered_path = "/var/lib/telegrafpy/data/undelivered" # Also keep them on disk
 ```
 
 When a server is down, its output keeps the metrics in memory and sends them, oldest first, once the server is back. Beyond `metric_buffer_limit` the oldest are dropped. Data that the server refuses as invalid is logged and skipped.
 
-When the agent stops, it tries once more to send what is waiting. The rest is lost unless you set `undelivered_path`: then it is saved there, one readable file per output, and sent first after the next start.
+When the agent stops, it tries once more to send what is waiting. The rest is lost unless you set `undelivered_path`: then it is saved there, one readable file per output, and sent first after the next start. During an outage the file is also updated at most every 10 seconds.
 
 - Give every agent its own folder. In Docker and Kubernetes it must be on a volume.
-- A crash or power failure still loses what was waiting in memory.
+- A crash or power failure loses what came in since the last save, metrics still in the `[buffer]`, and what the S3, cloud storage and Slack outputs were collecting for their next upload.
 - If the agent crashes while it sends saved metrics, some of them are sent twice.
-- The S3, cloud storage and Slack outputs collect metrics before an upload. Those are not saved if the last upload fails.
 
 ## 🔧 Troubleshooting
 

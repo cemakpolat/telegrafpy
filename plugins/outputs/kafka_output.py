@@ -48,6 +48,7 @@ class KafkaOutputPlugin(OutputPlugin):
             linger_ms=linger_ms,
             compression_type=compression_type,
             request_timeout_ms=30000,
+            bootstrap_timeout_ms=10000,
             **kafka_security(username, password, sasl_mechanism, tls=tls, tls_ca_cert=tls_ca_cert,
                              tls_cert=tls_cert, tls_key=tls_key, tls_insecure=tls_insecure),
         )
@@ -55,10 +56,14 @@ class KafkaOutputPlugin(OutputPlugin):
             self._connect()
         except Exception as e:
             # write() tries again, so a broker that is down at startup is picked up later
-            logging.error(f"Failed to connect to Kafka at {bootstrap_servers}: {e}")
+            logging.error(f"{e}, will retry")
 
     def _connect(self):
-        self.producer = KafkaProducer(**self.producer_config)
+        try:
+            self.producer = KafkaProducer(**self.producer_config)
+        except Exception as e:
+            raise KafkaError(f"No connection to Kafka at {self.bootstrap_servers}: {str(e) or repr(e)}; "
+                             f"warnings of kafka.net in the log say why") from e
         logging.info(f"Kafka producer initialized for topic: {self.topic}")
 
     def _serialize_metric(self, metric_data):

@@ -88,9 +88,7 @@ class S3OutputPlugin(OutputPlugin):
     def _serialize_metric(self, metric: Metric) -> str:
         """Serialize metric to JSON with proper datetime handling"""
         def json_serializer(obj):
-            if isinstance(obj, datetime):
-                return obj.isoformat()
-            raise TypeError(f"Object of type {type(obj)} is not JSON serializable")
+            return obj.isoformat() if isinstance(obj, datetime) else str(obj)
 
         metric_data = {
             "name": metric.name,
@@ -152,12 +150,15 @@ class S3OutputPlugin(OutputPlugin):
             self.metric_buffer = self.metric_buffer[self.batch_size:]
             self._upload_batch(batch)
 
+    def flush(self):
+        """Send what is collected. If that fails it raises, and the metrics stay in metric_buffer"""
+        if self.metric_buffer:
+            self._upload_batch(self.metric_buffer)
+            self.metric_buffer = []
+
     def close(self):
         """Flush remaining metrics and cleanup"""
-        batch, self.metric_buffer = self.metric_buffer, []
-        if batch:
-            logger.info(f"Flushing {len(batch)} remaining metrics to S3")
-            try:
-                self._upload_batch(batch)
-            except Exception as e:
-                logger.error(f"{len(batch)} metrics lost: {e}")
+        try:
+            self.flush()
+        except Exception as e:
+            logger.error(f"{len(self.metric_buffer)} metrics lost: {e}")

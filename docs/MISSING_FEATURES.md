@@ -15,7 +15,7 @@ What TelegrafPy has today and what is still missing. Last checked against the co
 | Secrets | Environment variables, encrypted file, HashiCorp Vault, AWS Secrets Manager |
 | Filters | By metric name, tag, field and name prefix, for every plugin |
 
-The cloud plugins and AI agents have not been tested against the real services.
+S3, Azure Blob Storage and Google Cloud Storage were tested against local stand-ins. The cloud plugins and AI agents have not been tested against the real services.
 
 ## What is missing
 
@@ -33,7 +33,7 @@ PostgreSQL and MySQL are read with your own SQL queries; there are no ready-made
 
 | Function | Today |
 |----------|-------|
-| Metrics kept after a crash | Undelivered metrics survive a normal stop if `undelivered_path` is set, but not a crash |
+| Metrics kept after a crash | With `undelivered_path`, undelivered metrics survive a crash except for the last seconds. Metrics not yet handed to an output are lost |
 | Remote control | The web API is read-only. Change the configuration file instead |
 | Encryption settings | AMQP, Kafka, MQTT, Redis, TimescaleDB and VictoriaMetrics have the common `tls` settings. Other plugins have their own or none |
 | OAuth2 logins | Not available |

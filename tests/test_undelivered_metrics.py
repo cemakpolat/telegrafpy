@@ -453,3 +453,70 @@ def test_removed_output_and_unusable_files(tmp_path, caplog):
     file.write_text("")
     managed(nothing, Server(), undelivered_path=str(file))  # a file instead of a folder
     assert "undelivered_path" in caplog.text and "cannot be used" in caplog.text
+
+
+def test_undelivered_metrics_are_saved_during_the_outage(tmp_path):
+    """So that a crash, where nothing gets to save them, loses only the last seconds"""
+    def saved():
+        return [json.loads(line)[2]["n"] for file in tmp_path.iterdir() for line in file.read_text().splitlines()]
+    server = Server(ConnectionError("down"))
+
+    async def scenario(manager, name):
+        await manager.write_metrics(series(1))
+        assert saved() == [1]
+        await manager.write_metrics(series(2))
+        assert saved() == [1]  # not at every write
+        manager.SAVE_INTERVAL = 0
+        await manager.write_metrics(series(3))
+        assert saved() == [1, 2, 3]
+        server.error = None
+        await manager.write_metrics(series(4))
+        assert server.got == [1, 2, 3, 4] and not list(tmp_path.iterdir())
+    managed(scenario, server, retry_attempts=1, undelivered_path=str(tmp_path))
+
+
+class Collector(Server):
+    """Uploads three metrics at a time, like the S3 output"""
+
+    def __init__(self, error=None):
+        super().__init__(error)
+        self.metric_buffer = []
+
+    def write(self, metrics):
+        self.metric_buffer += metrics
+        if len(self.metric_buffer) >= 3:
+            self.flush()
+
+    def flush(self):
+        super().write(self.metric_buffer)
+        self.metric_buffer = []
+
+
+def test_collected_metrics_are_not_lost_when_the_output_closes(tmp_path):
+    async def collect(manager, name):
+        await manager.write_metrics(series(1, 2))
+    working, down = Collector(), Collector(ConnectionError("down"))
+    managed(collect, working, undelivered_path=str(tmp_path))
+    assert working.got == [1, 2] and not list(tmp_path.iterdir())
+    managed(collect, down, undelivered_path=str(tmp_path))
+    assert down.metric_buffer == []  # taken over, so that its close() does not send them as well
+
+    async def restart(manager, name):
+        await manager.write_metrics(series(3))
+    after = Collector()
+    managed(restart, after, undelivered_path=str(tmp_path))
+    assert after.got == [1, 2, 3] and not list(tmp_path.iterdir())
+
+
+def test_collected_metrics_go_to_the_replacement():
+    old, new = Collector(ConnectionError("down")), Collector()
+
+    async def scenario(manager, name):
+        await manager.write_metrics(series(1, 2))
+
+        async def swap():
+            return new
+        await manager.replace_output(name, swap)
+        await manager.write_metrics(series(3))
+    managed(scenario, old)
+    assert new.got == [1, 2, 3]

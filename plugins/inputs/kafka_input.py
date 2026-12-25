@@ -52,12 +52,14 @@ class KafkaInputPlugin(InputPlugin):
                 enable_auto_commit=True,
                 session_timeout_ms=self.session_timeout_ms,
                 heartbeat_interval_ms=self.heartbeat_interval_ms,
+                bootstrap_timeout_ms=10000,
                 **self.security
             )
             logging.info(f"Kafka consumer initialized for topic: {self.topic}")
         except Exception as e:
             self.consumer = None
-            raise ReadError(f"No connection to Kafka at {self.bootstrap_servers}: {str(e) or repr(e)}") from e
+            raise ReadError(f"No connection to Kafka at {self.bootstrap_servers}: {str(e) or repr(e)}; "
+                            f"warnings of kafka.net in the log say why") from e
 
     def _deserialize_value(self, value):
         try:

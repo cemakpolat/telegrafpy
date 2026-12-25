@@ -344,12 +344,15 @@ class CloudStorageOutput(OutputPlugin):
             total_written += self._write_batch(batch)
         return total_written
 
+    def flush(self):
+        """Send what is collected. If that fails it raises, and the metrics stay in metric_buffer"""
+        if self.metric_buffer:
+            self._write_batch(self.metric_buffer)
+            self.metric_buffer = []
+
     def close(self):
         """Flush remaining metrics."""
-        batch, self.metric_buffer = self.metric_buffer, []
-        if batch and self.client:
-            logger.info(f"Flushing {len(batch)} remaining metrics to cloud storage")
-            try:
-                self._write_batch(batch)
-            except Exception as e:
-                logger.error(f"{len(batch)} metrics lost: {e}")
+        try:
+            self.flush()
+        except Exception as e:
+            logger.error(f"{len(self.metric_buffer)} metrics lost: {e}")

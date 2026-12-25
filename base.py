@@ -67,7 +67,10 @@ class OutputPlugin(ABC):
     def write(self, metrics: List[Metric]):
         """Deliver metrics, or raise. The output manager then tries again and keeps the
         metrics meanwhile, so a plugin must not keep them as well. Data that the server
-        refuses for good is logged and skipped instead: it would block all later data."""
+        refuses for good is logged and skipped instead: it would block all later data.
+
+        A plugin that collects metrics for larger uploads keeps them in self.metric_buffer
+        and has a flush() that sends them, or raises and leaves them there."""
 
 
 def write_in_batches(metrics: List[Metric], size: int, send, attempts: int = 1,

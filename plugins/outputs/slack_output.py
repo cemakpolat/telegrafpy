@@ -147,14 +147,17 @@ class SlackOutputPlugin(OutputPlugin):
             except WriteError as e:
                 raise WriteError(str(e), batch) from e
 
+    def flush(self):
+        """Send what is collected. If that fails it raises, and the metrics stay in metric_buffer"""
+        if self.metric_buffer:
+            self._send_with_retry(self._format_metrics_message(self.metric_buffer))
+            self.metric_buffer = []
+
     def close(self):
         """Flush remaining metrics and cleanup"""
-        batch, self.metric_buffer = self.metric_buffer, []
         try:
-            if batch:
-                logger.info(f"Flushing {len(batch)} remaining metrics to Slack")
-                self._send_with_retry(self._format_metrics_message(batch))
+            self.flush()
         except Exception as e:
-            logger.error(f"{len(batch)} metrics lost: {e}")
+            logger.error(f"{len(self.metric_buffer)} metrics lost: {e}")
         finally:
             self.session.close()

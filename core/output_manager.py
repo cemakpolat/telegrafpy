@@ -130,6 +130,7 @@ class OutputSlot:
     backlog: list = field(default_factory=list)
     sending: list = field(default_factory=list)  # taken from the backlog by the running write
     saved: bool = False  # there is a file with undelivered metrics
+    saved_at: float = float("-inf")  # time.monotonic() of the last attempt to save
     tasks: set = field(default_factory=set)
 
 
@@ -138,6 +139,8 @@ class AsyncOutputManager:
 
     # Upper bound for one write made of several queued batches
     MAX_MERGED_METRICS = 5000
+    # Seconds between two saves to undelivered_path while an output is down
+    SAVE_INTERVAL = 10.0
 
     def __init__(self,
                  outputs: List[OutputPlugin],
@@ -197,6 +200,7 @@ class AsyncOutputManager:
         self._slots.remove(slot)
         if slot.tasks:
             await asyncio.wait(slot.tasks, timeout=self.output_timeout)
+        await self._flush_output(slot)
         slot.executor.shutdown(wait=False, cancel_futures=True)
         if not self._save(slot):
             logging.error(f"Output {name} removed with {len(slot.backlog)} undelivered metrics")
@@ -209,6 +213,7 @@ class AsyncOutputManager:
         If swap() returns None the output is dropped."""
         slot = next(s for s in self._slots if s.name == name)
         async with slot.lock:  # held by a running write until it ends or times out
+            await self._flush_output(slot)
             slot.output = await swap()
             slot.executor.shutdown(wait=False, cancel_futures=True)
             slot.executor = self._new_executor(name)  # a hung write may own the old thread
@@ -316,6 +321,26 @@ class AsyncOutputManager:
             self._save(slot)  # everything arrived: remove the file
         return failure
 
+    async def _flush_output(self, slot: OutputSlot):
+        """Before an output is closed: let it send what it has collected for a larger
+        upload, and take over what it cannot send"""
+        if not getattr(slot.output, "metric_buffer", None) or not hasattr(slot.output, "flush"):
+            return
+        error = "earlier metrics are still waiting"
+        if not slot.backlog:
+            try:
+                await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(slot.executor, slot.output.flush),
+                                       min(self.output_timeout, 10.0))
+                return
+            except asyncio.TimeoutError:
+                error = "timed out"
+            except Exception as e:
+                error = str(e) or repr(e)
+        collected, slot.output.metric_buffer = slot.output.metric_buffer, []
+        logging.error(f"Output {slot.name} could not send {len(collected)} collected metrics: {error}")
+        slot.backlog[:0] = collected  # they are older than what waits
+        self._keep(slot, [])
+
     def _file(self, slot: OutputSlot) -> Path:
         return self.undelivered_path / f"{quote(slot.name, safe='')}.jsonl"
 
@@ -335,7 +360,7 @@ class AsyncOutputManager:
             except OSError as e:
                 logging.error(f"Output {slot.name}: cannot rename {self._file(slot)}: {e}")
             return
-        slot.saved = True
+        slot.saved, slot.saved_at = True, time.monotonic()
         logging.info(f"Output {slot.name}: {len(metrics)} undelivered metrics loaded, they are sent first")
         self._keep(slot, metrics)
 
@@ -345,7 +370,7 @@ class AsyncOutputManager:
         waiting = slot.sending + slot.backlog + [m for batch, _ in slot.pending for m in batch]
         if not self.undelivered_path:
             return not waiting
-        path = self._file(slot)
+        path, slot.saved_at = self._file(slot), time.monotonic()
         try:
             if waiting:
                 new = path.with_suffix(".tmp")  # never leave half a file behind
@@ -377,7 +402,6 @@ class AsyncOutputManager:
 
     def _keep(self, slot: OutputSlot, metrics: List[Metric]):
         """Keep metrics for an output that is down, dropping the oldest beyond the limit"""
-        # ponytail: in memory until the agent stops, so a crash loses them even with undelivered_path
         slot.backlog.extend(metrics)
         excess = len(slot.backlog) - self.metric_buffer_limit
         stats = self.output_stats.get(slot.name)
@@ -388,6 +412,10 @@ class AsyncOutputManager:
                     logging.error(f"Output {slot.name} is down and {self.metric_buffer_limit} metrics are waiting: "
                                   f"dropping the oldest from now on")
                 stats.metrics_dropped += excess
+        # ponytail: writes the whole file on the event loop (10000 metrics: some 50 ms);
+        # append to it from a thread if someone needs a much larger metric_buffer_limit
+        if self.undelivered_path and slot.backlog and time.monotonic() - slot.saved_at >= self.SAVE_INTERVAL:
+            self._save(slot)
 
     async def _write_to_output(self, slot: OutputSlot, metrics: List[Metric], attempts: int):
         """Write with timeout and retry. Returns (metrics to send again later, error)"""
@@ -550,12 +578,13 @@ class AsyncOutputManager:
                 await asyncio.wait_for(self._send_backlog(slot, attempts=1), min(self.output_timeout, 10.0))
             except asyncio.TimeoutError:
                 pass
+            await self._flush_output(slot)
             if not self._save(slot):
                 logging.error(f"Output {slot.name}: {len(slot.backlog)} metrics lost, not delivered before shutdown")
             elif slot.backlog:
                 logging.warning(f"Output {slot.name}: {len(slot.backlog)} undelivered metrics saved for the next start")
 
-        await asyncio.gather(*(last_try(s) for s in self._slots if s.backlog and s.output is not None))
+        await asyncio.gather(*(last_try(s) for s in self._slots if s.output is not None))
 
         # Callers await in-flight writes first; whatever is left is a hung write.
         # ponytail: a write that never returns still delays interpreter exit (pool
