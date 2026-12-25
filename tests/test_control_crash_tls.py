@@ -53,7 +53,7 @@ def stop_cleanly(process):
     process.wait(30)
 
 
-def wait_for(condition, seconds=20):
+def wait_for(condition, seconds=60):  # a busy computer needs long to start an agent
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         try:

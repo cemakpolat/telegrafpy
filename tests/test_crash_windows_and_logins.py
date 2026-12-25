@@ -2,10 +2,13 @@
 import asyncio
 import json
 import pickle
+import shutil
 import socket
 import ssl
+import tempfile
 import time
 from collections import defaultdict
+from pathlib import Path
 from urllib.parse import parse_qs
 
 import pytest
@@ -53,12 +56,18 @@ path = "out.jsonl"
 
     folder = tmp_path / "waiting" / "pipeline"
 
+    def saved():
+        """What an agent that starts now would restore. From a copy: load() may change the files"""
+        with tempfile.TemporaryDirectory() as copy:
+            state, metrics = PipelineJournal(shutil.copytree(folder, Path(copy) / "pipeline")).load()
+        for _, attributes in state.values():
+            for window in attributes.get("metrics_buffer", {}).values():
+                metrics += window
+        return {m.fields["value"] for m in metrics if m.name == "m"}
+
     def send_and_wait(*numbers):
-        """Until the last one is written down: in the current file, or in the checkpoint that replaced it"""
-        before = set(folder.glob("incoming-*"))
         send(*numbers)
-        wait_for(lambda: set(folder.glob("incoming-*")) != before
-                 or any(f'"value": {numbers[-1]}' in p.read_text() for p in before))
+        wait_for(lambda: saved() >= set(numbers))
     agent = run_agent(config)
     send(1, 2, 4)
     time.sleep(2.5)  # some of it in a checkpoint, ...
