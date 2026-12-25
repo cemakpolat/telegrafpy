@@ -61,7 +61,7 @@ class MonitoringAgent:
         self.event_bus = event_bus
         self.playbook_store = playbook_store
 
-        self._running = False
+        self._stop = threading.Event()
         self._thread: threading.Thread = None
         self._problems: Dict[str, _Problem] = {}  # key = plugin:anomaly_type
         self._silenced: dict = {}  # metric → expiry_ts  (populated via event)
@@ -74,7 +74,7 @@ class MonitoringAgent:
 
     def start(self) -> None:
         self._restore_open_incidents()
-        self._running = True
+        self._stop.clear()
         self._thread = threading.Thread(
             target=self._poll_loop,
             name="MonitoringAgent",
@@ -84,7 +84,7 @@ class MonitoringAgent:
         logger.info("MonitoringAgent started (interval=%ss)", self.config.poll_interval_secs)
 
     def stop(self) -> None:
-        self._running = False
+        self._stop.set()  # also ends the wait between two polls
         if self._thread:
             self._thread.join(timeout=10)
         logger.info("MonitoringAgent stopped")
@@ -102,12 +102,12 @@ class MonitoringAgent:
     # ── Poll loop ──────────────────────────────────────────────────────────────
 
     def _poll_loop(self) -> None:
-        while self._running:
+        while not self._stop.is_set():
             try:
                 self._tick()
             except Exception:
                 logger.exception("MonitoringAgent tick error")
-            time.sleep(self.config.poll_interval_secs)
+            self._stop.wait(self.config.poll_interval_secs)
 
     def _tick(self) -> None:
         snap = self.observer.snapshot()

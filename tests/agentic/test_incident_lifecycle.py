@@ -1,4 +1,5 @@
 """An incident lasts as long as its problem, and a lasting problem does not run up costs"""
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -167,3 +168,11 @@ def test_empty_keys_come_from_the_environment(monkeypatch):
     config = AgenticConfig.from_dict({"anthropic_api_key": "", "api_key": ""})
     assert (config.anthropic_api_key, config.api_key) == ("a", "b")
     assert AgenticConfig(anthropic_api_key="c").anthropic_api_key == "c"
+
+
+def test_stop_does_not_wait_for_the_next_poll(world):
+    world.monitor.start()
+    time.sleep(0.2)  # now it waits for the next poll, 30 s by default
+    started = time.monotonic()
+    world.monitor.stop()
+    assert time.monotonic() - started < 2 and not world.monitor._thread.is_alive()
