@@ -7,17 +7,48 @@ metadata:
     app.kubernetes.io/name: telegrafpy
     app.kubernetes.io/component: metrics-pipeline
 data:
-  agentic.toml: |
+  telegrafpy.toml: |
+    [global]
+    debug = false
+    log_level = "INFO"
+
+    [buffer]
+    max_size = 10000
+    batch_size = 100
+    flush_interval = 10.0
+
+    [inputs.cpu]
+    interval = 10
+    percpu = true
+    totalcpu = true
+    collect_cpu_time = false
+
+    [inputs.ram]
+    interval = 10
+
+    [inputs.disk]
+    interval = 30
+    mount_points = ["/", "/data"]
+
+    # InfluxDB 1.x API. InfluxDB 2.x serves it too, with the token as the password.
+    [outputs.influxdb]
+    host = "influxdb"
+    port = 8086
+    database = "metrics"
+    username = "telegrafpy"
+    password = "${secret:env:INFLUXDB_TOKEN}"
+
     [agentic]
     enabled = true
     model = "claude-sonnet-4-6"
     fast_model = "claude-haiku-4-5-20251001"
     # anthropic_api_key is injected from the Secret via env var ANTHROPIC_API_KEY
 
-    # Probes and Prometheus reach the API on the pod IP. Without an API key the
-    # /api/query and /api/gate endpoints stay disabled: set api_key_required = true
-    # and inject TELEGRAFPY_API_KEY from the Secret to approve gates over the API.
+    # Probes and Prometheus reach the API on the pod IP (/health and /metrics need no
+    # key). The key is injected from the Secret via env var TELEGRAFPY_API_KEY;
+    # clients send it as an X-API-Key header.
     api_host = "0.0.0.0"
+    api_key_required = true
 
     human_gate_risk_level = "HIGH"
     gate_timeout_secs = 120
@@ -31,30 +62,7 @@ data:
     playbooks_dir = "/app/extensions/agentic/playbooks"
     audit_log_path = "/data/audit.jsonl"
 
-    # The chat WebSocket can approve gated actions, so on 0.0.0.0 it only starts
-    # once api_key_required = true and TELEGRAFPY_API_KEY are set.
+    # The chat WebSocket can approve gated actions; it uses the same key
     nl_interface_enabled = true
     nl_interface_host = "0.0.0.0"
     nl_interface_port = 8765
-
-  telegrafpy.toml: |
-    [agent]
-    interval = "10s"
-    flush_interval = "10s"
-    metric_buffer_limit = 10000
-
-    [[inputs.cpu]]
-      percpu = true
-      totalcpu = true
-      collect_cpu_time = false
-
-    [[inputs.mem]]
-
-    [[inputs.disk]]
-      ignore_fs = ["tmpfs", "devtmpfs"]
-
-    [[outputs.influxdb_v2]]
-      urls = ["http://influxdb:8086"]
-      token = "$INFLUXDB_TOKEN"
-      organization = "telegrafpy"
-      bucket = "metrics"

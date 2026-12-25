@@ -24,13 +24,15 @@ spec:
         prometheus.io/port: "8080"
     spec:
       terminationGracePeriodSeconds: 30
+      securityContext:
+        fsGroup: 1000         # lets the image's non-root user write to /data
 
       containers:
         - name: telegrafpy-agent
           image: telegrafpy:latest        # replace with your registry/image:tag
           imagePullPolicy: IfNotPresent
           command: ["python", "-m", "agent"]
-          args: ["--config", "/config/telegrafpy.toml", "--agentic-config", "/config/agentic.toml"]
+          args: ["--config", "/config/telegrafpy.toml"]
 
           ports:
             - name: dashboard
@@ -46,6 +48,11 @@ spec:
                 secretKeyRef:
                   name: telegrafpy-secrets
                   key: ANTHROPIC_API_KEY
+            - name: TELEGRAFPY_API_KEY      # the pod waits until the Secret has it
+              valueFrom:
+                secretKeyRef:
+                  name: telegrafpy-secrets
+                  key: TELEGRAFPY_API_KEY
             - name: INFLUXDB_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -73,7 +80,7 @@ spec:
 
           livenessProbe:
             httpGet:
-              path: /api/status
+              path: /health
               port: 8080
             initialDelaySeconds: 30
             periodSeconds: 30
@@ -81,7 +88,7 @@ spec:
 
           readinessProbe:
             httpGet:
-              path: /api/status
+              path: /health
               port: 8080
             initialDelaySeconds: 10
             periodSeconds: 10

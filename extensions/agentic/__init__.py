@@ -10,10 +10,9 @@ Adds LLM-driven autonomous operation on top of the existing pipeline:
 Requires: anthropic>=0.25.0
 """
 
-try:
-    import anthropic  # noqa: F401
-    AGENTIC_AVAILABLE = True
-except ImportError:
-    AGENTIC_AVAILABLE = False
+from importlib.util import find_spec
+
+# Looked up, not imported: the agent imports this package even when it is disabled
+AGENTIC_AVAILABLE = find_spec("anthropic") is not None
 
 __version__ = "0.1.0"

@@ -4,7 +4,7 @@ Manages optional extensions with zero impact on core functionality
 """
 
 import logging
-import importlib
+import importlib.util
 from typing import Dict, List, Any, Optional, Type
 from pathlib import Path
 
@@ -90,52 +90,27 @@ class ExtensionManager:
                     'enabled': False
                 }
 
+    @staticmethod
+    def _check_installed(**packages: str) -> tuple[bool, List[str]]:
+        """(all installed, missing package names) for module=package pairs.
+
+        Looks the modules up without importing them: scikit-learn and fastapi take
+        most of a second to load, which a disabled extension must not cost."""
+        missing = [package for module, package in packages.items()
+                   if importlib.util.find_spec(module) is None]
+        return not missing, missing
+
     def _check_ml_available(self) -> tuple[bool, List[str]]:
         """Check if ML extension is available"""
-        missing_deps = []
-
-        try:
-            import numpy
-        except ImportError:
-            missing_deps.append("numpy")
-
-        try:
-            import sklearn
-        except ImportError:
-            missing_deps.append("scikit-learn")
-
-        return len(missing_deps) == 0, missing_deps
+        return self._check_installed(numpy="numpy", sklearn="scikit-learn")
 
     def _check_streaming_available(self) -> tuple[bool, List[str]]:
         """Check if streaming extension is available"""
-        missing_deps = []
-
-        # Streaming uses built-in asyncio, so always available
-        # Future streaming features might need additional deps
-
-        try:
-            from .streaming.base import StreamProcessor, StreamWindow
-            from .streaming.processors.windowed_aggregation import WindowedAggregationProcessor
-        except ImportError as e:
-            missing_deps.append(f"streaming components: {e}")
-
-        return len(missing_deps) == 0, missing_deps
+        return True, []  # standard library only
 
     def _check_web_available(self) -> tuple[bool, List[str]]:
         """Check if web extension is available"""
-        missing_deps = []
-
-        try:
-            import fastapi
-        except ImportError:
-            missing_deps.append("fastapi")
-
-        try:
-            import uvicorn
-        except ImportError:
-            missing_deps.append("uvicorn")
-
-        return len(missing_deps) == 0, missing_deps
+        return self._check_installed(fastapi="fastapi", uvicorn="uvicorn")
 
     def _check_cloud_available(self) -> tuple[bool, List[str]]:
         """Check if cloud extension is available"""
@@ -144,12 +119,7 @@ class ExtensionManager:
 
     def _check_agentic_available(self) -> tuple[bool, List[str]]:
         """Check if agentic extension is available"""
-        missing_deps = []
-        try:
-            import anthropic  # noqa: F401
-        except ImportError:
-            missing_deps.append("anthropic")
-        return len(missing_deps) == 0, missing_deps
+        return self._check_installed(anthropic="anthropic")
 
     def load_extensions(self):
         """Load enabled and available extensions"""

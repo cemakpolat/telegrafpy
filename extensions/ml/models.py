@@ -9,6 +9,7 @@ Provides protocol-based interfaces and concrete implementations:
 """
 
 import logging
+from importlib.util import find_spec
 from abc import ABC, abstractmethod
 from typing import List, Tuple, Optional, Dict, Any
 from dataclasses import dataclass
@@ -18,12 +19,11 @@ logger = logging.getLogger(__name__)
 # Check for ML dependencies
 try:
     import numpy as np
-    from sklearn.ensemble import IsolationForest
-    ML_DEPS_AVAILABLE = True
+    # scikit-learn is slow to load, so IsolationForestDetector imports it when created
+    ML_DEPS_AVAILABLE = find_spec("sklearn") is not None
 except ImportError:
     ML_DEPS_AVAILABLE = False
     np = None
-    IsolationForest = None
 
 
 @dataclass
@@ -166,6 +166,7 @@ class IsolationForestDetector(AnomalyDetector):
 
         self.contamination = contamination
         self.random_state = random_state
+        from sklearn.ensemble import IsolationForest
         self.model = IsolationForest(
             contamination=contamination,
             random_state=random_state,

@@ -618,6 +618,7 @@ kubectl apply -k k8s/
 kubectl create secret generic telegrafpy-secrets \
   --from-literal=ANTHROPIC_API_KEY=sk-ant-... \
   --from-literal=INFLUXDB_TOKEN=your-token \
+  --from-literal=TELEGRAFPY_API_KEY="$(openssl rand -hex 32)" \
   -n telegrafpy --dry-run=client -o yaml | kubectl apply -f -
 
 # Watch the deployment:
