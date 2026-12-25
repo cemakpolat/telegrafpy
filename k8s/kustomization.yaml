@@ -5,7 +5,8 @@ namespace: telegrafpy
 
 resources:
   - namespace.yaml
-  - secret.yaml
+  # The Secret telegrafpy-secrets is not listed on purpose: applying it again would
+  # overwrite your keys. Create it once, see "Deploy to Kubernetes" in docs/AGENTIC_API.md
   - configmap.yaml
   - pvc.yaml
   - deployment.yaml

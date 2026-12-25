@@ -38,6 +38,10 @@ data:
     username = "telegrafpy"
     password = "${secret:env:INFLUXDB_TOKEN}"
 
+    # Keeps metrics on the volume while an output is down, so a restart does not lose them
+    [output_manager]
+    undelivered_path = "/data/undelivered"
+
     [agentic]
     enabled = true
     model = "claude-sonnet-4-6"

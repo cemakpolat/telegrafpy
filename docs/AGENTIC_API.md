@@ -635,22 +635,34 @@ ANTHROPIC_API_KEY=sk-ant-... \
 ### 8. Deploy to Kubernetes
 
 ```bash
-# Apply all manifests via kustomize:
+# Apply all manifests via kustomize (safe to repeat: it does not touch your keys):
 kubectl apply -k k8s/
 
-# Patch in your API key:
+# First time only: create the keys. The pod waits until they exist.
 kubectl create secret generic telegrafpy-secrets \
   --from-literal=ANTHROPIC_API_KEY=sk-ant-... \
   --from-literal=INFLUXDB_TOKEN=your-token \
   --from-literal=TELEGRAFPY_API_KEY="$(openssl rand -hex 32)" \
-  -n telegrafpy --dry-run=client -o yaml | kubectl apply -f -
+  -n telegrafpy
 
 # Watch the deployment:
 kubectl rollout status deploy/telegrafpy-agent -n telegrafpy
 
 # Forward the dashboard locally:
 kubectl port-forward svc/telegrafpy-agent 8080:8080 -n telegrafpy
+
+# Change one key later, for example the InfluxDB token:
+kubectl patch secret telegrafpy-secrets -n telegrafpy \
+  -p '{"stringData":{"INFLUXDB_TOKEN":"new-token"}}'
+kubectl rollout restart deploy/telegrafpy-agent -n telegrafpy
 ```
+
+- The agent picks up a changed ConfigMap by itself, usually within about a minute. Changes
+  to `[agentic]` or to the Secret need `kubectl rollout restart`; metrics are not collected
+  for about 30 seconds meanwhile.
+- A config with an error is rejected and the old one keeps running, but the next restart
+  would fail. Look for errors in the log first:
+  `kubectl logs deploy/telegrafpy-agent -n telegrafpy`.
 
 ---
 
