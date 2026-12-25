@@ -259,3 +259,106 @@ def test_disabled_output_gets_nothing_until_enabled():
         assert (len(a.batches), len(b.batches)) == (2, 3)
 
     asyncio.run(run())
+
+
+def _limited(plugin, **config):
+    from agent import TelegrafPyV2
+    agent = TelegrafPyV2.__new__(TelegrafPyV2)
+    agent.config = {}
+    agent._apply_common_config(plugin, config, "process")
+    agent.processor_plugins, agent.aggregator_plugins, agent.agentic = [plugin], [], None
+    agent.internal_metrics = {"total_metrics_processed": 0, "errors": 0}
+    agent.event_loop, agent._pending_sends = None, set()
+    return agent
+
+
+class StuckOnce:
+    """Hangs on the first batch, then edits it in place; later batches are quick."""
+
+    def __init__(self):
+        self.release, self.finished, self.calls = threading.Event(), threading.Event(), 0
+
+    def process(self, batch):
+        self.calls += 1
+        if self.calls == 1:
+            self.release.wait(10)
+        for m in batch:
+            m.tags["seen"] = "yes"
+        self.finished.set()
+        return batch
+
+    def flush(self):
+        return []
+
+
+def test_process_timeout_skips_stuck_processor_then_recovers():
+    plugin = StuckOnce()
+    agent = _limited(plugin, process_timeout=0.2)
+    first, second, third = metrics(2), metrics(2), metrics(2)
+
+    start = time.monotonic()
+    agent._process_metrics_batch(first)
+    assert 0.15 < time.monotonic() - start < 1.0
+    start = time.monotonic()
+    agent._process_metrics_batch(second)  # still stuck: skipped without waiting or a second call
+    assert time.monotonic() - start < 0.1 and plugin.calls == 1
+    assert agent.internal_metrics == {"total_metrics_processed": 4, "errors": 2}
+    try:
+        plugin.flush()  # shutdown must not run flush() next to a stuck process()
+        assert False, "flush ran while process() was stuck"
+    except RuntimeError:
+        pass
+
+    plugin.release.set()
+    assert plugin.finished.wait(2)
+    time.sleep(0.05)
+    assert all("seen" not in m.tags for m in first)  # late edits do not reach released metrics
+    assert all(m.tags["seen"] == "yes" for m in plugin.process(third))
+    assert plugin.flush() == []
+
+
+def test_process_timeout_keeps_errors_and_filters():
+    class Fails:
+        def process(self, batch):
+            raise ValueError("boom")
+
+    plugin = Fails()
+    _limited(plugin, process_timeout=1)
+    try:
+        plugin.process(metrics(1))
+        assert False
+    except ValueError as e:
+        assert str(e) == "boom"
+
+    plugin = StuckOnce()
+    plugin.calls = 1
+    _limited(plugin, process_timeout=1, namepass=["a"])
+    out = plugin.process(metrics(1, "a") + metrics(1, "b"))
+    assert [(m.name, "seen" in m.tags) for m in out] == [("a", True), ("b", False)]
+
+
+def test_process_timeout_is_off_by_default_and_validated():
+    from core.plugin_manager import PluginManager
+    from plugins.processors.add_tag import Add_tagProcessor
+
+    threads = []
+
+    class Where:
+        def process(self, batch):
+            threads.append(threading.current_thread())
+            return batch
+
+    plugin = Where()
+    _limited(plugin)
+    plugin.process([])
+    assert threads == [threading.current_thread()]
+
+    manager = PluginManager(enable_health_checks=False)
+    config = {"key": "k", "value": "v"}
+    assert "process_timeout" not in manager.bind_config(Add_tagProcessor, {**config, "process_timeout": 2})
+    for bad in (0, -1, "5s", True):
+        try:
+            manager.bind_config(Add_tagProcessor, {**config, "process_timeout": bad})
+        except ValueError:
+            continue
+        assert False, bad

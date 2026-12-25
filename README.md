@@ -178,6 +178,18 @@ alias = "everything"
 path = "all.jsonl"
 ```
 
+### Time limit for a processor
+
+Processors run one after another, so one that hangs stops the pipeline. Set `process_timeout` (seconds, off by default) on any processor, including extension processors, to skip it when it takes too long:
+
+```toml
+[processors.external_executable]
+command = "./enrich.sh"
+process_timeout = 5
+```
+
+A skipped batch continues **without** that processor's changes, and an error is logged. Do not set it on a processor that removes sensitive data. Set it well above the normal processing time.
+
 ### Docker Deployment
 
 1. **Basic Setup**

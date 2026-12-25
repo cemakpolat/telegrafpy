@@ -231,7 +231,7 @@ class PluginRegistry:
 
 
 # Config keys every plugin may carry; the agent applies them (see agent._apply_common_config)
-AGENT_KEYS = {"interval", "namepass", "namedrop", "tagpass", "tagdrop"}
+AGENT_KEYS = {"interval", "namepass", "namedrop", "tagpass", "tagdrop", "process_timeout"}
 
 
 class PluginManager:
@@ -500,6 +500,15 @@ class PluginManager:
     def bind_config(self, plugin_class: Type, config: Dict[str, Any]) -> Dict[str, Any]:
         """Map config onto the constructor's parameters without instantiating.
         Raises ValueError if a required parameter is missing."""
+        # Applied by the agent, never passed on (see agent._limit_process_time)
+        if "process_timeout" in config:
+            limit = config["process_timeout"]
+            if not issubclass(plugin_class, Processor):
+                raise ValueError("process_timeout is only supported for processors")
+            if isinstance(limit, bool) or not isinstance(limit, (int, float)) or limit <= 0:
+                raise ValueError(f"process_timeout must be a number of seconds above 0, got {limit!r}")
+            config = {k: v for k, v in config.items() if k != "process_timeout"}
+
         # Get constructor signature
         sig = inspect.signature(plugin_class.__init__)
 

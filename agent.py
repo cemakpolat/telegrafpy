@@ -11,9 +11,10 @@ import logging.handlers
 import os
 import signal
 import sys
+import threading
 import time
 import json
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 
@@ -305,6 +306,48 @@ class TelegrafPyV2:
             logging.error(f"Failed to initialize components: {e}")
             return False
 
+    @staticmethod
+    def _limit_process_time(plugin, limit: float):
+        """Make plugin.process() and flush() raise once they take longer than `limit`
+        seconds. The pipeline then skips the processor for that batch.
+
+        A thread cannot be killed, so the late call keeps running and its result is
+        thrown away. Until it ends every new call raises at once: the processor is
+        never entered twice at the same time."""
+        running = None
+
+        def limited(func):
+            @functools.wraps(func)
+            def call(*args):
+                nonlocal running
+                if running and not running.done():
+                    raise RuntimeError("still busy with an earlier batch")
+                future = running = Future()
+
+                def work():
+                    try:
+                        future.set_result(func(*args))
+                    except BaseException as e:
+                        future.set_exception(e)
+
+                # A daemon thread, unlike a pool thread, does not block interpreter exit
+                threading.Thread(target=work, name="processor", daemon=True).start()
+                if not wait([future], timeout=limit).done:
+                    raise RuntimeError(f"exceeded process_timeout of {limit}s")
+                return future.result()
+            return call
+
+        process = limited(plugin.process)
+
+        @functools.wraps(plugin.process)
+        def process_copies(metrics):
+            # Copies, so a late call cannot edit metrics that have already moved on
+            return process([Metric(m.name, dict(m.tags), dict(m.fields), m.timestamp) for m in metrics])
+
+        plugin.process = process_copies
+        if hasattr(plugin, "flush"):
+            plugin.flush = limited(plugin.flush)
+
     def _apply_common_config(self, plugin, plugin_config: Dict[str, Any], method: str):
         """Apply interval and namepass/namedrop/tagpass/tagdrop for any plugin,
         whether or not its constructor knows about them."""
@@ -313,6 +356,9 @@ class TelegrafPyV2:
                 plugin.interval = plugin_config["interval"]
             elif not hasattr(plugin, "interval"):
                 plugin.interval = self.config.get("global", {}).get("interval", 5.0)
+
+        if method == "process" and plugin_config.get("process_timeout"):
+            self._limit_process_time(plugin, plugin_config["process_timeout"])
 
         keys = ("namepass", "namedrop", "tagpass", "tagdrop")
         if not any(plugin_config.get(k) for k in keys):
