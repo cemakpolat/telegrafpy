@@ -5,7 +5,8 @@ import logging
 import sqlite3
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, List, Optional
 
 from extensions.agentic.observation.models import Incident, IncidentStatus
 
@@ -49,10 +50,15 @@ class EpisodicMemory:
         self._lock = threading.Lock()
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self._db_path)
-        conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            conn.row_factory = sqlite3.Row
+            with conn:  # commits or rolls back, but does not close
+                yield conn
+        finally:
+            conn.close()  # Windows cannot delete the file while it is open
 
     def _init_db(self) -> None:
         with self._connect() as conn:

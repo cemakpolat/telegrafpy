@@ -2,7 +2,10 @@
 
 `python agent.py --version` shows the version that is running.
 
-## Unreleased
+## 1.2.1 (2026-12-25)
+
+If you approve actions of the AI agents over the WebSocket, update: a rejection sent as `null` or as
+text counted as an approval.
 
 ### Added
 - The agentic extension reports bad data (`bad_data`): when at least 10% of the metrics with one name
@@ -19,6 +22,7 @@
 - The scenario runner starts the AI agents with `--no-dry-run` and fails if they make no diagnosis.
   Before, it never called the model and still passed.
 - `reconfigure_plugin` works with the simulated plugins of the demo and the scenarios.
+- The AI agents close the incident database after each access. Before, the file could stay open.
 
 ## 1.2.0 (2026-12-25)
 
