@@ -19,7 +19,7 @@ from urllib.parse import quote
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import traceback
 
-from base import Metric, OutputPlugin, WriteError
+from base import Metric, OutputPlugin, WriteError, hide_secrets
 
 # Raised by code that cannot handle the data, not by a server that is away: metrics
 # that fail this way are dropped, because keeping them would block everything after them
@@ -533,7 +533,7 @@ class AsyncOutputManager:
             return
         stats.total_errors += 1
         stats.last_error_time = time.time()
-        stats.last_error_message = error_message
+        stats.last_error_message = hide_secrets(error_message)
         stats.consecutive_errors += 1
 
         # Update circuit breaker

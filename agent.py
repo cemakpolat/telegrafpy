@@ -24,7 +24,7 @@ import toml
 
 import functools
 
-from base import Metric, __version__
+from base import Metric, __version__, hide_secrets
 from filter import Filter
 from core.buffer import MetricBuffer, BackpressurePolicy
 from core.pipeline_journal import STATE, WINDOWS, PipelineJournal, fingerprint
@@ -91,6 +91,11 @@ def call_in_thread(func, *args) -> Future:
 
     threading.Thread(target=work, name="plugin-call", daemon=True).start()
     return future
+
+
+class LogFormatter(logging.Formatter):
+    def format(self, record):
+        return hide_secrets(super().format(record))
 
 
 class TelegrafPyV2:
@@ -230,7 +235,7 @@ class TelegrafPyV2:
         max_bytes   = int(log_cfg.get("max_bytes",    10 * 1024 * 1024))   # 10 MB
         backup_count = int(log_cfg.get("backup_count", 5))
 
-        fmt = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        fmt = LogFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 
         handlers = [logging.StreamHandler(sys.stdout)]
         if log_file or not first:  # the configuration may still name another file
@@ -880,7 +885,7 @@ class TelegrafPyV2:
                 info.metrics_processed += metrics
                 if error is not None:
                     info.error_count += 1
-                    info.last_error = str(error)
+                    info.last_error = hide_secrets(str(error))
                 if error is not None and not partly:
                     self._failures[name] = self._failures.get(name, 0) + 1
                 else:

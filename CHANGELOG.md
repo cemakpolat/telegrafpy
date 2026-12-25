@@ -2,6 +2,12 @@
 
 `python agent.py --version` shows the version that is running.
 
+## Unreleased
+
+### Fixed
+- Logs and error messages no longer show logins and tokens that are part of a URL, such as
+  `http://user:password@host` or `?token=...`. Older log files may still contain them.
+
 ## 1.1.0 (2026-12-25)
 
 ### Added

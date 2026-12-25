@@ -31,6 +31,7 @@ Telegraf has more than 300 plugins, this project 76. Limits of the ones that bot
 | Function | Today |
 |----------|-------|
 | Metrics kept after a power failure | With `crash_safe`, all but those of the last seconds. After a crash of the agent alone, all that the agent had read |
+| Stream windows | Fixed length (tumbling) and sliding. Session windows, which end after a pause, are not supported |
 | OAuth2 logins | As an application only (client credentials). Logins of a person, with a refresh token, are not supported |
 | Running as a Windows service | Set up with WinSW, not by the agent itself. Every release is tried on Windows Server |
 | Installation | Each release has a single program for Linux, macOS (Apple chips only) and Windows, since 1.1.0 also `.deb` and `.rpm`. No package repository for automatic updates, no Homebrew |

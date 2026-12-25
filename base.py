@@ -1,3 +1,4 @@
+import re
 from abc import ABC, abstractmethod
 from typing import Dict, Any, List, Optional, Iterable
 import time
@@ -5,6 +6,15 @@ from dataclasses import dataclass
 from enum import Enum
 
 __version__ = "1.1.0"
+
+
+_URL_LOGIN = re.compile(r"(://)[^\s/\"']*@")
+_URL_TOKEN = re.compile(r"([?&](?:[^=&?\s]{0,64}(?:token|key|secret|pass|auth|sig|credential)[^=&?\s]{0,64}|p|pwd)=)[^&\s\"']+", re.I)
+
+
+def hide_secrets(text: str) -> str:
+    """Replace logins and tokens in URLs, for logs and error messages"""
+    return _URL_TOKEN.sub(r"\1***", _URL_LOGIN.sub(r"\1***@", text))
 
 
 class Metric:

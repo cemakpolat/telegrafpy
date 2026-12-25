@@ -139,17 +139,9 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install safety bandit
+        pip install pip-audit bandit
 
     - name: Check for security vulnerabilities
       run: |
-        safety check --json || true
-        bandit -r . -f json -o bandit-report.json --exclude .venv,venv,tests || true
-
-    - name: Upload security reports
-      uses: actions/upload-artifact@v4
-      with:
-        name: security-reports
-        path: |
-          bandit-report.json
-        retention-days: 30
+        pip-audit -r requirements.txt
+        bandit -q -r . -x ./tests -lll  # high severity only

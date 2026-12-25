@@ -333,7 +333,7 @@ class ConfigManager:
 
     def _calculate_config_hash(self, content: str) -> str:
         """Calculate hash of configuration content"""
-        return hashlib.md5(content.encode()).hexdigest()
+        return hashlib.md5(content.encode(), usedforsecurity=False).hexdigest()
 
     def _detect_changed_sections(self, old_config: Dict[str, Any], new_config: Dict[str, Any]) -> Set[str]:
         """Detect which configuration sections have changed"""
