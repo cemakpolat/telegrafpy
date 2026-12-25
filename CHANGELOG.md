@@ -15,6 +15,8 @@ token: earlier versions could write it to the log, and some inputs to the databa
   as part of the tag `url`, `uri` or `source`. If your URL contains a login or token, its values
   continue in a new series, with `***` in the tag: adjust dashboards that filter by it. Older values
   in the database still contain them.
+- AI agents get the hints and steps of the playbooks. Before, they ignored those of the bundled
+  playbooks, and `queue_pressure` never matched. What needs your approval has not changed.
 
 ## 1.1.0 (2026-12-25)
 
