@@ -17,7 +17,7 @@ class RateAggregator(AggregatorPlugin):
     - delta: Current value - Previous value
     - rate_per_sec: (Current value - Previous value) / (time_delta_secs)
 
-    Handles counter resets gracefully (value < previous → reports delta without bias)
+    A counter that falls was restarted at 0 (value < previous → the change is the new value)
 
     Produces new metrics:
     - rate_{metric_name} or delta_{metric_name}
@@ -31,7 +31,8 @@ class RateAggregator(AggregatorPlugin):
                  namepass: List[str] = None,
                  namedrop: List[str] = None,
                  fieldpass: List[str] = None,
-                 fielddrop: List[str] = None):
+                 fielddrop: List[str] = None,
+                 allow_negative: bool = False):
         """
         Initialize Rate aggregator
 
@@ -44,6 +45,8 @@ class RateAggregator(AggregatorPlugin):
             namedrop: Skip metrics matching these name patterns
             fieldpass: Only process these fields
             fielddrop: Skip these fields
+            allow_negative: For values that may fall, such as a temperature; by default
+                a falling value is a counter that was restarted at 0
         """
         super().__init__(period, drop_original)
 
@@ -51,6 +54,7 @@ class RateAggregator(AggregatorPlugin):
             raise ValueError(f"Invalid method: {method}. Must be 'delta' or 'rate_per_sec'")
 
         self.method = method
+        self.allow_negative = allow_negative
         self.exclude_fields = set(exclude_fields) if exclude_fields else set()
 
         # Filters
@@ -93,6 +97,8 @@ class RateAggregator(AggregatorPlugin):
                        time_delta_secs: float) -> float:
         """Calculate rate of change"""
         delta = current_value - previous_value
+        if not self.allow_negative and 0 <= current_value < previous_value:
+            delta = current_value
 
         if self.method == "delta":
             return delta

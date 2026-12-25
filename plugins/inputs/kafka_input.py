@@ -1,10 +1,15 @@
 # plugins/inputs/kafka_input.py
 from kafka import KafkaConsumer
 import json
+import time
 import logging
 from typing import Optional, List
 from base import Metric, InputPlugin, ReadError
 from plugins.kafka_security import kafka_security
+
+MAX_MESSAGES = 50_000  # per read, and
+MAX_SECONDS = 4        # how long one may last (the agent waits 5 when it stops); the rest follows with the next one
+
 
 class KafkaInputPlugin(InputPlugin):
     def __init__(self, bootstrap_servers: str, topic: str, group_id: str = "telegrafpy", timeout_ms: int = 1000,
@@ -75,20 +80,38 @@ class KafkaInputPlugin(InputPlugin):
         if not self.consumer:
             self._initialize_consumer()
 
+        metrics, deadline = [], time.monotonic() + MAX_SECONDS
         try:
-            batches = self.consumer.poll(timeout_ms=self.timeout_ms)
+            while True:  # one poll returns 500 messages at most
+                batches = self.consumer.poll(timeout_ms=self.timeout_ms)
+                metrics += [
+                    Metric(
+                        name="kafka",
+                        tags={"topic": message.topic, "partition": str(message.partition)},
+                        fields=message.value if isinstance(message.value, dict) else {"value": message.value}
+                    )
+                    for messages in batches.values() for message in messages if message.value is not None
+                ]
+                waiting = self._behind()
+                if not waiting or not batches:  # deleted messages leave gaps in the numbering
+                    break
+                if len(metrics) >= MAX_MESSAGES or time.monotonic() > deadline:
+                    logging.warning(f"Kafka topic {self.topic}: {waiting} messages are still waiting, "
+                                    f"use a shorter interval if this number grows")
+                    break
         except Exception as e:
             # Keep the consumer: it reconnects by itself and continues where it stopped
-            raise ReadError(f"Error reading Kafka topic {self.topic}: {str(e) or repr(e)}") from e
+            raise ReadError(f"Error reading Kafka topic {self.topic}: {str(e) or repr(e)}", metrics) from e
+        return metrics
 
-        return [
-            Metric(
-                name="kafka",
-                tags={"topic": message.topic, "partition": str(message.partition)},
-                fields=message.value if isinstance(message.value, dict) else {"value": message.value}
-            )
-            for messages in batches.values() for message in messages if message.value is not None
-        ]
+    def _behind(self) -> int:
+        """How many messages wait on the broker, as far as the client knows"""
+        waiting = 0
+        for partition in self.consumer.assignment():
+            newest = self.consumer.highwater(partition)
+            if newest is not None:
+                waiting += max(0, newest - self.consumer.position(partition))
+        return waiting
 
     def close(self):
         """Leave the consumer group, so its partitions are reassigned at once"""

@@ -115,7 +115,7 @@ Computes rate of change (delta and rate per second) for counter metrics.
 #### Features
 - Delta: Current - Previous value
 - Rate per second: (Current - Previous) / time_delta_secs
-- Handles counter resets gracefully
+- A falling value is a counter that was restarted at 0: the change is the new value. Set `allow_negative = true` for values that may fall, such as a temperature
 - Per-metric-field state tracking
 
 #### Configuration

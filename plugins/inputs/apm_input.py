@@ -27,6 +27,7 @@ class APMInput(InputPlugin):
     - Graceful error handling
     - Configurable listen address and port
     """
+    collects_between_reads = True
 
     def __init__(self,
                  listen_addr: str = "0.0.0.0",

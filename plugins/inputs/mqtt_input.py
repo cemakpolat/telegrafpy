@@ -10,6 +10,8 @@ logger = logging.getLogger(__name__)
 
 
 class MQTTInputPlugin(InputPlugin):
+    collects_between_reads = True
+
     def __init__(self, broker: str, port: int, topic: str,
                  qos: int = 0,
                  keepalive: int = 60,

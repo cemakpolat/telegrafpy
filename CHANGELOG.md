@@ -14,7 +14,6 @@
   environment variables `TELEGRAFPY_LOG_FILE` and `TELEGRAFPY_LOG_LEVEL` win over the file.
 - Google Cloud Monitoring gets all values of a series that are at least 5 seconds apart.
 - AI agents: an incident ends when its problem is gone; model calls are limited per hour.
-
 - A read that brings more metrics than fit into the buffer waits for room. Before, metrics with
   the same name could only use a part of the buffer, and the rest was lost without a message.
   Metrics that are lost nevertheless are reported in the log.
@@ -22,6 +21,12 @@
   arriving. Its `timeout` has no effect any more.
 - A plugin whose secret is not found does not start. Before, it used the text `${secret:...}`
   as the password. Secrets inside a longer text are replaced too.
+- The Kafka and AMQP inputs read everything that is waiting, up to 50,000 messages per interval.
+  Before, it was 500 and 1,000. The WebSocket input never stops trying to reconnect.
+- When the agent stops, reads that are under way finish, and what listening inputs have received
+  since their last read is sent.
+- The `rate` aggregator takes a falling value for a restarted counter and no longer reports a
+  negative rate. Set `allow_negative = true` for values that may fall.
 - `[secrets.file]` uses real encryption. Create encrypted files again with `--encrypt-secrets`.
 
 ### Added

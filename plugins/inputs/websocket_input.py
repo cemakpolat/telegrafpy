@@ -12,6 +12,8 @@ logger = logging.getLogger(__name__)
 
 
 class WebSocketInputPlugin(InputPlugin):
+    collects_between_reads = True
+
     def __init__(self, uri: str,
                  timeout: int = 10,
                  ping_interval: int = 20,
@@ -48,7 +50,6 @@ class WebSocketInputPlugin(InputPlugin):
         self.connected = False
         self.error = ""  # why there is no connection, set once connecting failed
         self.reconnect_attempts = 0
-        self.max_reconnect_attempts = 5
         self._closing = False
         self._loop = None  # event loop of the background thread, used by close()
 
@@ -69,7 +70,7 @@ class WebSocketInputPlugin(InputPlugin):
     async def _connection_loop(self):
         """Maintain persistent WebSocket connection and buffer messages"""
         self._loop = asyncio.get_running_loop()
-        while not self._closing and self.reconnect_attempts < self.max_reconnect_attempts:
+        while not self._closing:
             try:
                 # Prepare headers
                 additional_headers = self.headers.copy()
@@ -122,32 +123,15 @@ class WebSocketInputPlugin(InputPlugin):
                 self.error = "invalid URI"
                 logger.error(f"Invalid WebSocket URI: {self.uri}")
                 break  # Don't retry invalid URI
-            except websockets.exceptions.WebSocketException as e:
-                self.error = str(e) or repr(e)
-                logger.error(f"WebSocket error: {e}")
-                self.reconnect_attempts += 1
-                if self.reconnect_attempts < self.max_reconnect_attempts:
-                    wait_time = min(2 ** self.reconnect_attempts, 60)
-                    logger.info(f"Reconnecting in {wait_time} seconds...")
-                    await asyncio.sleep(wait_time)
-            except OSError as e:
-                self.error = str(e) or repr(e)
-                logger.error(f"Network error: {e}")
-                self.reconnect_attempts += 1
-                if self.reconnect_attempts < self.max_reconnect_attempts:
-                    wait_time = min(2 ** self.reconnect_attempts, 60)
-                    await asyncio.sleep(wait_time)
             except Exception as e:
                 self.error = str(e) or repr(e)
-                logger.error(f"Unexpected error in WebSocket connection: {e}")
                 self.reconnect_attempts += 1
-                await asyncio.sleep(5)
+                wait_time = min(2 ** min(self.reconnect_attempts, 4), 10)
+                logger.error(f"No connection to WebSocket {self.uri}: {self.error}; next attempt in {wait_time} seconds")
+                await asyncio.sleep(wait_time)
             finally:
                 self.connected = False
                 self.connection = None
-
-        if not self._closing:
-            logger.error(f"Max reconnection attempts reached for {self.uri}")
 
     def _parse_message(self, message) -> Optional[Metric]:
         """Parse WebSocket message into a Metric"""

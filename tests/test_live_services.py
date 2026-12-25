@@ -97,3 +97,35 @@ def test_influxdb_output_stores_the_exact_time():
     output.write([Metric(name, {"host": "a"}, {"v": 1}, now)])
     points = list(output.client.query(f'SELECT * FROM "{name}"', epoch="ms").get_points())
     assert points == [{"time": round(now * 1000), "host": "a", "v": 1}]
+
+
+def test_amqp_and_kafka_inputs_read_more_than_one_portion():
+    """Several thousand messages in one read, and none of them twice"""
+    if "TEST_AMQP" not in os.environ and "TEST_KAFKA" not in os.environ:
+        pytest.skip("set TEST_AMQP or TEST_KAFKA to run")
+    if "TEST_AMQP" in os.environ:
+        from plugins.inputs.amqp_input import AMQPInputPlugin
+        host, port = address("TEST_AMQP")
+        plugin = AMQPInputPlugin(f"q{uuid.uuid4().hex}", host, port, max_messages=4000)
+        for i in range(5000):
+            plugin.channel.basic_publish("", plugin.queue, str(i).encode())
+        time.sleep(1)
+        first = plugin.gather()
+        second = gather_until(plugin, 1000, 10)  # the broker takes a moment to offer the rest again
+        assert (len(first), len(second), plugin.gather()) == (4000, 1000, [])
+        assert sorted(m.fields["value"] for m in first + second) == list(range(5000))
+        plugin.close()
+    if "TEST_KAFKA" in os.environ:
+        from kafka import KafkaProducer
+        from plugins.inputs.kafka_input import KafkaInputPlugin
+        host, port = address("TEST_KAFKA")
+        topic, producer = f"t{uuid.uuid4().hex}", KafkaProducer(bootstrap_servers=f"{host}:{port}")
+        producer.send(topic, b"0").get(30)
+        plugin, deadline = KafkaInputPlugin(f"{host}:{port}", topic, group_id=topic), time.monotonic() + 30
+        while not plugin.consumer.assignment() and time.monotonic() < deadline:
+            plugin.gather()
+        for i in range(5000):
+            producer.send(topic, str(i).encode())
+        producer.flush()
+        assert [m.fields["value"] for m in gather_until(plugin, 5000, 5)] == list(range(5000))
+        plugin.close()

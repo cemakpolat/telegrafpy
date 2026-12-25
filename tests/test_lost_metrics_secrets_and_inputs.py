@@ -133,7 +133,8 @@ def test_udp_reports_what_it_had_to_drop(monkeypatch):
     plugin.close()
 
 
-def test_agent_delivers_everything_until_it_stops(tmp_path):
+@pytest.mark.parametrize("signalled", [True, False])
+def test_agent_delivers_everything_until_it_stops(tmp_path, signalled):
     """The real agent, small buffer, stopped right after the last message"""
     port, out = free_port(), tmp_path / "out.jsonl"
     (tmp_path / "c.toml").write_text(f"""
@@ -157,12 +158,38 @@ path = "{out}"
         task = asyncio.create_task(agent.start())
         await asyncio.sleep(3)
         await asyncio.to_thread(send, port, *[f"<34>Oct 11 22:14:15 h app: nr {i}" for i in range(700)])
+        if signalled:  # as main() does it for SIGTERM and SIGINT
+            agent.shutdown_event.set()
+            await asyncio.wait_for(task, 10)
         await agent.stop()
         await asyncio.wait_for(task, 10)
     asyncio.run(scenario())
     lines = [json.loads(line) for line in out.read_text().splitlines()]
     assert {m["fields"]["n"] for m in lines if m["name"] == "big"} == set(range(3000))
     assert len({m["fields"]["message"] for m in lines if m["name"] == "syslog"}) == 700
+
+
+def test_a_read_that_is_under_way_is_delivered_when_the_agent_stops(tmp_path):
+    out = tmp_path / "out.jsonl"
+    (tmp_path / "slow.py").write_text("import time; time.sleep(2); print('slow v=1i')")
+    (tmp_path / "c.toml").write_text(f"""
+[global]
+interval = 60
+[inputs.exec]
+commands = ['"{sys.executable}" "{tmp_path / "slow.py"}"']
+[outputs.file]
+path = "{out}"
+""")
+
+    async def scenario():
+        agent = TelegrafPyV2(str(tmp_path / "c.toml"))
+        task = asyncio.create_task(agent.start())
+        await asyncio.sleep(1.5)
+        agent.shutdown_event.set()
+        await asyncio.wait_for(task, 10)
+        await agent.stop()
+    asyncio.run(scenario())
+    assert '"slow"' in out.read_text()
 
 
 # ---------------------------------------------------------------- secrets
@@ -331,6 +358,90 @@ def test_tail_reads_large_files_in_parts(tmp_path, monkeypatch):
     for _ in range(10):
         got += messages(plugin)
     assert got == [f"line {i}" for i in range(9)]
+
+
+def test_tail_continues_after_a_restart(tmp_path):
+    log, position = tmp_path / "app.log", str(tmp_path / "state" / "tail.json")
+
+    def start():
+        return TailInput([str(tmp_path / "*.log")], position_file=position)
+
+    def add(text):
+        with log.open("a") as f:
+            f.write(text)
+    log.write_text("before the first start\n")
+    plugin = start()
+    add("one\nha")
+    assert messages(plugin) == ["one"]
+    plugin.close()
+    add("lf\ntwo\n")
+    plugin = start()
+    assert messages(plugin) == ["half", "two"] and messages(plugin) == []
+    plugin.close()
+
+    add("last words\n")                            # rotated while the agent is down, to a name that is not followed
+    log.rename(tmp_path / "app.log.1")
+    log.write_text("new file\n")
+    (tmp_path / "other.log").write_text("appeared\n")
+    plugin = start()
+    assert sorted(messages(plugin)) == ["appeared", "last words", "new file"] and messages(plugin) == []
+    plugin.close()
+
+    log.write_text("x\n")                          # emptied while the agent is down
+    plugin = start()
+    assert messages(plugin) == ["x"]
+    add("not saved\n")
+    assert messages(plugin) == ["not saved"]       # a crash now sends the last read again, and loses nothing
+    assert messages(start()) == ["not saved"]
+    plugin.close()
+
+    open(position, "w").write("broken")
+    assert messages(start()) == []
+
+
+def test_tail_follows_a_file_that_is_rotated_to_a_name_it_also_follows(tmp_path):
+    log = tmp_path / "app.log"
+    log.write_text("")
+    plugin = TailInput([str(tmp_path / "app.log*")])
+    for round_number in range(3):
+        for i in (2, 1):
+            if (tmp_path / f"app.log.{i}").exists():
+                (tmp_path / f"app.log.{i}").rename(tmp_path / f"app.log.{i + 1}")
+        with log.open("a") as f:
+            f.write(f"end {round_number}\n")
+        log.rename(tmp_path / "app.log.1")
+        log.write_text(f"start {round_number}\n")
+        assert sorted(messages(plugin)) == [f"end {round_number}", f"start {round_number}"]
+    plugin.close()
+
+
+# ---------------------------------------------------------------- other inputs, rate
+
+def test_websocket_never_gives_up(monkeypatch):
+    from plugins.inputs import websocket_input
+    attempts, waits, enough = [], [], threading.Event()
+
+    def connect(*args, **kwargs):
+        attempts.append(1)
+        raise OSError("down")
+
+    async def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) >= 12:
+            plugin._closing = True
+            enough.set()
+    monkeypatch.setattr(websocket_input.websockets, "connect", connect)
+    monkeypatch.setattr(websocket_input, "asyncio", type("A", (), {**vars(asyncio), "sleep": staticmethod(sleep)}))
+    plugin = websocket_input.WebSocketInputPlugin("ws://127.0.0.1:1")
+    assert enough.wait(5) and waits[:6] == [2, 4, 8, 10, 10, 10]
+
+
+@pytest.mark.parametrize("allowed,expected", [(False, [5.0, 0.5, 2.0]), (True, [5.0, -14.5, 2.0])])
+def test_rate_of_a_restarted_counter(allowed, expected):
+    from plugins.aggregators.rate_aggregator import RateAggregator
+    plugin = RateAggregator(allow_negative=allowed)
+    got = [plugin.aggregate([Metric("m", {}, {"v": v}, 1e9 + 10 * i)], None) for i, v in enumerate((100, 150, 5, 25))]
+    assert [m.fields["rate_v"] for (m,) in got[1:]] == expected
 
 
 # ---------------------------------------------------------------- statsd

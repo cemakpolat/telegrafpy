@@ -209,6 +209,7 @@ A processor passes on metrics that do not match unchanged. Its `fieldpass` and `
 files = ["/var/log/nginx/*.log"]     # every new line becomes a metric with the field "message"
 # from_beginning = true              # also send what is already in the files
 # data_format = "json"               # or "influx"; the default is "line"
+# position_file = "/var/lib/telegrafpy/tail.json"   # continue there after a restart
 # pattern = '" (?P<status>\d+) (?P<bytes>\d+)'   # named groups become the fields, other lines are skipped
 
 [inputs.exec]
@@ -221,7 +222,7 @@ port = 8125                          # UDP, also with DogStatsD tags
 # host = "0.0.0.0"                   # accept other computers too; StatsD has no login
 ```
 
-`tail` follows rotated files. It does not send lines that were written while the agent was not running. `metric_name` changes the name of the metrics of `tail` and `exec`.
+`tail` follows rotated files. With `position_file` it also sends the lines that were written while the agent was not running; every `tail` input needs its own. `metric_name` changes the name of the metrics of `tail` and `exec`.
 
 `statsd` sends counters as the sum since the last read, gauges when they were updated, and count, sum, mean, lower, upper, standard deviation and 90th percentile of timings.
 

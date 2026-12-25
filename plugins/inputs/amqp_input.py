@@ -1,10 +1,15 @@
 # plugins/inputs/amqp_input.py
 import pika
 import json
+import time
 import logging
 from typing import Optional, List
 from base import Metric, InputPlugin, ReadError
 from plugins.tls import tls_context
+
+MAX_SECONDS = 4  # how long a read may last (the agent waits 5 when it stops)
+PREFETCH = 500  # messages the broker sends ahead; they are confirmed in groups of half that size
+
 
 class AMQPInputPlugin(InputPlugin):
     def __init__(self, queue: str, host: str = "localhost", port: int = 5672,
@@ -13,7 +18,7 @@ class AMQPInputPlugin(InputPlugin):
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
                  fieldpass: Optional[List[str]] = None,
-                 max_messages: int = 1000,
+                 max_messages: int = 50_000,
                  tls: bool = False, tls_ca_cert: Optional[str] = None, tls_cert: Optional[str] = None,
                  tls_key: Optional[str] = None, tls_insecure: bool = False):
         """The tls settings are explained in plugins/tls.py; brokers usually use port 5671 for TLS"""
@@ -47,6 +52,7 @@ class AMQPInputPlugin(InputPlugin):
         try:
             self.connection = pika.BlockingConnection(self.connection_params)
             self.channel = self.connection.channel()
+            self.channel.basic_qos(prefetch_count=PREFETCH)
 
             # Declare queue (idempotent operation)
             self.channel.queue_declare(queue=self.queue, durable=True)
@@ -61,27 +67,52 @@ class AMQPInputPlugin(InputPlugin):
         if not self.connection or self.connection.is_closed or not self.channel or self.channel.is_closed:
             self._initialize_connection()
 
-        metrics = []
+        metrics, new, tag, cut_off = [], [], 0, False
+        deadline = time.monotonic() + MAX_SECONDS
+
+        def confirm():
+            if new:
+                self.channel.basic_ack(tag, multiple=True)
+                metrics.extend(new)
+                new.clear()
+
         try:
-            while len(metrics) < self.max_messages:
-                method, _, body = self.channel.basic_get(queue=self.queue, auto_ack=False)
+            waiting = self.channel.queue_declare(queue=self.queue, passive=True).method.message_count
+            if not waiting:
+                return []
+            # Only what is there now, so that a steady stream does not keep this read from ending
+            for method, _, body in self.channel.consume(self.queue, inactivity_timeout=1):
                 if not method:
-                    break  # queue is empty
+                    break  # another program took the rest
                 text = body.decode("utf-8", errors="replace")
                 try:
                     data = json.loads(text)
                     fields = data if isinstance(data, dict) else {"value": data}
                 except json.JSONDecodeError:
                     fields = {"message": text}
-                metrics.append(Metric(
+                new.append(Metric(
                     name="amqp",
                     tags={"queue": self.queue, "exchange": method.exchange, "routing_key": method.routing_key},
                     fields=fields
                 ))
-                self.channel.basic_ack(method.delivery_tag)
+                tag = method.delivery_tag
+                if len(new) >= PREFETCH // 2:
+                    confirm()
+                count = len(metrics) + len(new)
+                if count >= waiting:
+                    break
+                if count >= self.max_messages or time.monotonic() > deadline:
+                    cut_off = True
+                    break
+            confirm()
+            self.channel.cancel()  # gives back what was sent ahead
         except Exception as e:
+            # The broker delivers what was not confirmed once more, so it is not in metrics
             self.connection = self.channel = None  # reconnect at the next interval
             raise ReadError(f"Error reading AMQP queue {self.queue}: {str(e) or repr(e)}", metrics) from e
+        if cut_off:
+            logging.warning(f"AMQP queue {self.queue}: {waiting - len(metrics)} messages are still waiting, "
+                            f"use a shorter interval or a higher max_messages if this number grows")
         return metrics
 
     def close(self):

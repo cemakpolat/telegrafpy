@@ -86,21 +86,28 @@ def test_amqp_drains_the_queue_and_recovers_from_a_broker_that_was_down(monkeypa
     from plugins.inputs.amqp_input import AMQPInputPlugin
 
     messages = [b'{"temp": 1}', b"7", b"not json", b'{"temp": 2}']
-    acked, up = [], []
+    acked, tags, up = [], [], []
 
     class Channel:
         is_closed = False
 
         def queue_declare(self, **kwargs):
+            return SimpleNamespace(method=SimpleNamespace(message_count=len(messages)))
+
+        def basic_qos(self, prefetch_count):
             pass
 
-        def basic_get(self, queue, auto_ack):
-            if not messages:
-                return None, None, None
-            return SimpleNamespace(exchange="e", routing_key="r", delivery_tag=len(acked) + 1), None, messages.pop(0)
+        def consume(self, queue, inactivity_timeout):
+            while messages:
+                tags.append(len(tags) + 1)
+                yield SimpleNamespace(exchange="e", routing_key="r", delivery_tag=tags[-1]), None, messages.pop(0)
 
-        def basic_ack(self, tag):
-            acked.append(tag)
+        def cancel(self):
+            pass
+
+        def basic_ack(self, tag, multiple):
+            assert multiple and tag not in acked  # the broker closes the channel for that
+            acked[:] = range(1, tag + 1)
 
     def connect(params):
         if not up:
@@ -108,6 +115,7 @@ def test_amqp_drains_the_queue_and_recovers_from_a_broker_that_was_down(monkeypa
         return SimpleNamespace(is_closed=False, channel=Channel)
 
     monkeypatch.setattr(pika, "BlockingConnection", connect)
+    monkeypatch.setattr("plugins.inputs.amqp_input.PREFETCH", 2)  # confirms every message
     plugin = AMQPInputPlugin("q", max_messages=3)
     with pytest.raises(ReadError, match="No connection to AMQP broker"):
         plugin.gather()
@@ -116,6 +124,7 @@ def test_amqp_drains_the_queue_and_recovers_from_a_broker_that_was_down(monkeypa
     assert [m.fields for m in first] == [{"temp": 1}, {"value": 7}, {"message": "not json"}]
     assert first[0].tags == first[1].tags  # nothing unique per message in the tags
     assert [m.fields for m in plugin.gather()] == [{"temp": 2}] and len(acked) == 4
+    assert plugin.gather() == []
 
 
 @pytest.mark.skipif(not shutil.which("redis-server"), reason="needs redis-server")
@@ -272,7 +281,7 @@ def test_kafka_input_connects_late_and_reports_failed_reads(monkeypatch):
         if not state["up"]:
             raise OSError("no broker")
         state["created"] += 1
-        return SimpleNamespace(poll=poll)
+        return SimpleNamespace(poll=poll, assignment=set)
 
     monkeypatch.setattr(kafka_input, "KafkaConsumer", consumer)
     source = kafka_input.KafkaInputPlugin("broker:9092", "t")

@@ -707,6 +707,10 @@ class TelegrafPyV2:
                else self._run_sync_input_plugin)
         self._input_tasks[name] = asyncio.get_running_loop().create_task(run(plugin))
 
+    async def _stop_inputs(self):
+        await asyncio.gather(*(self._stop_input(name, spec.plugin) for name, spec in list(self._loaded.items())
+                               if spec.section == "inputs" and spec.plugin))
+
     async def _stop_input(self, name: str, plugin):
         """Let a running gather() finish and deliver its metrics, but not for ever"""
         task = self._input_tasks.pop(name, None)
@@ -848,6 +852,7 @@ class TelegrafPyV2:
             await self.shutdown_event.wait()
 
         finally:
+            await self._stop_inputs()  # not cancelled: what they are reading would be lost
             # Cancel all tasks
             tasks = [*self._input_tasks.values(), *monitor_tasks]
             for task in tasks:
@@ -1255,9 +1260,7 @@ class TelegrafPyV2:
         self._stopped = True
         logging.info("Stopping TelegrafPy V2...")
 
-        # These hold what arrived since their last read
-        await asyncio.gather(*(self._stop_input(name, spec.plugin) for name, spec in list(self._loaded.items())
-                               if spec.section == "inputs" and getattr(spec.plugin, "collects_between_reads", False)))
+        await self._stop_inputs()
         self.running = False
         self.shutdown_event.set()
 

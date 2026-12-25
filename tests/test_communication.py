@@ -139,6 +139,7 @@ class TestInputPlugins:
     def test_kafka_input_consumer_management(self, mock_consumer_class):
         """Test Kafka input consumer initialization and polling"""
         mock_consumer = Mock()
+        mock_consumer.assignment.return_value = set()
         mock_consumer_class.return_value = mock_consumer
 
         plugin = KafkaInputPlugin("localhost:9092", "test-topic")

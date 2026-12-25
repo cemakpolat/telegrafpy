@@ -96,6 +96,7 @@ fieldpass = ["cpu_percent"]
 period = 5
 method = "rate_per_sec"
 fieldpass = ["used"]
+allow_negative = true   # memory use may fall; a counter that falls was restarted
 
 # ====================
 # OUTPUT PLUGINS
