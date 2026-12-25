@@ -38,12 +38,19 @@ def run_agent(tmp_path):
     def run(config):
         (tmp_path / "t.toml").write_text(config)
         started.append(subprocess.Popen([sys.executable, str(ROOT / "agent.py"), "-c", "t.toml"], cwd=tmp_path,
-                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                        creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)))
         return started[-1]
     yield run
     for process in started:
         process.kill()
         process.wait()
+
+
+def stop_cleanly(process):
+    """terminate() would be a kill on Windows"""
+    process.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGTERM))
+    process.wait(30)
 
 
 def wait_for(condition, seconds=20):
@@ -168,7 +175,7 @@ url = "http://127.0.0.1:{server.server_port}/"
         agent = run_agent(config)
         file = tmp_path / "waiting" / "output_http.jsonl"
         wait_for(lambda: len(file.read_text().splitlines()) >= 3)
-        agent.send_signal(signal.SIGKILL)
+        agent.kill()
         agent.wait()
         times = [json.loads(line)[3] for line in file.read_text().splitlines()]
         got.clear()

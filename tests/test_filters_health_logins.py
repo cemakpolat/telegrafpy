@@ -129,7 +129,7 @@ retry_delay = 0
 host = "127.0.0.1"
 port = 1
 [outputs.file]
-path = "{tmp_path}/out"
+path = "{tmp_path.as_posix()}/out"
 [outputs.http]
 url = "http://127.0.0.1:1/"
 retries = 1

@@ -13,7 +13,7 @@ import pytest
 from base import Metric, ReadError
 from core.pipeline_journal import PipelineJournal
 from tests.test_added_plugins import web  # noqa: F401 (a fixture)
-from tests.test_control_crash_tls import free_port, run_agent, series, wait_for  # noqa: F401
+from tests.test_control_crash_tls import free_port, run_agent, series, stop_cleanly, wait_for  # noqa: F401
 from tests.test_filters_health_logins import cert  # noqa: F401
 
 
@@ -70,8 +70,7 @@ path = "out.jsonl"
     second = run_agent(config)
     wait_for(lambda: socket.create_connection(("127.0.0.1", port), 1).close() or True)  # it has recovered
     send_and_wait(32)
-    second.terminate()
-    second.wait(30)
+    stop_cleanly(second)
     text = (tmp_path / "out.jsonl").read_text()
     assert '"value_sum": 63' in text and '"value_count": 6' in text, text
     assert not list(folder.iterdir())  # stopped cleanly: nothing to repeat
@@ -89,6 +88,7 @@ def test_journal_files(tmp_path, caplog):
     journal.checkpoint(windows, lambda: series(2))
     journal.add(series(3), line, lambda: 1)
     (tmp_path / "incoming-1.jsonl").open("a").write('["m", {}, {"n"')  # cut off by the crash
+    journal._file.close()  # as the end of the process does
 
     state, metrics = PipelineJournal(tmp_path).load()
     assert values(metrics) == [2, 3] and state["agg"][1]["reset_counts"]["a"] == 1
@@ -104,6 +104,7 @@ def test_journal_files(tmp_path, caplog):
         def __reduce__(self):
             return print, ("ran",)
     after.add(series(4), line, lambda: 1)
+    after._file.close()
     (tmp_path / "checkpoint").write_bytes(pickle.dumps(Evil()))
     last = PipelineJournal(tmp_path)
     assert values(last.load()[1]) == [4] and "Cannot read" in caplog.text

@@ -166,6 +166,22 @@ class TestNetworkInput(unittest.TestCase):
         network_input = NetworkInput(compute_rates=True)
         self.assertTrue(network_input.compute_rates)
 
+    def test_real_counters_and_rates_of_every_interface(self):
+        """All interfaces send 1000 bytes and 10 packets in 2 seconds"""
+        import psutil
+        real = next(iter(psutil.net_io_counters(pernic=True).values()))
+        later = real._replace(bytes_sent=real.bytes_sent + 1000, packets_sent=real.packets_sent + 10)
+        network_input = NetworkInput(interfaces=["a", "b", "c"], compute_rates=True)
+        with patch("psutil.net_io_counters", side_effect=[dict.fromkeys("abc", real), dict.fromkeys("abc", later)]), \
+                patch("plugins.inputs.network_input_advanced.time") as clock:
+            clock.time.side_effect = [10, 10.1, 10.2, 12, 12.1, 12.2]
+            self.assertEqual(network_input.gather()[0].fields["packets_sent"], real.packets_sent)
+            metrics = network_input.gather()
+        self.assertEqual([m.tags["interface"] for m in metrics], ["a", "b", "c"])
+        for m in metrics:
+            self.assertAlmostEqual(m.fields["bytes_sent_per_sec"], 500)
+            self.assertAlmostEqual(m.fields["packets_sent_per_sec"], 5)
+
 
 class TestCloudWatchInput(unittest.TestCase):
     """Tests for CloudWatchInput plugin."""

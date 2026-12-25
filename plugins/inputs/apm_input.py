@@ -218,6 +218,7 @@ class APMInput(InputPlugin):
         """Start the HTTP listener server."""
         try:
             from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+            from socketserver import TCPServer
             import json
 
             apm_input = self
@@ -280,9 +281,15 @@ class APMInput(InputPlugin):
                     """Suppress default logging."""
                     pass
 
+            class Server(ThreadingHTTPServer):
+                def server_bind(self):
+                    # HTTPServer also looks up the name of the address, which can take many seconds
+                    TCPServer.server_bind(self)
+                    self.server_name, self.server_port = self.server_address[:2]
+
             # Create and start server
             server_address = (self.listen_addr, self.listen_port)
-            self._server = ThreadingHTTPServer(server_address, APMHandler)
+            self._server = Server(server_address, APMHandler)
             if self.tls:
                 # The handshake happens in the thread of the request: a silent client blocks only itself
                 self._server.socket = self.tls.wrap_socket(self._server.socket, server_side=True,

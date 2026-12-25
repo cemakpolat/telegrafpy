@@ -55,7 +55,6 @@ class NetworkInput(InputPlugin):
 
         self._lock = threading.RLock()
         self._last_stats: Dict[str, Dict[str, Any]] = {}
-        self._last_read_time = 0
 
         # Try to import psutil
         try:
@@ -113,8 +112,8 @@ class NetworkInput(InputPlugin):
             fields = {
                 'bytes_sent': stats.bytes_sent,
                 'bytes_recv': stats.bytes_recv,
-                'packets_sent': stats.packets_out,
-                'packets_recv': stats.packets_in,
+                'packets_sent': stats.packets_sent,
+                'packets_recv': stats.packets_recv,
                 'errors_in': stats.errin,
                 'errors_out': stats.errout,
                 'dropped_in': stats.dropin,
@@ -124,23 +123,23 @@ class NetworkInput(InputPlugin):
             # Compute rates if configured
             if self.compute_rates:
                 current_time = time.time()
-                if iface in self._last_stats and self._last_read_time > 0:
+                if iface in self._last_stats:
                     last = self._last_stats[iface]
-                    time_delta = current_time - self._last_read_time
+                    time_delta = current_time - last['time']
 
                     if time_delta > 0:
                         fields['bytes_sent_per_sec'] = (stats.bytes_sent - last['bytes_sent']) / time_delta
                         fields['bytes_recv_per_sec'] = (stats.bytes_recv - last['bytes_recv']) / time_delta
-                        fields['packets_sent_per_sec'] = (stats.packets_out - last['packets_sent']) / time_delta
-                        fields['packets_recv_per_sec'] = (stats.packets_in - last['packets_recv']) / time_delta
+                        fields['packets_sent_per_sec'] = (stats.packets_sent - last['packets_sent']) / time_delta
+                        fields['packets_recv_per_sec'] = (stats.packets_recv - last['packets_recv']) / time_delta
 
                 self._last_stats[iface] = {
+                    'time': current_time,
                     'bytes_sent': stats.bytes_sent,
                     'bytes_recv': stats.bytes_recv,
-                    'packets_sent': stats.packets_out,
-                    'packets_recv': stats.packets_in,
+                    'packets_sent': stats.packets_sent,
+                    'packets_recv': stats.packets_recv,
                 }
-                self._last_read_time = current_time
 
             metric = Metric(
                 name="network_interface",
@@ -199,9 +198,9 @@ class NetworkInput(InputPlugin):
                 # Compute rates if configured
                 if self.compute_rates:
                     current_time = time.time()
-                    if iface_name in self._last_stats and self._last_read_time > 0:
+                    if iface_name in self._last_stats:
                         last = self._last_stats[iface_name]
-                        time_delta = current_time - self._last_read_time
+                        time_delta = current_time - last['time']
 
                         if time_delta > 0:
                             fields['bytes_sent_per_sec'] = (fields['bytes_sent'] - last['bytes_sent']) / time_delta
@@ -210,12 +209,12 @@ class NetworkInput(InputPlugin):
                             fields['packets_recv_per_sec'] = (fields['packets_recv'] - last['packets_recv']) / time_delta
 
                     self._last_stats[iface_name] = {
+                        'time': current_time,
                         'bytes_sent': fields['bytes_sent'],
                         'bytes_recv': fields['bytes_recv'],
                         'packets_sent': fields['packets_sent'],
                         'packets_recv': fields['packets_recv'],
                     }
-                    self._last_read_time = current_time
 
                 metric = Metric(
                     name="network_interface",

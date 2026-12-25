@@ -2,6 +2,7 @@
 import asyncio
 import itertools
 import logging
+import os
 import threading
 import time
 
@@ -135,6 +136,16 @@ def run_agent(tmp_path, config, scenario):
     asyncio.run(main())
 
 
+async def settles(condition):
+    """Until it holds for what is written in a moment: a slow machine may still work on older metrics"""
+    for _ in range(20):
+        Store.written.clear()
+        await asyncio.sleep(0.2)
+        if condition():
+            return
+    raise AssertionError({(label, m.name, m.tags.get("v")) for label, m in Store.written})
+
+
 def ticks():
     return [m.fields["n"] for _, m in Store.written if m.name == "tick"]
 
@@ -164,8 +175,7 @@ def test_plugins_can_be_added_and_removed(tmp_path):
     async def scenario(agent, edit):
         first, first_out = agent.input_plugins[0], agent.output_plugins[0]
         await edit(FULL + '[[inputs.asyncticks]]\ninterval = 0.01\nname = "extra"\n')
-        await asyncio.sleep(0.2)
-        assert any(m.name == "extra" for _, m in Store.written)
+        await settles(lambda: any(m.name == "extra" for _, m in Store.written))
 
         # drop the first input, the processor and the output; add a differently named output
         await edit("[global]\n[buffer]\nflush_interval = 0.02\n[[inputs.asyncticks]]\ninterval = 0.01\n"
@@ -174,10 +184,7 @@ def test_plugins_can_be_added_and_removed(tmp_path):
         assert (len(agent.input_plugins), agent.processor_plugins, agent.aggregator_plugins) == (1, [], [])
         assert list(agent.output_manager.output_stats) == ["output_store_b"]
         assert set(agent.plugin_manager.get_all_plugins()) == {"input_asyncticks", "output_store_b"}
-        await asyncio.sleep(0.05)
-        Store.written.clear()
-        await asyncio.sleep(0.2)
-        assert {(label, m.name) for label, m in Store.written} == {("b", "extra")}
+        await settles(lambda: {(label, m.name) for label, m in Store.written} == {("b", "extra")})
 
     run_agent(tmp_path, FULL, scenario)
 
@@ -234,21 +241,14 @@ def test_settings_that_change_without_restarting_plugins(tmp_path):
 def test_pause_and_resume_every_kind(tmp_path):
     async def scenario(agent, edit):
         assert agent.pause_plugin("processor_tag") and not agent.pause_plugin("processor_tag")
-        await asyncio.sleep(0.1)
-        Store.written.clear()
-        await asyncio.sleep(0.1)
-        assert Store.written and all("v" not in m.tags for _, m in Store.written)
+        await settles(lambda: Store.written and all("v" not in m.tags for _, m in Store.written))
         assert agent.resume_plugin("processor_tag")
 
         for name in ("input_ticks", "output_store"):
             assert agent.pause_plugin(name)
-            await asyncio.sleep(0.1)
-            Store.written.clear()
-            await asyncio.sleep(0.15)
-            assert not Store.written, name
+            await settles(lambda: not Store.written)
             assert agent.resume_plugin(name)
-            await asyncio.sleep(0.15)
-            assert Store.written and all(m.tags["v"] == "one" for _, m in Store.written)
+            await settles(lambda: Store.written and all(m.tags["v"] == "one" for _, m in Store.written))
         assert not agent.pause_plugin("nosuch") and not agent.resume_plugin("input_ticks")
 
     run_agent(tmp_path, FULL, scenario)
@@ -266,10 +266,7 @@ def test_restart_builds_a_fresh_instance_and_keeps_runtime_settings(tmp_path):
         assert not await asyncio.to_thread(agent.restart_plugin, "nosuch")
         with pytest.raises(RuntimeError):  # would deadlock
             agent.restart_plugin("input_ticks")
-        await asyncio.sleep(0.05)
-        Store.written.clear()
-        await asyncio.sleep(0.15)
-        assert Store.written and all(m.tags["v"] == "changed" for _, m in Store.written)
+        await settles(lambda: Store.written and all(m.tags["v"] == "changed" for _, m in Store.written))
 
     run_agent(tmp_path, FULL, scenario)
     numbers = ticks()
@@ -346,7 +343,8 @@ def test_reload_waits_for_the_running_batch(tmp_path):
     assert sorted(ticks()) == list(range(len(ticks())))
 
 
-@pytest.mark.parametrize("how", ["rename", "configmap"])
+@pytest.mark.parametrize("how", ["rename", pytest.param("configmap", marks=pytest.mark.skipif(
+    os.name == "nt", reason="links as in Kubernetes, which Windows cannot open"))])
 def test_config_replaced_by_rename_is_noticed(tmp_path, how):
     async def scenario(agent, edit):
         changed = FULL.replace('"one"', '"two"')
