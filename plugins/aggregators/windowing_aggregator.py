@@ -107,16 +107,16 @@ class WindowingAggregator(AggregatorPlugin):
                 continue
         return numeric_fields
 
-    def get_tumbling_window_id(self, timestamp: int) -> str:
+    def get_tumbling_window_id(self, timestamp: float) -> str:
         """Get window ID for tumbling window"""
-        window_start = (timestamp // self.window_size_secs) * self.window_size_secs
+        window_start = int(timestamp // self.window_size_secs) * self.window_size_secs
         return f"tumbling_{window_start}"
 
-    def get_sliding_window_ids(self, timestamp: int) -> List[str]:
+    def get_sliding_window_ids(self, timestamp: float) -> List[str]:
         """Get all sliding window IDs that contain this timestamp"""
         window_ids = []
         # Calculate which sliding windows this timestamp belongs to
-        window_start = ((timestamp // self.slide_secs) * self.slide_secs) - self.window_size_secs + self.slide_secs
+        window_start = (int(timestamp // self.slide_secs) * self.slide_secs) - self.window_size_secs + self.slide_secs
 
         current_start = window_start
         while current_start <= timestamp:

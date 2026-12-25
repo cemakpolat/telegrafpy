@@ -34,6 +34,7 @@ class RedisOutputPlugin(OutputPlugin):
         self.db = db
         self.ttl = ttl if expiration is None else expiration
         self.key_prefix = key_prefix
+        self._last_key = 0
         self.use_streams = use_streams
         self.stream_maxlen = stream_maxlen
         self.namespace = namespace
@@ -125,7 +126,8 @@ class RedisOutputPlugin(OutputPlugin):
     def _write_to_key(self, metric: Metric):
         """Write metric to Redis key with timestamp"""
         # Use timestamp in key to make it unique
-        timestamp = int(time.time() * 1000)  # milliseconds
+        # Milliseconds; metrics written within the same one must not overwrite each other
+        timestamp = self._last_key = max(int(time.time() * 1000), self._last_key + 1)
         key = f"{self.key_prefix}{metric.name}:{timestamp}"
 
         # Use pipeline for atomic operations

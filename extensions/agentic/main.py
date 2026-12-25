@@ -236,7 +236,6 @@ class AgenticExtension:
             "available": True,
             "enabled": self.config.enabled,
             "model": self.config.model,
-            "fast_model": self.config.fast_model,
             "tools_registered": len(self.tool_registry.list_names()),
             "episodic_memory": self.episodic_memory.stats(),
             "playbooks_loaded": len(self.playbook_store.get_all()),

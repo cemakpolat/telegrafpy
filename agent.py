@@ -24,12 +24,12 @@ import toml
 
 import functools
 
-from base import Metric
+from base import Metric, __version__
 from filter import Filter
 from core.buffer import MetricBuffer, BackpressurePolicy
 from core.output_manager import AsyncOutputManager
 from core.plugin_manager import PluginManager, PluginState
-from core.config_manager import ConfigManager, ConfigChangeEvent
+from core.config_manager import ConfigManager, ConfigChangeEvent, unknown_settings
 
 # Phase 2 - Optional extension manager
 try:
@@ -95,8 +95,9 @@ def call_in_thread(func, *args) -> Future:
 class TelegrafPyV2:
     """High-performance, scalable metric collection agent"""
 
-    def __init__(self, config_path: str):
+    def __init__(self, config_path: str, debug: bool = False):
         self.config_path = config_path
+        self.debug = debug
         self.config = {}
 
         # Core components
@@ -143,6 +144,7 @@ class TelegrafPyV2:
         }
 
         # Configure logging
+        self._log_handlers = []
         self._setup_logging()
 
         logging.info("TelegrafPy V2 initialized")
@@ -201,8 +203,18 @@ class TelegrafPyV2:
             # Continue without extensions - no impact on core functionality
             self.extension_manager = None
 
+    def _log_level(self) -> int:
+        """--debug, then the environment, then the configuration"""
+        settings = self.config.get("global", {})
+        if self.debug or settings.get("debug"):
+            return logging.DEBUG
+        name = (os.environ.get("TELEGRAFPY_LOG_LEVEL") or self.config.get("logging", {}).get("level")
+                or settings.get("log_level") or "INFO")
+        return getattr(logging, name.upper(), logging.INFO)
+
     def _setup_logging(self):
-        """Set up logging with optional log rotation.
+        """Set up logging with optional log rotation. Called twice: before and after the
+        configuration is read. TELEGRAFPY_LOG_FILE and TELEGRAFPY_LOG_LEVEL win over it.
 
         Config keys (under [logging] in TOML):
           log_file           path to log file           (default: telegrafpy.log)
@@ -210,31 +222,34 @@ class TelegrafPyV2:
           backup_count       rotated files to keep       (default: 5)
           level              log level string            (default: INFO)
         """
+        first = not self._log_handlers
         log_cfg = self.config.get("logging", {}) if self.config else {}
-        log_file    = log_cfg.get("log_file",     os.environ.get("TELEGRAFPY_LOG_FILE", "telegrafpy.log"))
+        log_file    = os.environ.get("TELEGRAFPY_LOG_FILE") or log_cfg.get("log_file")
         max_bytes   = int(log_cfg.get("max_bytes",    10 * 1024 * 1024))   # 10 MB
         backup_count = int(log_cfg.get("backup_count", 5))
-        level_str   = log_cfg.get("level",        os.environ.get("TELEGRAFPY_LOG_LEVEL", "INFO")).upper()
-        level       = getattr(logging, level_str, logging.INFO)
 
         fmt = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 
-        # Rotating file handler — prevents unbounded log growth
-        Path(log_file).parent.mkdir(parents=True, exist_ok=True)
-        file_handler = logging.handlers.RotatingFileHandler(
-            log_file, maxBytes=max_bytes, backupCount=backup_count
-        )
-        file_handler.setFormatter(fmt)
-
-        console_handler = logging.StreamHandler(sys.stdout)
-        console_handler.setFormatter(fmt)
+        handlers = [logging.StreamHandler(sys.stdout)]
+        if log_file or not first:  # the configuration may still name another file
+            # Rotating file handler — prevents unbounded log growth
+            path = Path(log_file or "telegrafpy.log")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            handlers.append(logging.handlers.RotatingFileHandler(
+                path, maxBytes=max_bytes, backupCount=backup_count))
 
         root = logging.getLogger()
-        root.setLevel(level)
+        root.setLevel(self._log_level())
         # Avoid duplicate handlers if called more than once
-        root.handlers.clear()
-        root.addHandler(file_handler)
-        root.addHandler(console_handler)
+        if first:
+            root.handlers.clear()
+        for old in self._log_handlers:
+            root.removeHandler(old)
+            old.close()
+        self._log_handlers = handlers
+        for handler in handlers:
+            handler.setFormatter(fmt)
+            root.addHandler(handler)
 
     def validate_config_only(self) -> List[str]:
         """Validate configuration without starting the pipeline.
@@ -245,6 +260,7 @@ class TelegrafPyV2:
 
         if not self.load_config():
             return ["Config load failed (see log output above)"]
+        errors += unknown_settings(self.config)
 
         # Discover plugin classes and check each config against its constructor.
         # Nothing is instantiated, so validation opens no connections and creates no files.
@@ -265,7 +281,7 @@ class TelegrafPyV2:
                     errors.append(f"[{label}] unknown plugin type")
                     continue
                 try:
-                    self.plugin_manager.bind_config(plugin_class, plugin_config)
+                    self.plugin_manager.bind_config(plugin_class, plugin_config, strict=True)
                     found.append(plugin_class)  # counted in the summary only
                 except Exception as e:
                     errors.append(f"[{label}] {e}")
@@ -293,6 +309,7 @@ class TelegrafPyV2:
 
             # Get current configuration
             self.config = self.config_manager.get_config()
+            self._setup_logging()  # again: now [logging] and [global] are known
 
             # Register for configuration changes
             self.config_manager.register_change_handler(self._handle_config_change)
@@ -1153,10 +1170,10 @@ class TelegrafPyV2:
         global_config = change_event.new_config.get('global', {})
 
         # Update log level if changed
-        if 'log_level' in global_config:
-            new_level = global_config['log_level']
-            logging.getLogger().setLevel(getattr(logging, new_level, logging.INFO))
-            logging.info(f"Log level updated to {new_level}")
+        if 'log_level' in global_config or 'debug' in global_config:
+            new_level = self._log_level()
+            logging.getLogger().setLevel(new_level)
+            logging.info(f"Log level updated to {logging.getLevelName(new_level)}")
 
     async def stop(self):
         """Stop the TelegrafPy agent gracefully"""
@@ -1272,16 +1289,14 @@ async def main():
     parser = argparse.ArgumentParser(description="TelegrafPy V2 - High-Performance Metric Collection")
     parser.add_argument("--config", "-c", required=True, help="Configuration file path")
     parser.add_argument("--debug", "-d", action="store_true", help="Enable debug logging")
+    parser.add_argument("--version", action="version", version=f"TelegrafPy {__version__}")
     parser.add_argument("--validate-config", action="store_true",
                         help="Validate configuration and exit (don't start the pipeline)")
 
     args = parser.parse_args()
 
-    if args.debug:
-        logging.getLogger().setLevel(logging.DEBUG)
-
     # Create agent
-    agent = TelegrafPyV2(args.config)
+    agent = TelegrafPyV2(args.config, debug=args.debug)
 
     try:
         if args.validate_config:

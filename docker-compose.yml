@@ -23,7 +23,6 @@ services:
       - "127.0.0.1:8081:8081"
     environment:
       - TELEGRAFPY_CONFIG=/app/config/telegrafpy.toml
-      - TELEGRAFPY_LOG_LEVEL=INFO
       - TELEGRAFPY_LOG_FILE=/var/log/telegrafpy/telegrafpy.log
       - INFLUXDB_TOKEN=${INFLUXDB_TOKEN:-telegrafpy-super-secret-auth-token}
       - REDIS_PASSWORD=${REDIS_PASSWORD:-telegrafpy123}

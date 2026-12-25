@@ -45,7 +45,6 @@ data:
     [agentic]
     enabled = true
     model = "claude-sonnet-4-6"
-    fast_model = "claude-haiku-4-5-20251001"
     # anthropic_api_key is injected from the Secret via env var ANTHROPIC_API_KEY
 
     # Probes and Prometheus reach the API on the pod IP (/health and /metrics need no

@@ -28,11 +28,11 @@ class QuestDBOutput(OutputPlugin):
             fields = {k: v if isinstance(v, (bool, int, float, str)) else str(v) for k, v in m.fields.items()
                       if v is not None and not (isinstance(v, float) and not math.isfinite(v))}
             if fields:
-                points.append({"measurement": m.name, "tags": m.tags, "fields": fields, "time": int(m.timestamp)})
+                points.append({"measurement": m.name, "tags": m.tags, "fields": fields, "time": round(m.timestamp * 1_000_000)})
         if not points:
             return 0
         return send_without_refused(points, self._post, "QuestDB")
 
     def _post(self, points: List[dict]):
-        return requests.post(f"{self.url}/write", params={"precision": "s"}, auth=self.auth, headers=self.headers,
-                             data=make_lines({"points": points}, "s").encode(), timeout=self.timeout, **self.options)
+        return requests.post(f"{self.url}/write", params={"precision": "u"}, auth=self.auth, headers=self.headers,
+                             data=make_lines({"points": points}, "u").encode(), timeout=self.timeout, **self.options)

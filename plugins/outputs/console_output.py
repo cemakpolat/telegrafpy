@@ -33,7 +33,7 @@ def to_line_protocol(metric: Metric) -> Optional[str]:
         return None
     tags = "".join(f",{_esc(k, ',= ')}={_esc(v, ',= ')}"
                    for k, v in sorted(metric.tags.items()) if v not in (None, ""))
-    return f"{_esc(metric.name, ', ')}{tags} {fields} {int(metric.timestamp * 1_000_000_000)}"
+    return f"{_esc(metric.name, ', ')}{tags} {fields} {round(metric.timestamp * 1_000_000) * 1000}"
 
 
 def _text(metric: Metric) -> str:

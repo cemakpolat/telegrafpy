@@ -52,7 +52,6 @@ def build_agentic_extension(dry_run: bool, poll_interval: int):
     config = {
         "enabled": True,
         "model": "claude-sonnet-4-6",
-        "fast_model": "claude-haiku-4-5-20251001",
         "anthropic_api_key": os.environ.get("ANTHROPIC_API_KEY", ""),
         "human_gate_risk_level": "HIGH",
         "gate_timeout_secs": 30,

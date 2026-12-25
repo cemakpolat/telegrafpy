@@ -4,10 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "telegrafpy"
-version = "1.0.0"
 description = "A Telegraf-style metrics agent in Python with 50+ plugins"
 readme = "README.md"
-dynamic = ["dependencies"]
+dynamic = ["dependencies", "version"]
 requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [
@@ -49,6 +48,7 @@ py-modules = ["agent", "base", "filter", "quickstart", "validate_config"]
 include = ["plugins*", "core*", "extensions*"]
 
 [tool.setuptools.dynamic]
+version = {attr = "base.__version__"}
 dependencies = {file = ["requirements.txt"]}
 
 [tool.setuptools.package-data]

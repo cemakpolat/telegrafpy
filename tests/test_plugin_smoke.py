@@ -430,7 +430,7 @@ def test_process_input():
     assert metric.fields["memory_mb"] > 1 and metric.fields["num_threads"] >= 1
     assert 0 < metric.fields["memory_percent"] < 100
     assert metric.fields["cpu_percent"] >= 0 and metric.fields["children_count"] >= 0
-    assert isinstance(metric.timestamp, int)
+    assert isinstance(metric.timestamp, (int, float))
 
 
 def test_logs_input_file(tmp_path):

@@ -82,7 +82,7 @@ class InfluxdbOutputPlugin(OutputPlugin):
                     "measurement": metric.name,
                     "tags": {str(k): str(v) for k, v in metric.tags.items()},  # Ensure strings
                     "fields": validated_fields,
-                    "time": metric.timestamp,
+                    "time": round(metric.timestamp * 1_000_000),
                 }
                 points.append(point)
 
@@ -94,7 +94,7 @@ class InfluxdbOutputPlugin(OutputPlugin):
 
         for attempt in range(1, self.retries + 1):
             try:
-                if self.client.write_points(points, time_precision='s', database=self.database):
+                if self.client.write_points(points, time_precision='u', database=self.database):
                     logging.debug(f"Successfully wrote {len(points)} points to InfluxDB")
                     return
                 error = RuntimeError("InfluxDB write returned False")

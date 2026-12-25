@@ -574,7 +574,7 @@ When the agent stops, it tries once more to send what is waiting. The rest is lo
 python quickstart.py --check-deps
 python quickstart.py --validate-only -c config/your_config.toml
 
-# Validate any configuration file
+# Validate any configuration file; also finds misspelled sections and settings
 python validate_config.py config/your_config.toml
 
 # List available configurations
@@ -617,6 +617,8 @@ python quickstart.py --list-configs
 python agent.py --config config.toml --debug
 python quickstart.py --dry-run -c config.toml  # Safe testing
 ```
+
+Permanently: `log_level` in `[global]`, or `level`, `log_file`, `max_bytes` and `backup_count` in `[logging]`. The environment variables `TELEGRAFPY_LOG_LEVEL` and `TELEGRAFPY_LOG_FILE` win over the file.
 
 ### Log Analysis
 ```bash

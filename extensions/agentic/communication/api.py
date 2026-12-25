@@ -11,6 +11,7 @@ Phase 4 Enhancements:
 - Request logging middleware
 """
 
+from base import __version__
 import hmac
 import json
 import logging
@@ -402,7 +403,7 @@ def create_api_app(agentic_ext) -> "FastAPI":
 
     app = FastAPI(
         title="TelegrafPy Agentic API",
-        version="0.1.0",
+        version=__version__,
         description="LLM-driven agent API for autonomous pipeline monitoring and remediation",
     )
 
@@ -483,7 +484,6 @@ def create_api_app(agentic_ext) -> "FastAPI":
             },
             "agents": {
                 "model": agentic_ext.config.model,
-                "fast_model": agentic_ext.config.fast_model,
                 "max_react_steps": agentic_ext.config.max_react_steps,
             },
         }

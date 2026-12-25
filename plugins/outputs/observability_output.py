@@ -165,7 +165,7 @@ class ObservabilityOutput(OutputPlugin):
 
                     series.append({
                         "metric": f"telegraf.{metric.name}_{field_name}",
-                        "points": [[metric.timestamp, numeric_value]],
+                        "points": [[int(metric.timestamp), numeric_value]],
                         "type": "gauge",
                         "host": hostname,
                         "tags": tags

@@ -148,7 +148,7 @@ class APMInput(InputPlugin):
             timestamp = data.get('timestamp')
             if timestamp:
                 try:
-                    timestamp = int(timestamp)
+                    timestamp = float(timestamp)
                 except (ValueError, TypeError):
                     timestamp = None
 

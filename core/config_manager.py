@@ -4,6 +4,7 @@ Handles configuration loading, validation, and runtime updates without restart
 """
 
 import asyncio
+import difflib
 import logging
 import signal
 import threading
@@ -16,6 +17,44 @@ from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
 import hashlib
 from .secret_manager import SecretManager, SecretConfig
+
+
+# Sections with fixed settings, and what kind of value each takes
+KNOWN_SETTINGS = {
+    "global": {"interval": "number", "log_level": "level", "debug": "bool"},
+    "logging": {"log_file": "text", "max_bytes": "number", "backup_count": "number", "level": "level"},
+    "buffer": {"max_size": "number", "batch_size": "number", "flush_interval": "number",
+               "num_partitions": "number", "backpressure_policy": "text"},
+    "output_manager": {"timeout": "number", "circuit_breaker": "bool", "retry_attempts": "number",
+                       "retry_delay": "number", "metric_buffer_limit": "number", "undelivered_path": "text"},
+    "plugin_manager": {"health_check_interval": "number", "auto_restart_failed": "bool",
+                       "max_restart_attempts": "number"},
+}
+# Sections that are checked where they are used
+OTHER_SECTIONS = {"inputs", "processors", "aggregators", "outputs", "extensions", "secrets", "agentic"}
+EXTENSIONS = {"ml", "streaming", "web", "cloud", "agentic"}
+LOG_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+
+
+def unknown_settings(config: Dict[str, Any]) -> List[str]:
+    """Sections and settings that nothing reads, most likely typing errors"""
+    from extensions.agentic.config import AgenticConfig
+    allowed = {**{section: set(keys) for section, keys in KNOWN_SETTINGS.items()},
+               "agentic": set(AgenticConfig.__dataclass_fields__),
+               "extensions": EXTENSIONS | {f"{name}_enabled" for name in EXTENSIONS}}
+
+    def unknown(what, name, known):
+        similar = difflib.get_close_matches(name, known, 1)
+        return f"{what} is unknown and ignored" + (f", did you mean '{similar[0]}'?" if similar else "")
+
+    found = []
+    for section, settings in config.items():
+        if section not in KNOWN_SETTINGS and section not in OTHER_SECTIONS:
+            found.append(unknown(f"[{section}]", section, [*KNOWN_SETTINGS, *OTHER_SECTIONS]))
+        elif section in allowed and isinstance(settings, dict):
+            found += [unknown(f"[{section}] {key}", key, allowed[section])
+                      for key in settings if key not in allowed[section]]
+    return found
 
 
 @dataclass
@@ -48,23 +87,25 @@ class ConfigValidator:
             if section not in config:
                 errors.append(f"Required section '{section}' is missing")
 
-        # Validate global section
-        if 'global' in config:
-            global_config = config['global']
-            if 'log_level' in global_config:
-                valid_levels = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
-                if global_config['log_level'] not in valid_levels:
-                    errors.append(f"Invalid log_level. Must be one of: {valid_levels}")
-
-        # Validate buffer configuration
-        if 'buffer' in config:
-            buffer_config = config['buffer']
-            if 'max_size' in buffer_config and buffer_config['max_size'] <= 0:
-                errors.append("Buffer max_size must be greater than 0")
-            if 'batch_size' in buffer_config and buffer_config['batch_size'] <= 0:
-                errors.append("Buffer batch_size must be greater than 0")
-            if 'num_partitions' in buffer_config and buffer_config['num_partitions'] <= 0:
-                errors.append("Buffer num_partitions must be greater than 0")
+        for section, settings in KNOWN_SETTINGS.items():
+            values = config.get(section, {})
+            if not isinstance(values, dict):
+                errors.append(f"'{section}' must be a section: [{section}]")
+                continue
+            for key, kind in settings.items():
+                if key not in values:
+                    continue
+                value, name = values[key], f"[{section}] {key}"
+                is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
+                if kind == "number" and not (is_number and value >= 0):
+                    errors.append(f"{name} must be a number, 0 or more, got {value!r}")
+                elif kind == "bool" and not isinstance(value, bool):
+                    errors.append(f"{name} must be true or false, got {value!r}")
+                elif kind == "level" and str(value).upper() not in LOG_LEVELS:
+                    errors.append(f"{name} must be one of {', '.join(LOG_LEVELS)}, got {value!r}")
+                elif value == 0 and name in ("[global] interval", "[buffer] max_size", "[buffer] batch_size",
+                                             "[buffer] num_partitions"):
+                    errors.append(f"{name} must be greater than 0")
 
         # Validate plugin sections
         for plugin_type in ['inputs', 'outputs', 'processors', 'aggregators']:
@@ -216,6 +257,8 @@ class ConfigManager:
             if not is_valid:
                 logging.error(f"Configuration validation failed: {errors}")
                 return False
+            for problem in unknown_settings(self.current_config):
+                logging.warning(problem)
 
             logging.info(f"Configuration loaded successfully from {self.config_path}")
             return True
@@ -344,6 +387,8 @@ class ConfigManager:
                 if not is_valid:
                     logging.error(f"New configuration is invalid: {errors}")
                     return False
+                for problem in unknown_settings(new_config):
+                    logging.warning(problem)
 
                 # Detect changes
                 changed_sections = self._detect_changed_sections(self.current_config, new_config)

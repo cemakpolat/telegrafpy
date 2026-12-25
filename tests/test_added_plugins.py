@@ -241,8 +241,8 @@ def test_questdb_skips_only_what_is_refused(web):
     out = QuestDBOutput(web.url, bearer_token="t", retries=1)
     out.write([Metric("cpu", {"h": "a b"}, {"i": n, "f": 0.5, "s": "bad" if n == 2 else "x", "nan": float("nan")}, TS)
                for n in range(4)])
-    assert stored == [f'cpu,h=a\\ b f=0.5,i={n}i,s="x" {TS}' for n in (0, 1, 3)]
-    assert web.seen[0].query == {"precision": ["s"]} and web.seen[0].headers["Authorization"] == "Bearer t"
+    assert stored == [f'cpu,h=a\\ b f=0.5,i={n}i,s="x" {TS}000000' for n in (0, 1, 3)]
+    assert web.seen[0].query == {"precision": ["u"]} and web.seen[0].headers["Authorization"] == "Bearer t"
     web.answers = {"/write": (503, "down")}
     with pytest.raises(WriteError, match="503"):
         out.write([Metric("cpu", {}, {"v": 1})])

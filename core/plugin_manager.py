@@ -498,9 +498,13 @@ class PluginManager:
         """Create plugin instance with proper parameter binding"""
         return plugin_class(**self.bind_config(plugin_class, config))
 
-    def bind_config(self, plugin_class: Type, config: Dict[str, Any]) -> Dict[str, Any]:
+    def bind_config(self, plugin_class: Type, config: Dict[str, Any], strict: bool = False) -> Dict[str, Any]:
         """Map config onto the constructor's parameters without instantiating.
-        Raises ValueError if a required parameter is missing."""
+        Raises ValueError if a required parameter is missing, with strict also if one is unknown."""
+        if issubclass(plugin_class, InputPlugin) and "interval" in config:
+            interval = config["interval"]
+            if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not interval > 0:
+                raise ValueError(f"interval must be a number of seconds above 0, got {interval!r}")
         # Applied by the agent, never passed on (see agent._limit_process_time)
         if "process_timeout" in config:
             limit = config["process_timeout"]
@@ -538,6 +542,8 @@ class PluginManager:
             if issubclass(plugin_class, AggregatorPlugin):
                 unknown |= set(extra) & {"fieldpass", "fielddrop"}  # aggregators apply these themselves
             unknown = sorted(unknown)
+            if unknown and strict:
+                raise ValueError(f"unknown settings: {', '.join(unknown)}")
             if unknown:
                 logging.warning(f"{plugin_class.__name__}: ignoring unknown config keys: {', '.join(unknown)}")
 

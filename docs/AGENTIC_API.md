@@ -95,7 +95,6 @@ Current pipeline snapshot and agent memory stats.
   },
   "agents": {
     "model": "claude-sonnet-4-6",
-    "fast_model": "claude-haiku-4-5-20251001",
     "max_react_steps": 10
   }
 }

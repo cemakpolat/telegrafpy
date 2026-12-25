@@ -4,13 +4,17 @@ import time
 from dataclasses import dataclass
 from enum import Enum
 
+__version__ = "1.0.0"
+
 
 class Metric:
-    def __init__(self, name: str, tags: Dict[str, str], fields: Dict[str, Any], timestamp: int = None):
+    def __init__(self, name: str, tags: Dict[str, str], fields: Dict[str, Any], timestamp: float = None):
+        """timestamp: seconds since 1970, by default now, to the microsecond. In whole seconds,
+        databases would keep only the last of several values that arrive within a second."""
         self.name = name
         self.tags = tags
         self.fields = fields
-        self.timestamp = timestamp or int(time.time())
+        self.timestamp = timestamp or round(time.time(), 6)
 
     def __repr__(self):
         return f"Metric(name={self.name}, tags={self.tags}, fields={self.fields}, timestamp={self.timestamp})"

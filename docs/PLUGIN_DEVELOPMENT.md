@@ -66,12 +66,12 @@ for path in Path(f"plugins/{category}s").glob("*.py"):
 ```python
 from base import Metric
 
-# All fields are required except timestamp (defaults to int(time.time()))
+# All fields are required except timestamp (defaults to now)
 m = Metric(
     name="cpu_usage",           # measurement name — becomes the table name in outputs
     tags={"host": "web-01"},    # low-cardinality labels (strings only)
     fields={"percent": 72.5},   # actual values (int, float, str, bool)
-    timestamp=1700000000,        # Unix epoch seconds (int)
+    timestamp=1700000000,        # Unix epoch seconds, may have decimals
 )
 
 # Access
@@ -84,7 +84,7 @@ m.timestamp     # 1700000000
 **Rules:**
 - Tags: strings only, low cardinality (host, region, env, plugin_name…)
 - Fields: any scalar — `float`, `int`, `str`, `bool`. Lists/dicts are not supported.
-- `timestamp` is always Unix epoch seconds (int). The pipeline does not convert timezones.
+- `timestamp` is always Unix epoch seconds, with microseconds as decimals. The pipeline does not convert timezones.
 
 ---
 

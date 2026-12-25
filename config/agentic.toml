@@ -10,7 +10,6 @@ enabled = true
 
 # LLM models — uses Anthropic API
 model = "claude-sonnet-4-6"          # orchestrator, diagnosis, remediation, reporting
-fast_model = "claude-haiku-4-5-20251001"  # monitoring agent (cheap + fast)
 
 # API key — leave empty to use ANTHROPIC_API_KEY env var
 anthropic_api_key = ""

@@ -50,7 +50,6 @@ RUN mkdir -p /var/log/telegrafpy /var/lib/telegrafpy/data \
 ENV PATH="/home/telegrafpy/.local/bin:$PATH"
 ENV PYTHONPATH="/app:$PYTHONPATH"
 ENV TELEGRAFPY_CONFIG="/app/config/telegrafpy.toml"
-ENV TELEGRAFPY_LOG_LEVEL="INFO"
 ENV TELEGRAFPY_LOG_FILE="/var/log/telegrafpy/telegrafpy.log"
 
 # Switch to non-root user

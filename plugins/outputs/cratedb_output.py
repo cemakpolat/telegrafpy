@@ -42,7 +42,7 @@ class CrateDBOutput(OutputPlugin):
         return send_without_refused(metrics, self._insert, "CrateDB")
 
     def _insert(self, metrics: List[Metric]):
-        rows = [[int(m.timestamp) * 1000, m.name, m.tags,
+        rows = [[round(m.timestamp * 1000), m.name, m.tags,
                  {k: v for k, v in m.fields.items() if not (isinstance(v, float) and not math.isfinite(v))}]
                 for m in metrics]
         response = self._sql(f'INSERT INTO {self.table} ("timestamp", "name", "tags", "fields") VALUES (?, ?, ?, ?)',

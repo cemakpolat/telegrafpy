@@ -99,7 +99,7 @@ class TestInfluxDBOutputPlugin:
         assert cpu_point["measurement"] == "cpu"
         assert cpu_point["tags"]["host"] == "server1"
         assert cpu_point["fields"]["usage"] == 45.2
-        assert cpu_point["time"] == 1234567890
+        assert cpu_point["time"] == 1234567890 * 1_000_000
 
     @patch('plugins.outputs.influxdb_output.InfluxDBClient')
     def test_data_type_validation(self, mock_client_class):

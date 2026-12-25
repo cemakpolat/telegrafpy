@@ -223,7 +223,6 @@ class ScenarioRunner:
         config = {
             "enabled": True,
             "model": "claude-sonnet-4-6",
-            "fast_model": "claude-haiku-4-5-20251001",
             "anthropic_api_key": os.environ.get("ANTHROPIC_API_KEY", "dummy"),
             "human_gate_risk_level": "HIGH",
             "gate_timeout_secs": 10,

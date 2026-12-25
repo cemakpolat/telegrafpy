@@ -11,7 +11,6 @@ class AgenticConfig:
 
     # LLM models
     model: str = "claude-sonnet-4-6"
-    fast_model: str = "claude-haiku-4-5-20251001"
     anthropic_api_key: Optional[str] = None
 
     # Human approval gate — actions at or above this risk level pause for human confirmation

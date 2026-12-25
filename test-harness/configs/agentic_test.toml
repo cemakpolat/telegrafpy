@@ -13,7 +13,6 @@ log_level = "INFO"
 [agentic]
 enabled = true
 model = "claude-sonnet-4-6"
-fast_model = "claude-haiku-4-5-20251001"
 anthropic_api_key = ""              # set via ANTHROPIC_API_KEY env var
 human_gate_risk_level = "HIGH"
 gate_timeout_secs = 120

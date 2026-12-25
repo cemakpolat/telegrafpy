@@ -3,6 +3,7 @@ Web API Server for TelegrafPy
 Read-only REST API for monitoring a running agent
 """
 
+from base import __version__
 import asyncio
 import hmac
 import logging
@@ -96,7 +97,7 @@ class WebAPIServer:
         app = FastAPI(
             title="TelegrafPy API",
             description="REST API for TelegrafPy monitoring",
-            version="2.0.0",
+            version=__version__,
         )
         app.state.agent = self.telegraf_instance
 

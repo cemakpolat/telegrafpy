@@ -2,14 +2,13 @@
 Health checker — used by GET /health to report liveness/readiness.
 """
 
+from base import __version__
 import time
 from typing import Any, Dict
 
 
 class HealthChecker:
     """Inspect AgenticExtension internals and return a structured health report."""
-
-    _VERSION = "1.0.0"
 
     def __init__(self, agentic_ext):
         self._ext = agentic_ext
@@ -87,5 +86,5 @@ class HealthChecker:
             "checks": checks,
             "open_incidents": open_incidents,
             "uptime_seconds": round(time.time() - self._start_time, 1),
-            "version": self._VERSION,
+            "version": __version__,
         }
