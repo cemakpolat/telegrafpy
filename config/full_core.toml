@@ -5,7 +5,6 @@
 [global]
 debug = false
 log_level = "INFO"
-data_format = "json"
 
 # Secret Management Configuration
 [secrets]
@@ -231,7 +230,7 @@ format = "json"
 
 # File output for data persistence
 [outputs.file]
-path = "/var/log/telegrafpy/phase1_metrics.jsonl"
+path = "data/phase1_metrics.jsonl"
 rotation_interval = "1h"
 rotation_max_size = "100MB"
 rotation_max_archives = 24

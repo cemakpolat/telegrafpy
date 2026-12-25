@@ -141,14 +141,12 @@ graph TB
     end
 
     subgraph "ML Extension Detail"
-        ML_BASE[MLProcessor Base]
-        ML_MODEL[MLModel Interface]
-        ISOLATION[Isolation Forest<br/>Anomaly Detection]
+        ML_BASE[Anomaly Detection<br/>One series per name and tags]
+        RANGE[Normal Range<br/>of every field]
         TRAINING[Online Learning<br/>Model Updates]
 
-        ML_BASE --> ML_MODEL
-        ML_MODEL --> ISOLATION
-        ISOLATION --> TRAINING
+        ML_BASE --> RANGE
+        RANGE --> TRAINING
     end
 
     subgraph "Streaming Extension Detail"

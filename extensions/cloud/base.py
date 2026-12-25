@@ -166,7 +166,6 @@ class CloudInput(InputPlugin, ABC):
                  cloud_provider: CloudProvider,
                  metrics_config: List[Dict[str, Any]],
                  collection_interval: int = 300,
-                 max_metrics_per_request: int = 100,
                  **kwargs):
         """
         Initialize cloud input plugin
@@ -175,13 +174,11 @@ class CloudInput(InputPlugin, ABC):
             cloud_provider: Cloud provider instance
             metrics_config: List of metrics to collect
             collection_interval: How often to collect metrics (seconds)
-            max_metrics_per_request: Maximum metrics per API request
         """
         self.cloud_provider = cloud_provider
         self.metrics_config = metrics_config
         self.collection_interval = collection_interval
         self.interval = collection_interval  # the agent polls gather() at this rate
-        self.max_metrics_per_request = max_metrics_per_request
 
         # Collection state
         self._last_collection = 0
@@ -298,41 +295,3 @@ class CloudResourceDiscovery(ABC):
             self._last_discovery = time.time()
         except Exception as e:
             logging.error(f"Error refreshing resource discovery: {e}")
-
-
-class CloudMetricFilter:
-    """
-    Filter and transform cloud metrics based on rules
-    """
-
-    def __init__(self, filter_rules: List[Dict[str, Any]]):
-        """
-        Initialize metric filter
-
-        Args:
-            filter_rules: List of filter rule dictionaries
-        """
-        self.filter_rules = filter_rules
-
-    def should_include_metric(self, cloud_metric: CloudMetric) -> bool:
-        """Check if metric should be included based on filter rules"""
-        # Implementation would check various filters
-        # For now, include all metrics
-        return True
-
-    def transform_metric(self, cloud_metric: CloudMetric) -> CloudMetric:
-        """Transform metric based on transformation rules"""
-        # Implementation would apply transformations
-        # For now, return unchanged
-        return cloud_metric
-
-    def filter_and_transform(self, cloud_metrics: List[CloudMetric]) -> List[CloudMetric]:
-        """Filter and transform a list of cloud metrics"""
-        result = []
-
-        for metric in cloud_metrics:
-            if self.should_include_metric(metric):
-                transformed_metric = self.transform_metric(metric)
-                result.append(transformed_metric)
-
-        return result

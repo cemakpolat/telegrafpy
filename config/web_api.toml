@@ -5,7 +5,6 @@
 [global]
 debug = false
 log_level = "INFO"
-data_format = "json"
 
 # Phase 2 Extensions Configuration
 [extensions]
@@ -93,7 +92,7 @@ format = "json"
 namedrop = ["*"]               # Disable console output to reduce noise
 
 [outputs.file]
-path = "/var/log/telegrafpy/web_api_metrics.jsonl"
+path = "data/web_api_metrics.jsonl"
 rotation_interval = "1h"
 rotation_max_size = "10MB"
 rotation_max_archives = 6

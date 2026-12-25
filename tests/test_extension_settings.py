@@ -94,10 +94,10 @@ def test_web_refuses_an_unresolved_secret_as_api_key():
 def test_ml_defaults_and_models_path():
     a, b = specs("ml", "processors", {
         "models_path": "models", "auto_training": False, "training_window": 500,
-        "processors": {"anomaly_detection": [{"alias": "a"}, {"model_path": "own.pkl", "training_enabled": True}]}})
+        "processors": {"anomaly_detection": [{"alias": "a"}, {"model_path": "own.json", "training_enabled": True}]}})
     assert (a["training_enabled"], a["training_window"]) == (False, 500)
-    assert Path(a["model_path"]) == Path("models/a.pkl")
-    assert (b["training_enabled"], b["model_path"]) == (True, "own.pkl")
+    assert Path(a["model_path"]) == Path("models/a.json")
+    assert (b["training_enabled"], b["model_path"]) == (True, "own.json")
 
 
 def test_ml_models_survive_a_restart(tmp_path):
@@ -107,10 +107,10 @@ def test_ml_models_survive_a_restart(tmp_path):
     def score(p):
         return p.process([Metric("cpu", {}, {"usage": 90.0})])[0].fields.get("anomaly_score")
 
-    path = tmp_path / "models" / "cpu.pkl"
+    path = tmp_path / "models" / "cpu.json"
     first = processor(training_window=60)
     first.process([Metric("cpu", {}, {"usage": 50.0 + i % 5}) for i in range(100)])
-    assert [len(s["samples"]) for s in first._series.values()] == [60]
+    assert [len(s.samples) for s in first._series.values()] == [60]
     expected = score(first)
     assert expected is not None
     assert score(processor(training_enabled=False)) == pytest.approx(expected)

@@ -78,7 +78,7 @@ Advanced capabilities that don't affect core stability:
 graph TB
     subgraph ML[Machine Learning Extension]
         ML1[Anomaly Detection]
-        ML2[Isolation Forest]
+        ML2[Normal Range per Series]
         ML3[Online Learning]
         ML4[Context-aware Alerts]
     end

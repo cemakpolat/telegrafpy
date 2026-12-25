@@ -137,7 +137,8 @@ def test_ml_processor_trains_then_scores_metrics():
 
     noise = random.Random(0)
     warmup = [Metric("cpu", {}, {"usage": noise.gauss(50.0, 2.0)}) for _ in range(100)]
-    assert all("anomaly_detected" not in m.fields for m in run_processors(agent, warmup))
+    warmup = run_processors(agent, warmup)
+    assert all("anomaly_detected" not in m.fields for m in warmup)
 
     normal, outlier, other = run_processors(agent, [
         Metric("cpu", {}, {"usage": 50.0}),

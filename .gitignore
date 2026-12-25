@@ -33,6 +33,10 @@ env/
 *.swo
 *~
 
+# Written by the sample configurations
+/data/
+/telegrafpy.toml
+
 # Logs
 *.log
 logs/

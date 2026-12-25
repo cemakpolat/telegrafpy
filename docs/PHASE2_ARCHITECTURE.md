@@ -17,7 +17,7 @@
 
 ```python
 # Optional ML interface - only loaded when ML plugins present
-from extensions.ml.base import MLProcessor  # Optional import
+from extensions.ml import AnomalyDetectionProcessor  # Optional import
 ```
 
 ### Component 2: Streaming Architecture (Optional)
@@ -51,7 +51,6 @@ telegrafpy/
 ├── extensions/              # Phase 2 - New, Optional
 │   ├── ml/                  # ML Framework
 │   │   ├── __init__.py
-│   │   ├── base.py          # ML interfaces
 │   │   ├── models/          # Pre-trained models
 │   │   └── processors/      # ML processor plugins
 │   ├── streaming/           # Streaming Framework

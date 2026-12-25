@@ -5,7 +5,6 @@
 [global]
 debug = false
 log_level = "INFO"
-data_format = "json"
 
 # Phase 2 Extensions Configuration (completely optional)
 [extensions]
@@ -16,21 +15,20 @@ cloud_enabled = false      # Disable cloud extensions
 
 # ML Extension Configuration (only processed if ml_enabled = true)
 [extensions.ml]
-models_path = "/opt/telegrafpy/models"
+models_path = "data/models"      # What was learned survives a restart
 auto_training = true
 training_window = 1000
 
 # ML Processors Configuration
 [extensions.ml.processors.anomaly_detection]
-model_path = "/opt/telegrafpy/models/anomaly_detector.pkl"
-contamination = 0.05           # Expect 5% anomalies
+contamination = 0.05           # Up to 5% of the learned samples may be unusual
 sensitivity = 0.8              # High sensitivity
 training_enabled = true        # Enable online learning
-update_interval = 3600         # Update model hourly
+update_interval = 60           # Update the normal range every minute
 alert_threshold = -0.3         # Stricter threshold for alerts
 namepass = ["cpu", "ram", "network", "kubernetes_pod"]  # Only monitor these metrics
 include_scores = true          # Include anomaly scores in output
-include_context = true         # Include statistical context
+include_context = true         # Name the field that is unusual
 
 # Phase 1 Configuration (completely unchanged and unaffected)
 [buffer]
@@ -102,7 +100,7 @@ format = "json"
 anomaly_severity = ["minor", "warning", "critical"]
 
 [outputs.file]
-path = "/var/log/telegrafpy/phase2_ml_metrics.jsonl"
+path = "data/phase2_ml_metrics.jsonl"
 rotation_interval = "1h"
 rotation_max_size = "50MB"
 rotation_max_archives = 12

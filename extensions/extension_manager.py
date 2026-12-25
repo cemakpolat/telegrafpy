@@ -319,7 +319,7 @@ class ExtensionManager:
                     config = {**defaults, **shared, **table}
                     if ext == 'ml' and ext_config.get('models_path') and 'model_path' not in config:
                         name = table.get('alias') or key
-                        config['model_path'] = str(Path(ext_config['models_path']) / f"{name}.pkl")
+                        config['model_path'] = str(Path(ext_config['models_path']) / f"{name}.json")
                     type_name = config.pop('processor_type', None) or config.pop('type', None) or key
                     specs.append((ext, key, classes.get(type_name), config))
         return specs

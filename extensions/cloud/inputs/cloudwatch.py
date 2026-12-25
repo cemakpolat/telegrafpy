@@ -116,10 +116,6 @@ class CloudWatchInput(CloudInput):
         """Collect metrics from CloudWatch"""
         cloud_metrics, errors = [], []
 
-        # Auto-discover resources if enabled
-        if self.auto_discover_resources:
-            self._update_metrics_from_discovery()
-
         # Calculate time range for metric collection
         end_time = time.time() - self.delay  # Account for CloudWatch delay
         start_time = end_time - self.period
@@ -218,12 +214,6 @@ class CloudWatchInput(CloudInput):
 
         except Exception as e:
             logging.error(f"Error discovering resources: {e}")
-
-    def _update_metrics_from_discovery(self):
-        """Update metrics configuration based on discovered resources"""
-        # This would dynamically update metrics_config based on discovered resources
-        # For now, we use the discovery in _get_dimensions_for_namespace
-        pass
 
     def _map_statistic_to_aggregation(self, statistic: str) -> MetricAggregationType:
         """Map CloudWatch statistic to aggregation type"""

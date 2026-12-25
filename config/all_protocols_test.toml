@@ -3,9 +3,6 @@
 # Comprehensive Test Configuration for TelegrafPy
 # This configuration demonstrates all protocols for testing with simulated devices
 
-[plugin_manager]
-global_interval = 5
-max_workers = 10
 
 # ====================
 # INPUT PLUGINS

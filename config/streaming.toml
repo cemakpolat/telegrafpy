@@ -5,7 +5,6 @@
 [global]
 debug = false
 log_level = "INFO"
-data_format = "json"
 
 # Phase 2 Extensions Configuration
 [extensions]
@@ -30,7 +29,7 @@ group_by_tags = ["host", "service"]         # Group metrics by these tags
 output_prefix = "realtime"
 include_raw_count = true
 include_window_metadata = true
-namepass = ["cpu", "memory", "network"]     # Only process these metrics
+namepass = ["cpu", "ram", "network"]     # Only process these metrics
 
 [extensions.streaming.processors.trend_analyzer]
 processor_type = "sliding_window_analyzer"
@@ -40,7 +39,7 @@ processing_interval = 30.0                  # Process every 30 seconds
 aggregation_functions = ["mean", "stddev", "min", "max"]
 group_by_tags = ["host", "datacenter"]
 output_prefix = "trending"
-namepass = ["cpu", "memory", "disk_io", "network"]
+namepass = ["cpu", "ram", "disk", "network"]
 
 # Phase 1 Configuration (completely unchanged)
 [buffer]
@@ -105,7 +104,7 @@ format = "json"
 namepass = ["*realtime*", "*trending*"]     # Show streaming results
 
 [outputs.file]
-path = "/var/log/telegrafpy/streaming_metrics.jsonl"
+path = "data/streaming_metrics.jsonl"
 rotation_interval = "30m"
 rotation_max_size = "25MB"
 rotation_max_archives = 24

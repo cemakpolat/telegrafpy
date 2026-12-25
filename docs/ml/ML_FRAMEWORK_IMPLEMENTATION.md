@@ -14,7 +14,6 @@ extensions/ml/
 ├── forecasting.py       # Time-series forecasting implementations
 ├── USAGE.md            # Usage guide and examples
 └── [existing files]
-    ├── base.py         # MLModel and MLProcessor base classes
     └── processors/     # Processor implementations
 ```
 
@@ -192,8 +191,6 @@ incidents = observer.detect_anomalies(snapshot)  # Includes ML detections
 
 **Conditional (ML_AVAILABLE):**
 - `IsolationForestDetector`
-- `MLProcessor`
-- `MLModel`
 - `AnomalyDetectionProcessor`
 
 ## Graceful Degradation

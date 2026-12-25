@@ -23,8 +23,6 @@ from .forecasting import (
 
 # ML-dependent components, imported on first use (see __getattr__)
 _LAZY = {
-    'MLProcessor': '.base',
-    'MLModel': '.base',
     'AnomalyDetectionProcessor': '.processors.anomaly_detection',
     'IsolationForestDetector': '.models',
 }
@@ -47,8 +45,6 @@ if ML_AVAILABLE:
         'EnsembleDetector',
         'Forecaster',
         'ExponentialSmoothingForecaster',
-        'MLProcessor',
-        'MLModel',
         'AnomalyDetectionProcessor',
         'check_ml_dependencies',
     ]

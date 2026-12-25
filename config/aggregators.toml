@@ -5,7 +5,6 @@
 [global]
 debug = false
 log_level = "INFO"
-data_format = "json"
 
 # Buffer configuration
 [buffer]
@@ -53,7 +52,7 @@ interfaces = ["*"]
 [processors.add_tag]
 key = "environment"
 value = "phase1_test"
-namepass = ["cpu", "memory", "network"]
+namepass = ["cpu", "ram", "network"]
 
 # ====================
 # AGGREGATOR PLUGINS

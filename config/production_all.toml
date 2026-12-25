@@ -5,7 +5,6 @@
 [global]
 debug = false
 log_level = "INFO"
-data_format = "json"
 
 # Buffer configuration for high-throughput
 [buffer]
@@ -133,7 +132,7 @@ timeout = 5
 [processors.add_tag]
 key = "environment"
 value = "production"
-namepass = ["cpu", "memory", "network"]
+namepass = ["cpu", "ram", "network"]
 
 # Data enrichment with Python
 [processors.python_code]

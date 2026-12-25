@@ -86,7 +86,6 @@ TelegrafPy uses TOML configuration files with this structure:
 [global]
 debug = false
 log_level = "INFO"
-data_format = "json"
 
 # Phase 2 Extensions (optional - default: all disabled)
 [extensions]
@@ -157,14 +156,14 @@ python agent.py --config config/ml.toml
 
 **What happens**:
 - Collects CPU/RAM metrics every 10 seconds
-- Trains Isolation Forest model on first 100 data points
-- Adds an anomaly score to each metric and tags its severity
-- Saves the trained models, so a restart does not start over
-- Updates model every hour
+- Learns the normal range of every series from its first 100 samples (about 17 minutes)
+- Adds an anomaly score to each metric, tags its severity and names the unusual field
+- Saves what it learned, so a restart does not start over
+- Updates the normal range every minute
 
 **Expected Output**:
 ```json
-{"name": "cpu", "fields": {"usage_percent": 97.0, "anomaly_detected": 1, "anomaly_score": -0.12, "anomaly_threshold": -0.3}, "tags": {"anomaly_severity": "warning", "anomaly_type": "statistical"}, "timestamp": 1703123400}
+{"name": "cpu", "fields": {"usage_percent": 97.0, "anomaly_detected": 1, "anomaly_score": -0.12, "anomaly_threshold": -0.3, "anomaly_field": "usage_percent"}, "tags": {"anomaly_severity": "warning", "anomaly_type": "statistical"}, "timestamp": 1703123400}
 ```
 
 ### Example 3: Real-time Stream Analytics
@@ -247,11 +246,11 @@ python agent.py --config config/cloud.toml
 ```mermaid
 graph TD
     A[Raw Metrics] --> B[Feature Extraction]
-    B --> C{Model Trained?}
-    C -->|No| D[Training Mode<br/>Collect 100+ samples]
-    C -->|Yes| E[Prediction Mode]
+    B --> C{100 samples<br/>seen?}
+    C -->|No| D[Collect samples]
+    C -->|Yes| E[Compare with<br/>normal range]
 
-    D --> F[Train Isolation Forest]
+    D --> F[Learn normal range]
     F --> E
 
     E --> G[Calculate Anomaly Score]
@@ -265,7 +264,7 @@ graph TD
     K --> M[Output Pipeline]
     L --> M
 
-    N[Timer: Update Interval] --> O[Retrain Model]
+    N[Timer: Update Interval] --> O[Learn normal range again]
     O --> E
 
     style D fill:#fff3e0
@@ -284,21 +283,21 @@ pip install numpy scikit-learn
 ml_enabled = true
 
 [extensions.ml.processors.anomaly_detection]
-contamination = 0.05        # Expect 5% anomalies
-sensitivity = 0.8           # High sensitivity
+contamination = 0.05        # Up to 5% of the learned samples may be unusual
+sensitivity = 0.8           # 0.0 to 1.0, higher finds smaller deviations
 training_enabled = true     # Enable online learning
-update_interval = 3600      # Update model hourly
+update_interval = 60        # Seconds between updates of the normal range
 ```
 
 Settings for all ML processors go in `[extensions.ml]`; a processor's own table wins:
 
 | Setting | Meaning | Per processor |
 |---------|---------|---------------|
-| `models_path` | Folder for trained models, one file per processor | `model_path` (a file) |
+| `models_path` | Folder for what was learned, one file per processor | `model_path` (a file) |
 | `auto_training` | Learn from incoming metrics | `training_enabled` |
 | `training_window` | Most recent samples kept per series | `training_window` |
 
-Model files are Python pickles, and loading one can run code. Keep them in a folder that other users cannot write to.
+Every combination of metric name and tags has its own normal range. Values that only grow, such as bytes sent, are judged by how fast they grow. A lasting change is reported until it makes up a good part of the last samples; after that it is normal. Each field is judged by itself: values that are normal alone but do not fit together are not noticed.
 
 **Use Cases**:
 - Server performance anomaly detection
@@ -665,4 +664,4 @@ Once you have TelegrafPy running:
 4. **Set up monitoring**: Use Grafana or similar for visualization
 5. **Automate deployment**: Set up systemd services or Kubernetes deployments
 
-For more advanced topics, see the main [README.md](README.md) and configuration examples in the `config/` directory.
+For more advanced topics, see the main [README.md](../README.md) and configuration examples in the `config/` directory.
