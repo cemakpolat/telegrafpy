@@ -1,6 +1,7 @@
 """Changing plugins while the agent runs: config edits, pause, restart, auto-restart."""
 import asyncio
 import itertools
+import logging
 import threading
 import time
 
@@ -203,6 +204,17 @@ def test_plugin_that_does_not_start_goes_back_to_its_old_settings(tmp_path):
 
     run_agent(tmp_path, FULL, scenario)
     assert sorted(ticks()) == list(range(len(ticks())))
+
+
+@pytest.mark.parametrize("start", [FULL, FULL.replace("[outputs.store]", "")])  # changed output, new output
+def test_log_does_not_call_a_failed_plugin_started(tmp_path, caplog, start):
+    async def scenario(agent, edit):
+        logging.getLogger().addHandler(caplog.handler)  # the agent replaces the handlers at startup
+        await edit(FULL.replace('"one"', '"two"').replace("[outputs.store]", '[outputs.store]\nlabel = "cannot-start"'))
+        assert "Plugins (re)started: ['processor_tag'], removed: none" in caplog.text
+        assert "did not start with their new settings: ['output_store']" in caplog.text
+
+    run_agent(tmp_path, start, scenario)
 
 
 def test_settings_that_change_without_restarting_plugins(tmp_path):

@@ -663,7 +663,11 @@ class TelegrafPyV2:
             self._restarts.pop(name, None)
         if leftovers:
             await self._send_metrics_to_outputs(leftovers)
-        logging.info(f"Plugins (re)started: {sorted(changed) or 'none'}, removed: {sorted(gone) or 'none'}")
+        # Not created, or running again with its old settings
+        failed = {n for n in changed if result[n] is not wanted[n] or not result[n].plugin}
+        logging.info(f"Plugins (re)started: {sorted(changed - failed) or 'none'}, removed: {sorted(gone) or 'none'}")
+        if failed:
+            logging.error(f"Plugins that did not start with their new settings: {sorted(failed)}, see the errors above")
 
     @staticmethod
     async def _call_limited(seconds: float, func, *args):
@@ -1107,7 +1111,7 @@ class TelegrafPyV2:
         restart = self._needs_restart(old, new)
         if restart:
             logging.warning(f"Changes that take effect after a restart of the agent: {', '.join(restart)}")
-        logging.info("Configuration changes applied")
+        logging.info("Finished handling the configuration change")
 
     def _apply_runtime_settings(self, config: Dict[str, Any]):
         """Buffer and output manager settings that can change while running"""
