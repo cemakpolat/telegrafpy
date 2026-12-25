@@ -9,6 +9,7 @@ from unittest import mock
 
 import pytest
 
+from agent import TelegrafPyV2
 from base import Metric, __version__
 from core.config_manager import ConfigValidator, unknown_settings
 
@@ -133,3 +134,15 @@ def test_own_log_file_leaves_no_default_one(load, tmp_path):
     load('[global]\n[logging]\nlog_file = "own.log"\n')
     assert (tmp_path / "own.log").exists() and not (tmp_path / "telegrafpy.log").exists()
     assert len(logging.getLogger().handlers) == 2
+
+
+@pytest.mark.parametrize("global_interval, expected", [("interval = 2", [2, 2, 7]), ("", [5, 30, 7])])
+def test_global_interval_applies_unless_the_input_sets_its_own(tmp_path, global_interval, expected):
+    config = tmp_path / "c.toml"
+    config.write_text(f"[global]\n{global_interval}\n[inputs.cpu]\n[inputs.disk]\n[[inputs.ram]]\ninterval = 7\n")
+    agent = TelegrafPyV2(str(config))
+    assert agent.load_config() and agent.initialize_components()
+    assert [p.interval for p in agent.input_plugins] == expected
+    cloud = type("Cloud", (), {"collection_interval": 300, "interval": 300, "gather": lambda self: []})()
+    agent._apply_common_config(cloud, {}, "gather")
+    assert cloud.interval == 300

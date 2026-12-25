@@ -2,6 +2,14 @@
 
 `python agent.py --version` shows the version that is running.
 
+## 1.0.1 (2026-12-25)
+
+### Fixed
+- The CPU, disk, HTTP API, Kubernetes and certificate inputs follow `[global] interval`. Before,
+  they used their own default (5, 30, 5, 60 and 3600 seconds) unless their section had an
+  `interval`. With a short global interval, give Kubernetes and certificates a longer one:
+  `interval = 3600`. Cloud inputs keep their `collection_interval`.
+
 ## 1.0.0 (2026-12-25)
 
 ### Changed

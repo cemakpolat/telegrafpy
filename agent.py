@@ -418,10 +418,13 @@ class TelegrafPyV2:
         """Apply interval and the filters (namepass, namedrop, tagpass, tagdrop, namespace,
         fieldpass, fielddrop) for any plugin, whether or not it knows about them."""
         if method == "gather":
-            if "interval" in plugin_config:
-                plugin.interval = plugin_config["interval"]
+            interval = plugin_config.get("interval")
+            if interval is None and not hasattr(plugin, "collection_interval"):  # cloud inputs: requests cost money
+                interval = self.config.get("global", {}).get("interval")
+            if interval is not None:
+                plugin.interval = interval
             elif not hasattr(plugin, "interval"):
-                plugin.interval = self.config.get("global", {}).get("interval", 5.0)
+                plugin.interval = 5.0
 
         if method == "process" and plugin_config.get("process_timeout"):
             self._limit_process_time(plugin, plugin_config["process_timeout"])
