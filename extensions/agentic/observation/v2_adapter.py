@@ -1,0 +1,141 @@
+"""
+V2Adapter — bridges TelegrafPyV2's stats model to the PipelineSnapshot model
+expected by SystemObserver.
+
+TelegrafPyV2 uses MetricBuffer + AsyncOutputManager (not PipelineOrchestrator),
+so SystemObserver cannot be used directly. This adapter translates between the two.
+"""
+
+import time
+from typing import Any, Dict, List
+
+from extensions.agentic.observation.models import PipelineSnapshot
+
+
+class V2PipelineAdapter:
+    """
+    Wraps a TelegrafPyV2 instance and presents the same interface that
+    SystemObserver expects from a PipelineOrchestrator + PluginManager pair.
+
+    SystemObserver calls:
+      pipeline.get_stats()   → PipelineStats-like object
+      pipeline.get_status()  → dict
+      pipeline.max_queue_size → int
+      plugin_manager.get_all_plugins() → Dict[str, PluginInfo]
+      plugin_manager.get_performance_metrics() → dict
+    """
+
+    def __init__(self, agent: Any):
+        """
+        Args:
+            agent: A TelegrafPyV2 instance.
+        """
+        self._agent = agent
+        self.max_queue_size = 10_000   # default; overridden from buffer config if available
+
+    # ── Pipeline-like interface ────────────────────────────────────────────────
+
+    def get_stats(self) -> "_FakeStats":
+        status = self._agent.get_status()
+        m = status.get("internal_metrics", {})
+        buf = status.get("buffer", {})
+        return _FakeStats(
+            metrics_collected=m.get("total_metrics_received", 0),
+            metrics_written=m.get("total_metrics_sent", 0),
+            metrics_dropped=buf.get("total_dropped", 0),
+            errors_count=m.get("errors", 0),
+            input_errors=m.get("errors", 0),
+            processor_errors=0,
+            aggregator_errors=0,
+            output_errors=status.get("outputs", {}).get("total_writes_failed", 0),
+            start_time=m.get("start_time", time.time()),
+        )
+
+    def get_status(self) -> Dict[str, Any]:
+        status = self._agent.get_status()
+        m = status.get("internal_metrics", {})
+        buf = status.get("buffer", {})
+        plugins = status.get("plugins", {})
+        outputs = status.get("outputs", {})
+
+        uptime = time.time() - m.get("start_time", time.time())
+        throughput = m.get("total_metrics_received", 0) / max(1.0, uptime)
+
+        return {
+            "state": "running" if status.get("running") else "stopped",
+            "uptime_seconds": uptime,
+            "metrics_collected": m.get("total_metrics_received", 0),
+            "metrics_written": m.get("total_metrics_sent", 0),
+            "metrics_dropped": buf.get("total_dropped", 0),
+            "throughput_per_second": throughput,
+            "queue_size": buf.get("total_buffered", 0),
+            "errors": {
+                "total": m.get("errors", 0),
+                "input": m.get("errors", 0),
+                "processor": 0,
+                "aggregator": 0,
+                "output": outputs.get("total_writes_failed", 0),
+            },
+            "components": {
+                "inputs": len(self._agent.input_plugins),
+                "processors": len(self._agent.processor_plugins),
+                "aggregators": len(self._agent.aggregator_plugins),
+                "outputs": len(self._agent.output_plugins),
+            },
+        }
+
+
+class V2PluginManagerAdapter:
+    """Wraps TelegrafPyV2's PluginManager with the interface SystemObserver needs."""
+
+    def __init__(self, agent: Any):
+        self._agent = agent
+
+    def get_all_plugins(self) -> Dict[str, Any]:
+        if self._agent.plugin_manager:
+            return self._agent.plugin_manager.get_all_plugins()
+        return {}
+
+    def get_performance_metrics(self) -> Dict[str, Any]:
+        if self._agent.plugin_manager:
+            return self._agent.plugin_manager.get_performance_metrics()
+        return {"total_plugins": 0, "running_plugins": 0, "error_plugins": 0, "plugin_details": {}}
+
+    # Forward pause/resume/restart so tool calls still work
+    def pause_plugin(self, name: str) -> bool:
+        if self._agent.plugin_manager:
+            return self._agent.plugin_manager.pause_plugin(name)
+        return False
+
+    def resume_plugin(self, name: str) -> bool:
+        if self._agent.plugin_manager:
+            return self._agent.plugin_manager.resume_plugin(name)
+        return False
+
+    def restart_plugin(self, name: str) -> bool:
+        if self._agent.plugin_manager:
+            return self._agent.plugin_manager.restart_plugin(name)
+        return False
+
+    def get_plugin_info(self, name: str):
+        if self._agent.plugin_manager:
+            return self._agent.plugin_manager.get_plugin_info(name)
+        return None
+
+
+class _FakeStats:
+    """Minimal duck-type of PipelineStats for the V2 adapter."""
+
+    def __init__(self, **kwargs):
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+        self.start_time = kwargs.get("start_time", time.time())
+
+    @property
+    def uptime_seconds(self) -> float:
+        return time.time() - self.start_time
+
+    @property
+    def metrics_per_second(self) -> float:
+        uptime = self.uptime_seconds
+        return self.metrics_collected / uptime if uptime > 0 else 0.0

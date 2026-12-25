@@ -1,0 +1,267 @@
+"""BaseAgent — the ReAct loop using Anthropic tool_use."""
+
+import logging
+import time
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
+
+from extensions.agentic.communication.audit_log import AuditLog
+from extensions.agentic.communication.event_bus import AgentEventBus
+from extensions.agentic.config import AgenticConfig
+from extensions.agentic.memory.episodic import EpisodicMemory
+from extensions.agentic.memory.working import WorkingMemory
+from extensions.agentic.observation.models import AgentEvent
+from extensions.agentic.tools.registry import RiskLevel, ToolRegistry
+from extensions.agentic.communication.metrics import metrics as agent_metrics
+from extensions.agentic.agents.safe_remediations import validate_tool_call
+
+logger = logging.getLogger(__name__)
+
+# Human gate timeout signal (returned when gate times out)
+_GATE_TIMEOUT = "__gate_timeout__"
+
+
+@dataclass
+class AgentResult:
+    success: bool
+    conclusion: str
+    steps_taken: int = 0
+    tools_called: List[str] = None
+    error: Optional[str] = None
+    trace_id: Optional[str] = None
+
+    def __post_init__(self):
+        if self.tools_called is None:
+            self.tools_called = []
+
+
+class BaseAgent:
+    """
+    Implements the ReAct (Reason + Act) loop against the Anthropic messages API.
+
+    Each subclass provides:
+    - self.system_prompt  (str)
+    - self.model          (str, defaults to config.model)
+    - optionally override _pre_run() and _post_run()
+    """
+
+    name: str = "BaseAgent"
+
+    def __init__(
+        self,
+        config: AgenticConfig,
+        tool_registry: ToolRegistry,
+        episodic_memory: EpisodicMemory,
+        event_bus: AgentEventBus,
+        audit_log: AuditLog,
+    ):
+        self.config = config
+        self.tool_registry = tool_registry
+        self.episodic_memory = episodic_memory
+        self.event_bus = event_bus
+        self.audit_log = audit_log
+        self.model = config.model
+        self.system_prompt = "You are a TelegrafPy agent."
+
+        # lazy import so module loads without anthropic installed
+        self._client = None
+
+    def _get_client(self):
+        if self._client is None:
+            import anthropic
+            self._client = anthropic.Anthropic(api_key=self.config.anthropic_api_key)
+        return self._client
+
+    # ── Public entry point ─────────────────────────────────────────────────────
+
+    def run(
+        self,
+        goal: str,
+        working_memory: Optional[WorkingMemory] = None,
+        tool_names: Optional[List[str]] = None,
+    ) -> AgentResult:
+        """
+        Execute the ReAct loop for a given goal.
+
+        Args:
+            goal:          The objective for this agent run.
+            working_memory: Existing session context (created fresh if None).
+            tool_names:    Subset of tool registry to expose (all tools if None).
+        """
+        from extensions.agentic.observability.tracing import tracer, new_trace_id
+        trace_id = new_trace_id()
+        span = tracer.start_span(f"{self.name}.run", trace_id=trace_id, tags={"goal": goal[:80]})
+
+        wm = working_memory or WorkingMemory(incident_id="adhoc", goal=goal)
+        wm.trace_id = trace_id  # type: ignore[attr-defined]
+        tools = self.tool_registry.as_anthropic_tools(tool_names)
+        messages: List[Dict[str, Any]] = [{"role": "user", "content": goal}]
+
+        system = self._build_system(wm)
+        tools_called: List[str] = []
+
+        for step in range(self.config.max_react_steps):
+            wm.step_count = step + 1
+            agent_metrics.record_react_step(self.name)
+            try:
+                response = self._get_client().messages.create(
+                    model=self.model,
+                    max_tokens=4096,
+                    system=system,
+                    tools=tools,
+                    messages=messages,
+                )
+            except Exception as e:
+                logger.exception("%s: LLM call failed at step %d", self.name, step)
+                span.finish(error=str(e))
+                return AgentResult(
+                    success=False,
+                    conclusion="LLM call failed",
+                    steps_taken=step,
+                    tools_called=tools_called,
+                    error=str(e),
+                    trace_id=trace_id,
+                )
+
+            if response.stop_reason == "end_turn":
+                text = self._extract_text(response.content)
+                logger.info("%s: finished in %d steps — %s", self.name, step + 1, text[:120])
+                span.finish()
+                return AgentResult(
+                    success=True,
+                    conclusion=text,
+                    steps_taken=step + 1,
+                    tools_called=tools_called,
+                    trace_id=trace_id,
+                )
+
+            if response.stop_reason == "tool_use":
+                tool_results = self._handle_tool_calls(response.content, wm)
+                tools_called.extend(
+                    b.name for b in response.content if hasattr(b, "name")
+                )
+                messages.append({"role": "assistant", "content": response.content})
+                messages.append({"role": "user", "content": tool_results})
+                # Refresh system with updated working memory
+                system = self._build_system(wm)
+                continue
+
+            # Unexpected stop reason
+            break
+
+        span.finish(error="max_react_steps_reached")
+        return AgentResult(
+            success=False,
+            conclusion=f"Reached max steps ({self.config.max_react_steps}) without resolution",
+            steps_taken=self.config.max_react_steps,
+            tools_called=tools_called,
+            trace_id=trace_id,
+        )
+
+    # ── Tool execution ─────────────────────────────────────────────────────────
+
+    def _handle_tool_calls(self, content: list, wm: WorkingMemory) -> list:
+        results = []
+        for block in content:
+            if not hasattr(block, "type") or block.type != "tool_use":
+                continue
+
+            tool_name = block.name
+            tool_args = block.input or {}
+
+            # Validate that the tool call is safe (whitelisted pattern + valid args)
+            is_safe, error_msg = validate_tool_call(tool_name, tool_args)
+            if not is_safe:
+                logger.warning(f"Tool call validation failed: {tool_name} — {error_msg}")
+                result_data = {"error": f"Tool call rejected: {error_msg}"}
+                result_text = str(result_data)
+                self.audit_log.record(self.name, tool_name, tool_args, result_data, 0.0, wm.incident_id)
+                agent_metrics.record_tool_call(tool_name, self.name, False, 0.0)
+                results.append({
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": result_text,
+                })
+                continue
+
+            risk = self.tool_registry.get_risk(tool_name)
+
+            gate_level = RiskLevel[self.config.human_gate_risk_level]
+            if risk >= gate_level and not self.config.dry_run_always:
+                outcome = self._request_human_gate(tool_name, tool_args, wm)
+                agent_metrics.record_gate_request(
+                    "timeout" if outcome == _GATE_TIMEOUT else ("approved" if outcome else "rejected")
+                )
+                if outcome == _GATE_TIMEOUT:
+                    result_data = {"error": "Human approval timed out — action discarded"}
+                    result_text = str(result_data)
+                    agent_metrics.record_tool_call(tool_name, self.name, False, 0.0)
+                elif outcome is False:
+                    result_data = {"error": "Human rejected this action"}
+                    result_text = str(result_data)
+                    agent_metrics.record_tool_call(tool_name, self.name, False, 0.0)
+                else:
+                    tr = self.tool_registry.execute(tool_name, tool_args)
+                    result_data = tr.to_dict()
+                    result_text = str(result_data)
+                    wm.add_tool_result(tool_name, tool_args, result_data, tr.duration_ms)
+                    self.audit_log.record(self.name, tool_name, tool_args, result_data, tr.duration_ms, wm.incident_id)
+                    agent_metrics.record_tool_call(tool_name, self.name, tr.success, tr.duration_ms / 1000.0)
+            else:
+                dry = self.config.dry_run_always and risk > RiskLevel.READ
+                tr = self.tool_registry.execute(tool_name, tool_args)
+                result_data = tr.to_dict()
+                result_text = str(result_data)
+                wm.add_tool_result(tool_name, tool_args, result_data, tr.duration_ms)
+                self.audit_log.record(self.name, tool_name, tool_args, result_data, tr.duration_ms, wm.incident_id, dry_run=dry)
+                agent_metrics.record_tool_call(tool_name, self.name, tr.success, tr.duration_ms / 1000.0)
+
+            results.append({
+                "type": "tool_result",
+                "tool_use_id": block.id,
+                "content": result_text,
+            })
+        return results
+
+    def _request_human_gate(self, tool_name: str, args: Dict, wm: WorkingMemory) -> Any:
+        """Emit a human approval request event and wait for a response on the event bus."""
+        import threading
+        approved_container: List[Any] = []
+        ready = threading.Event()
+
+        def on_decision(event: AgentEvent):
+            if event.payload.get("tool") == tool_name and event.payload.get("incident_id") == wm.incident_id:
+                approved_container.append(event.payload.get("approved", False))
+                ready.set()
+
+        self.event_bus.subscribe("human.gate.decision", on_decision)
+        self.event_bus.emit(AgentEvent(
+            event_type="human.gate.request",
+            payload={
+                "tool": tool_name,
+                "args": args,
+                "risk": self.tool_registry.get_risk(tool_name).value,
+                "incident_id": wm.incident_id,
+                "agent": self.name,
+            },
+            source_agent=self.name,
+        ))
+
+        got = ready.wait(timeout=self.config.gate_timeout_secs)
+        self.event_bus.unsubscribe("human.gate.decision", on_decision)
+
+        if not got:
+            return _GATE_TIMEOUT
+        return approved_container[0] if approved_container else False
+
+    # ── Helpers ────────────────────────────────────────────────────────────────
+
+    def _build_system(self, wm: WorkingMemory) -> str:
+        return f"{self.system_prompt}\n\n--- WORKING MEMORY ---\n{wm.to_context_string()}"
+
+    @staticmethod
+    def _extract_text(content: list) -> str:
+        for block in content:
+            if hasattr(block, "type") and block.type == "text":
+                return block.text
+        return ""

@@ -1,0 +1,20 @@
+name: throughput_drop
+description: Significant drop in pipeline throughput (likely input plugin stalled or slow)
+match:
+  anomaly_type: throughput_drop
+  operator: ">="
+  threshold: 0.6  # 60% drop from baseline = CRITICAL
+
+diagnosis_hints: |
+  Check:
+  1. Is a specific input plugin blocked? (get_plugin_health)
+  2. Is the buffer full? (get_buffer_state)
+  3. Are outputs backed up? (get_output_health)
+
+remediation_steps:
+  - Restart the suspect input plugin (dry_run first)
+  - If buffer is full, temporarily disable slow output to flush
+  - Verify metrics resume flowing within 1 minute
+
+confidence_required: 0.7
+human_gate: false

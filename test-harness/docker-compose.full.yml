@@ -1,0 +1,69 @@
+# Scenario D — Full stack: both protocols at once
+#
+#   mqtt-sim ─► mosquitto ─┐
+#                          ├─► telegrafpy (mqtt + http_api inputs) ─► console + file
+#   http-sim (:8090) ──────┘
+#
+# Exercises two input protocols simultaneously through one pipeline, so you can
+# confirm fan-in, buffering, and multi-output fan-out together.
+#
+# Run:    docker compose -f test-harness/docker-compose.full.yml up --build
+# Watch:  docker compose -f test-harness/docker-compose.full.yml logs -f telegrafpy
+# Output: ./test-harness/out/all_metrics.jsonl  (mixed mqtt + http_api metrics)
+#
+# MQTT anomaly auto-fires after 60s; HTTP anomaly is manual:
+#   curl -X POST http://localhost:8090/anomaly/on
+
+name: telegrafpy-test-full
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    container_name: tp-mosquitto
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "1883:1883"
+    networks: [tp-net]
+
+  mqtt-sim:
+    build: ./simulators
+    container_name: tp-mqtt-sim
+    command: ["python", "mqtt_publisher.py"]
+    environment:
+      MQTT_BROKER: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_TOPIC_BASE: sensors/telemetry
+      MQTT_DEVICES: "5"
+      PUBLISH_INTERVAL: "2.0"
+      ANOMALY_AFTER: "60"
+      ANOMALY_KIND: spike
+    depends_on: [mosquitto]
+    networks: [tp-net]
+
+  http-sim:
+    build: ./simulators
+    container_name: tp-http-sim
+    command: ["python", "http_metrics_server.py"]
+    environment:
+      HTTP_PORT: "8090"
+      ANOMALY_AFTER: "0"
+    ports:
+      - "8090:8090"
+    networks: [tp-net]
+
+  telegrafpy:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: tp-agent
+    command: ["python", "main_v2.py", "--config", "/app/config/telegrafpy.toml"]
+    volumes:
+      - ./configs/full_test.toml:/app/config/telegrafpy.toml:ro
+      - ./out:/var/lib/telegrafpy/data
+    depends_on: [mosquitto, mqtt-sim, http-sim]
+    networks: [tp-net]
+
+networks:
+  tp-net:
+    driver: bridge

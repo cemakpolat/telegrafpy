@@ -1,0 +1,37 @@
+name: plugin_failure
+description: >
+  Puts the input_cpu plugin into an error state — simulates a plugin crash
+  or unrecoverable configuration error.
+  Expected agent behavior: PLUGIN_DOWN incident → diagnosis → restart plugin.
+
+steps:
+  - action: inject_plugin_error
+    plugin: input_cpu
+    error_msg: "simulated CPU plugin crash — /proc/stat permission denied"
+    wait_secs: 5
+    description: "Put input_cpu in error state"
+
+  - action: assert_incident
+    anomaly_type: PLUGIN_DOWN
+    plugin: input_cpu
+    min_severity: medium
+    timeout_secs: 120
+    description: "Expect a PLUGIN_DOWN incident for input_cpu"
+
+  - action: wait
+    secs: 30
+    description: "Allow agent time to diagnose and restart plugin"
+
+  - action: heal_plugins
+    wait_secs: 5
+    description: "Restore all plugins to running state"
+
+  - action: assert_resolved
+    anomaly_type: PLUGIN_DOWN
+    timeout_secs: 120
+    description: "Expect incident to auto-resolve after plugin heal"
+
+expected_incidents:
+  - anomaly_type: PLUGIN_DOWN
+    plugin: input_cpu
+    min_severity: medium

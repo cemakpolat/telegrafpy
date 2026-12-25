@@ -1,0 +1,131 @@
+# TelegrafPy Docker Configuration
+# Optimized for containerized deployment
+
+# Global settings
+[global]
+debug = false
+log_level = "INFO"
+data_format = "json"
+
+# Buffer configuration for container environments
+[buffer]
+max_size = 50000
+batch_size = 500
+flush_interval = 1.0
+num_partitions = 4
+backpressure_policy = "drop_oldest"
+
+# Output manager configuration
+[output_manager]
+max_concurrent = 10
+timeout = 30.0
+circuit_breaker = true
+retry_attempts = 3
+retry_delay = 1.0
+
+# Plugin manager configuration
+[plugin_manager]
+health_check_interval = 30.0
+auto_restart_failed = true
+max_restart_attempts = 3
+
+# ====================
+# INPUT PLUGINS
+# ====================
+
+# System monitoring
+[inputs.cpu]
+interval = 10
+percpu = true
+totalcpu = true
+
+[inputs.ram]
+interval = 10
+
+[inputs.network]
+interval = 10
+interfaces = ["*"]
+
+[inputs.disk]
+interval = 30
+mount_points = ["/", "/var/log", "/var/lib"]
+
+# Docker container monitoring
+[inputs.docker]
+endpoint = "unix:///var/run/docker.sock"
+gather_services = true
+timeout = 5
+
+# MQTT for IoT data
+[inputs.mqtt]
+broker = "mosquitto"
+port = 1883
+topic = "sensors/+/data"
+qos = 1
+keepalive = 60
+client_id = "telegrafpy_docker"
+
+# ====================
+# PROCESSOR PLUGINS
+# ====================
+
+# Add container environment tags
+[processors.add_tag]
+key = "environment"
+value = "docker"
+namepass = ["*"]
+
+# Python processing
+[processors.python_code]
+safe_mode = true
+code = """
+# Add Docker-specific tags
+metric.tags['container'] = 'telegrafpy'
+if 'docker' in metric.name:
+    metric.tags['source'] = 'docker_daemon'
+
+# Add timestamp
+import time
+metric.fields['processed_at'] = time.time()
+"""
+
+# ====================
+# OUTPUT PLUGINS
+# ====================
+
+# Console output for debugging
+[outputs.console]
+namepass = ["internal_stats"]
+format = "json"
+
+# InfluxDB (containerized)
+[outputs.influxdb]
+host = "influxdb"
+port = 8086
+database = "telegrafpy"
+username = "admin"
+password = "telegrafpy123"
+timeout = 10
+retries = 3
+
+# Redis cache
+[outputs.redis]
+host = "redis"
+port = 6379
+db = 0
+password = "telegrafpy123"
+key_prefix = "telegrafpy:"
+expiration = 3600
+
+# File output for backup
+[outputs.file]
+path = "/var/lib/telegrafpy/data/metrics.jsonl"
+rotation_interval = "1h"
+rotation_max_size = "50MB"
+rotation_max_archives = 12
+
+# Prometheus metrics
+[outputs.prometheus]
+port = 9090
+path = "/metrics"
+expiration_interval = "60s"

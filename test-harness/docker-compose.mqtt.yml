@@ -1,0 +1,52 @@
+# Scenario A — MQTT / IoT telemetry
+#
+#   simulator ──(publish JSON)──► mosquitto ──(subscribe)──► telegrafpy ──► console + file
+#
+# Run:    docker compose -f test-harness/docker-compose.mqtt.yml up --build
+# Watch:  docker compose -f test-harness/docker-compose.mqtt.yml logs -f telegrafpy
+# Output: ./test-harness/out/mqtt_metrics.jsonl
+#
+# The simulator injects a temperature 'spike' on device-01 after 60s (ANOMALY_AFTER).
+
+name: telegrafpy-test-mqtt
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    container_name: tp-mosquitto
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "1883:1883"
+    networks: [tp-net]
+
+  mqtt-sim:
+    build: ./simulators
+    container_name: tp-mqtt-sim
+    command: ["python", "mqtt_publisher.py"]
+    environment:
+      MQTT_BROKER: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_TOPIC_BASE: sensors/telemetry
+      MQTT_DEVICES: "5"
+      PUBLISH_INTERVAL: "2.0"
+      ANOMALY_AFTER: "60"
+      ANOMALY_KIND: spike
+    depends_on: [mosquitto]
+    networks: [tp-net]
+
+  telegrafpy:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: tp-agent
+    command: ["python", "main_v2.py", "--config", "/app/config/telegrafpy.toml"]
+    volumes:
+      - ./configs/mqtt_test.toml:/app/config/telegrafpy.toml:ro
+      - ./out:/var/lib/telegrafpy/data
+    depends_on: [mosquitto, mqtt-sim]
+    networks: [tp-net]
+
+networks:
+  tp-net:
+    driver: bridge

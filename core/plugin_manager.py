@@ -1,0 +1,632 @@
+"""
+Plugin Lifecycle Management
+Handles plugin registration, health monitoring, and dynamic management
+"""
+
+import asyncio
+import logging
+import threading
+import time
+import importlib
+import inspect
+from typing import Dict, List, Any, Optional, Type, Callable
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+
+from base import InputPlugin, OutputPlugin, Processor, AggregatorPlugin, Metric
+from .plugin_registry import PluginRegistry as InstanceRegistry, get_global_registry
+from .plugin_lifecycle import PluginLifecycle, PluginState as LifecycleState, get_global_lifecycle
+from .plugin_health_monitor import PluginHealthMonitor, get_global_health_monitor
+
+
+class PluginState(Enum):
+    """Plugin states (for backward compatibility)"""
+    INITIALIZING = "initializing"
+    RUNNING = "running"
+    PAUSED = "paused"
+    ERROR = "error"
+    STOPPED = "stopped"
+
+
+@dataclass
+class PluginInfo:
+    """Plugin information and metadata"""
+    name: str
+    plugin_type: str  # input, output, processor, aggregator
+    class_name: str
+    state: PluginState
+    instance: Any
+    config: Dict[str, Any]
+    last_health_check: float = 0.0
+    error_count: int = 0
+    last_error: str = ""
+    metrics_processed: int = 0
+    start_time: float = 0.0
+
+
+class HealthChecker:
+    """Plugin health monitoring"""
+
+    def __init__(self, check_interval: float = 30.0):
+        self.check_interval = check_interval
+        self.health_checks: Dict[str, Callable] = {}
+        self._running = False
+        self._thread: Optional[threading.Thread] = None
+
+    def register_plugin(self, plugin_name: str, health_check: Optional[Callable] = None):
+        """Register a plugin for health monitoring"""
+        if health_check:
+            self.health_checks[plugin_name] = health_check
+        else:
+            # Default health check
+            self.health_checks[plugin_name] = lambda: True
+
+    def start(self):
+        """Start health monitoring"""
+        self._running = True
+        self._stop_event = threading.Event()
+        self._thread = threading.Thread(
+            target=self._health_check_worker,
+            name="PluginHealthChecker",
+            daemon=True
+        )
+        self._thread.start()
+        logging.info("Plugin health checker started")
+
+    def stop(self):
+        """Stop health monitoring"""
+        self._running = False
+        if self._thread:
+            self._stop_event.set()
+            self._thread.join(timeout=5.0)
+        logging.info("Plugin health checker stopped")
+
+    def _health_check_worker(self):
+        """Background health check worker"""
+        while self._running:
+            try:
+                for plugin_name, health_check in self.health_checks.items():
+                    try:
+                        is_healthy = health_check()
+                        if not is_healthy:
+                            logging.warning(f"Plugin {plugin_name} failed health check")
+                    except Exception as e:
+                        logging.error(f"Health check error for {plugin_name}: {e}")
+
+                self._stop_event.wait(self.check_interval)
+
+            except Exception as e:
+                logging.error(f"Health checker error: {e}")
+                time.sleep(1.0)
+
+
+class PluginRegistry:
+    """Registry for plugin discovery and management"""
+
+    def __init__(self):
+        self.registered_inputs: Dict[str, Type[InputPlugin]] = {}
+        self.registered_outputs: Dict[str, Type[OutputPlugin]] = {}
+        self.registered_processors: Dict[str, Type[Processor]] = {}
+        self.registered_aggregators: Dict[str, Type[AggregatorPlugin]] = {}
+
+    def register_input(self, name: str, plugin_class: Type[InputPlugin]):
+        """Register an input plugin"""
+        self.registered_inputs[name] = plugin_class
+        logging.debug(f"Registered input plugin: {name}")
+
+    def register_output(self, name: str, plugin_class: Type[OutputPlugin]):
+        """Register an output plugin"""
+        self.registered_outputs[name] = plugin_class
+        logging.debug(f"Registered output plugin: {name}")
+
+    def register_processor(self, name: str, plugin_class: Type[Processor]):
+        """Register a processor plugin"""
+        self.registered_processors[name] = plugin_class
+        logging.debug(f"Registered processor plugin: {name}")
+
+    def register_aggregator(self, name: str, plugin_class: Type[AggregatorPlugin]):
+        """Register an aggregator plugin"""
+        self.registered_aggregators[name] = plugin_class
+        logging.debug(f"Registered aggregator plugin: {name}")
+
+    def get_input_class(self, name: str) -> Optional[Type[InputPlugin]]:
+        """Get input plugin class by name"""
+        return self.registered_inputs.get(name)
+
+    def get_output_class(self, name: str) -> Optional[Type[OutputPlugin]]:
+        """Get output plugin class by name"""
+        return self.registered_outputs.get(name)
+
+    def get_processor_class(self, name: str) -> Optional[Type[Processor]]:
+        """Get processor plugin class by name"""
+        return self.registered_processors.get(name)
+
+    def get_aggregator_class(self, name: str) -> Optional[Type[AggregatorPlugin]]:
+        """Get aggregator plugin class by name"""
+        return self.registered_aggregators.get(name)
+
+    def discover_plugins(self, plugin_dir: str = "plugins"):
+        """Automatically discover and register plugins"""
+        plugin_path = Path(plugin_dir)
+        if not plugin_path.is_absolute():
+            # Relative to the installation, not the current working directory
+            plugin_path = Path(__file__).resolve().parent.parent / plugin_dir
+
+        if not plugin_path.exists():
+            logging.warning(f"Plugin directory {plugin_dir} not found")
+            return
+
+        # Discover input plugins
+        self._discover_plugin_type(plugin_path / "inputs", "input")
+
+        # Discover output plugins
+        self._discover_plugin_type(plugin_path / "outputs", "output")
+
+        # Discover processor plugins
+        self._discover_plugin_type(plugin_path / "processors", "processor")
+
+        # Discover aggregator plugins
+        self._discover_plugin_type(plugin_path / "aggregators", "aggregator")
+
+        logging.info(f"Plugin discovery complete: "
+                    f"{len(self.registered_inputs)} inputs, "
+                    f"{len(self.registered_outputs)} outputs, "
+                    f"{len(self.registered_processors)} processors, "
+                    f"{len(self.registered_aggregators)} aggregators")
+
+    def _discover_plugin_type(self, plugin_type_path: Path, plugin_type: str):
+        """Discover plugins of a specific type"""
+        if not plugin_type_path.exists():
+            return
+
+        for plugin_file in plugin_type_path.glob("*.py"):
+            if plugin_file.name.startswith("__"):
+                continue
+
+            try:
+                # Import module
+                module_name = f"plugins.{plugin_type}s.{plugin_file.stem}"
+                module = importlib.import_module(module_name)
+
+                # Find plugin classes
+                for name, obj in inspect.getmembers(module, inspect.isclass):
+                    if self._is_plugin_class(obj, plugin_type):
+                        plugin_name = name.lower().replace("plugin", "").replace(plugin_type, "")
+                        self._register_discovered_plugin(plugin_name, obj, plugin_type)
+
+            except Exception as e:
+                logging.error(f"Error discovering plugin {plugin_file}: {e}")
+
+    def _is_plugin_class(self, cls: Type, plugin_type: str) -> bool:
+        """Check if class is a valid plugin of given type"""
+        if plugin_type == "input":
+            return (issubclass(cls, InputPlugin) and
+                   cls != InputPlugin and
+                   hasattr(cls, 'gather'))
+        elif plugin_type == "output":
+            return (issubclass(cls, OutputPlugin) and
+                   cls != OutputPlugin and
+                   hasattr(cls, 'write'))
+        elif plugin_type == "processor":
+            return (issubclass(cls, Processor) and
+                   cls != Processor and
+                   hasattr(cls, 'process'))
+        elif plugin_type == "aggregator":
+            return (issubclass(cls, AggregatorPlugin) and
+                   cls != AggregatorPlugin and
+                   hasattr(cls, 'aggregate'))
+        return False
+
+    def _register_discovered_plugin(self, name: str, plugin_class: Type, plugin_type: str):
+        """Register a discovered plugin"""
+        if plugin_type == "input":
+            self.register_input(name, plugin_class)
+        elif plugin_type == "output":
+            self.register_output(name, plugin_class)
+        elif plugin_type == "processor":
+            self.register_processor(name, plugin_class)
+        elif plugin_type == "aggregator":
+            self.register_aggregator(name, plugin_class)
+
+
+# Config keys every plugin may carry; the agent applies them (see main_v2._apply_common_config)
+AGENT_KEYS = {"interval", "namepass", "namedrop", "tagpass", "tagdrop"}
+
+
+class PluginManager:
+    """Comprehensive plugin lifecycle management"""
+
+    def __init__(self, enable_health_checks: bool = True):
+        # Legacy registry for plugin class discovery
+        self.registry = PluginRegistry()
+
+        # New refactored components (SOLID architecture)
+        self.instance_registry = InstanceRegistry()
+        self.lifecycle = PluginLifecycle()
+        self.health_monitor = PluginHealthMonitor()
+
+        # Connect health monitor to lifecycle for state querying
+        self.health_monitor.set_lifecycle(self.lifecycle)
+
+        # Legacy: plugins dict and health checker for backward compatibility
+        self.plugins: Dict[str, PluginInfo] = {}
+        self.enable_health_checks = enable_health_checks
+        self.health_checker = HealthChecker() if enable_health_checks else None
+
+        # Plugin coordination
+        self._lock = threading.RLock()
+        self._shutdown_event = threading.Event()
+
+        logging.info("PluginManager initialized")
+
+    def start(self):
+        """Start the plugin manager"""
+        # Discover plugins automatically
+        self.registry.discover_plugins()
+
+        # Start health checker
+        if self.health_checker:
+            self.health_checker.start()
+
+        logging.info("PluginManager started")
+
+    def stop(self):
+        """Stop the plugin manager and all plugins"""
+        logging.info("Stopping PluginManager...")
+
+        self._shutdown_event.set()
+
+        # Stop all plugins
+        with self._lock:
+            for plugin_name, plugin_info in self.plugins.items():
+                try:
+                    self._stop_plugin(plugin_info)
+                except Exception as e:
+                    logging.error(f"Error stopping plugin {plugin_name}: {e}")
+
+        # Stop health checker
+        if self.health_checker:
+            self.health_checker.stop()
+
+        logging.info("PluginManager stopped")
+
+    def create_input_plugin(self, plugin_type: str, name: str, config: Dict[str, Any]) -> Optional[InputPlugin]:
+        """Create and register an input plugin"""
+        plugin_class = self.registry.get_input_class(plugin_type)
+        if not plugin_class:
+            logging.error(f"Unknown input plugin type: {plugin_type}")
+            return None
+
+        try:
+            # Create plugin instance
+            instance = self._create_plugin_instance(plugin_class, config)
+
+            # Register with new instance registry
+            self.instance_registry.register(name, instance, "input")
+
+            # Initialize plugin
+            self.lifecycle.initialize_plugin(name, instance, config)
+
+            # Register for health monitoring
+            self.health_monitor.register_plugin(name, instance)
+
+            # Start plugin
+            self.lifecycle.start_plugin(name)
+
+            # Legacy: Register plugin (for backward compatibility)
+            plugin_info = PluginInfo(
+                name=name,
+                plugin_type="input",
+                class_name=plugin_class.__name__,
+                state=PluginState.RUNNING,
+                instance=instance,
+                config=config,
+                start_time=time.time()
+            )
+
+            with self._lock:
+                self.plugins[name] = plugin_info
+
+            # Register for legacy health monitoring
+            if self.health_checker:
+                health_check = getattr(instance, 'is_healthy', lambda: True)
+                self.health_checker.register_plugin(name, health_check)
+
+            logging.info(f"Created input plugin: {name} ({plugin_type})")
+            return instance
+
+        except Exception as e:
+            logging.error(f"Failed to create input plugin {name}: {e}")
+            # Clean up on failure
+            self.instance_registry.unregister(name)
+            self.lifecycle.clear_state(name)
+            self.health_monitor.unregister_plugin(name)
+            return None
+
+    def create_output_plugin(self, plugin_type: str, name: str, config: Dict[str, Any]) -> Optional[OutputPlugin]:
+        """Create and register an output plugin"""
+        plugin_class = self.registry.get_output_class(plugin_type)
+        if not plugin_class:
+            logging.error(f"Unknown output plugin type: {plugin_type}")
+            return None
+
+        try:
+            # Create plugin instance
+            instance = self._create_plugin_instance(plugin_class, config)
+
+            # Register with new instance registry
+            self.instance_registry.register(name, instance, "output")
+
+            # Initialize plugin
+            self.lifecycle.initialize_plugin(name, instance, config)
+
+            # Register for health monitoring
+            self.health_monitor.register_plugin(name, instance)
+
+            # Start plugin
+            self.lifecycle.start_plugin(name)
+
+            # Legacy: Register plugin (for backward compatibility)
+            plugin_info = PluginInfo(
+                name=name,
+                plugin_type="output",
+                class_name=plugin_class.__name__,
+                state=PluginState.RUNNING,
+                instance=instance,
+                config=config,
+                start_time=time.time()
+            )
+
+            with self._lock:
+                self.plugins[name] = plugin_info
+
+            # Register for legacy health monitoring
+            if self.health_checker:
+                health_check = getattr(instance, 'is_healthy', lambda: True)
+                self.health_checker.register_plugin(name, health_check)
+
+            logging.info(f"Created output plugin: {name} ({plugin_type})")
+            return instance
+
+        except Exception as e:
+            logging.error(f"Failed to create output plugin {name}: {e}")
+            # Clean up on failure
+            self.instance_registry.unregister(name)
+            self.lifecycle.clear_state(name)
+            self.health_monitor.unregister_plugin(name)
+            return None
+
+    def create_processor_plugin(self, plugin_type: str, name: str, config: Dict[str, Any]) -> Optional[Processor]:
+        """Create and register a processor plugin"""
+        plugin_class = self.registry.get_processor_class(plugin_type)
+        if not plugin_class:
+            logging.error(f"Unknown processor plugin type: {plugin_type}")
+            return None
+
+        try:
+            # Create plugin instance
+            instance = self._create_plugin_instance(plugin_class, config)
+
+            # Register with new instance registry
+            self.instance_registry.register(name, instance, "processor")
+
+            # Initialize plugin
+            self.lifecycle.initialize_plugin(name, instance, config)
+
+            # Register for health monitoring
+            self.health_monitor.register_plugin(name, instance)
+
+            # Start plugin
+            self.lifecycle.start_plugin(name)
+
+            # Legacy: Register plugin (for backward compatibility)
+            plugin_info = PluginInfo(
+                name=name,
+                plugin_type="processor",
+                class_name=plugin_class.__name__,
+                state=PluginState.RUNNING,
+                instance=instance,
+                config=config,
+                start_time=time.time()
+            )
+
+            with self._lock:
+                self.plugins[name] = plugin_info
+
+            logging.info(f"Created processor plugin: {name} ({plugin_type})")
+            return instance
+
+        except Exception as e:
+            logging.error(f"Failed to create processor plugin {name}: {e}")
+            # Clean up on failure
+            self.instance_registry.unregister(name)
+            self.lifecycle.clear_state(name)
+            self.health_monitor.unregister_plugin(name)
+            return None
+
+    def create_aggregator_plugin(self, plugin_type: str, name: str, config: Dict[str, Any]) -> Optional[AggregatorPlugin]:
+        """Create and register an aggregator plugin"""
+        plugin_class = self.registry.get_aggregator_class(plugin_type)
+        if not plugin_class:
+            logging.error(f"Unknown aggregator plugin type: {plugin_type}")
+            return None
+
+        try:
+            # Create plugin instance
+            instance = self._create_plugin_instance(plugin_class, config)
+
+            # Register with new instance registry
+            self.instance_registry.register(name, instance, "aggregator")
+
+            # Initialize plugin
+            self.lifecycle.initialize_plugin(name, instance, config)
+
+            # Register for health monitoring
+            self.health_monitor.register_plugin(name, instance)
+
+            # Start plugin
+            self.lifecycle.start_plugin(name)
+
+            # Legacy: Register plugin (for backward compatibility)
+            plugin_info = PluginInfo(
+                name=name,
+                plugin_type="aggregator",
+                class_name=plugin_class.__name__,
+                state=PluginState.RUNNING,
+                instance=instance,
+                config=config,
+                start_time=time.time()
+            )
+
+            with self._lock:
+                self.plugins[name] = plugin_info
+
+            logging.info(f"Created aggregator plugin: {name} ({plugin_type})")
+            return instance
+
+        except Exception as e:
+            logging.error(f"Failed to create aggregator plugin {name}: {e}")
+            # Clean up on failure
+            self.instance_registry.unregister(name)
+            self.lifecycle.clear_state(name)
+            self.health_monitor.unregister_plugin(name)
+            return None
+
+    def _create_plugin_instance(self, plugin_class: Type, config: Dict[str, Any]):
+        """Create plugin instance with proper parameter binding"""
+        return plugin_class(**self.bind_config(plugin_class, config))
+
+    def bind_config(self, plugin_class: Type, config: Dict[str, Any]) -> Dict[str, Any]:
+        """Map config onto the constructor's parameters without instantiating.
+        Raises ValueError if a required parameter is missing."""
+        # Get constructor signature
+        sig = inspect.signature(plugin_class.__init__)
+
+        params = sig.parameters.values()
+        accepts_kwargs = any(p.kind is p.VAR_KEYWORD for p in params)
+
+        valid_params = {}
+        for param in params:
+            if param.name == 'self' or param.kind in (param.VAR_KEYWORD, param.VAR_POSITIONAL):
+                continue
+
+            if param.name in config:
+                valid_params[param.name] = config[param.name]
+            elif param.default == inspect.Parameter.empty:
+                # Required parameter missing
+                raise ValueError(f"Required parameter '{param.name}' missing for {plugin_class.__name__}")
+
+        extra = {k: v for k, v in config.items() if k not in valid_params}
+        if accepts_kwargs:
+            valid_params.update(extra)
+        else:
+            # AGENT_KEYS are applied by the agent itself (main_v2), not the plugin
+            unknown = sorted(set(extra) - AGENT_KEYS)
+            if unknown:
+                logging.warning(f"{plugin_class.__name__}: ignoring unknown config keys: {', '.join(unknown)}")
+
+        return valid_params
+
+    def pause_plugin(self, name: str) -> bool:
+        """Pause a plugin"""
+        with self._lock:
+            if name not in self.plugins:
+                return False
+
+            plugin_info = self.plugins[name]
+            if plugin_info.state == PluginState.RUNNING:
+                plugin_info.state = PluginState.PAUSED
+                logging.info(f"Paused plugin: {name}")
+                return True
+            return False
+
+    def resume_plugin(self, name: str) -> bool:
+        """Resume a paused plugin"""
+        with self._lock:
+            if name not in self.plugins:
+                return False
+
+            plugin_info = self.plugins[name]
+            if plugin_info.state == PluginState.PAUSED:
+                plugin_info.state = PluginState.RUNNING
+                logging.info(f"Resumed plugin: {name}")
+                return True
+            return False
+
+    def restart_plugin(self, name: str) -> bool:
+        """Restart a plugin"""
+        with self._lock:
+            if name not in self.plugins:
+                return False
+
+            plugin_info = self.plugins[name]
+
+            try:
+                # Stop current instance
+                self._stop_plugin(plugin_info)
+
+                # Use new lifecycle manager to restart
+                self.lifecycle.restart_plugin(name)
+
+                # Reset legacy error tracking
+                plugin_info.state = PluginState.RUNNING
+                plugin_info.error_count = 0
+                plugin_info.last_error = ""
+                plugin_info.start_time = time.time()
+
+                logging.info(f"Restarted plugin: {name}")
+                return True
+
+            except Exception as e:
+                logging.error(f"Failed to restart plugin {name}: {e}")
+                plugin_info.state = PluginState.ERROR
+                plugin_info.last_error = str(e)
+                return False
+
+    def _stop_plugin(self, plugin_info: PluginInfo):
+        """Stop a plugin instance"""
+        # Call close method if available
+        if hasattr(plugin_info.instance, 'close'):
+            plugin_info.instance.close()
+
+        # Use new lifecycle manager
+        self.lifecycle.stop_plugin(plugin_info.name)
+
+        # Update legacy state
+        plugin_info.state = PluginState.STOPPED
+
+    def get_plugin_info(self, name: str) -> Optional[PluginInfo]:
+        """Get information about a specific plugin"""
+        with self._lock:
+            return self.plugins.get(name)
+
+    def get_all_plugins(self) -> Dict[str, PluginInfo]:
+        """Get information about all plugins"""
+        with self._lock:
+            return self.plugins.copy()
+
+    def get_performance_metrics(self) -> Dict[str, Any]:
+        """Get plugin performance metrics"""
+        with self._lock:
+            plugin_stats = {}
+
+            for name, plugin_info in self.plugins.items():
+                uptime = time.time() - plugin_info.start_time
+                plugin_stats[name] = {
+                    "type": plugin_info.plugin_type,
+                    "class": plugin_info.class_name,
+                    "state": plugin_info.state.value,
+                    "uptime_seconds": uptime,
+                    "metrics_processed": plugin_info.metrics_processed,
+                    "error_count": plugin_info.error_count,
+                    "last_error": plugin_info.last_error,
+                    "last_health_check": plugin_info.last_health_check
+                }
+
+            return {
+                "total_plugins": len(self.plugins),
+                "running_plugins": len([p for p in self.plugins.values() if p.state == PluginState.RUNNING]),
+                "error_plugins": len([p for p in self.plugins.values() if p.state == PluginState.ERROR]),
+                "plugin_details": plugin_stats
+            }

@@ -1,0 +1,128 @@
+from abc import ABC, abstractmethod
+from typing import Dict, Any, List, Optional
+import time
+from dataclasses import dataclass
+from enum import Enum
+
+
+class Metric:
+    def __init__(self, name: str, tags: Dict[str, str], fields: Dict[str, Any], timestamp: int = None):
+        self.name = name
+        self.tags = tags
+        self.fields = fields
+        self.timestamp = timestamp or int(time.time())
+
+    def __repr__(self):
+        return f"Metric(name={self.name}, tags={self.tags}, fields={self.fields}, timestamp={self.timestamp})"
+
+
+# InputPlugin defines the interface for input plugins
+class InputPlugin(ABC):
+    @abstractmethod
+    def gather(self) -> List[Metric]:
+        pass
+
+
+# Processor defines the interface for data processors
+class Processor(ABC):
+    @abstractmethod
+    def process(self, metrics: List[Metric]) -> List[Metric]:
+        pass
+
+
+# OutputPlugin defines the interface for output plugins
+class OutputPlugin(ABC):
+    @abstractmethod
+    def write(self, metrics: List[Metric]):
+        pass
+
+
+# Time window for aggregation operations
+@dataclass
+class TimeWindow:
+    start_time: int
+    end_time: int
+    window_size: int  # in seconds
+
+    @property
+    def duration(self) -> int:
+        return self.end_time - self.start_time
+
+    def contains(self, timestamp: int) -> bool:
+        return self.start_time <= timestamp <= self.end_time
+
+
+# Aggregation operation types
+class AggregationOp(Enum):
+    MIN = "min"
+    MAX = "max"
+    MEAN = "mean"
+    MEDIAN = "median"
+    SUM = "sum"
+    COUNT = "count"
+    STDDEV = "stddev"
+    PERCENTILE = "percentile"
+    HISTOGRAM = "histogram"
+    RATE = "rate"
+
+
+# Aggregator plugin interface
+class AggregatorPlugin(ABC):
+    """Base class for aggregator plugins that perform statistical operations on metrics"""
+
+    def __init__(self, period: int = 60, drop_original: bool = True):
+        self.period = period  # Aggregation period in seconds
+        self.drop_original = drop_original  # Whether to drop original metrics
+        self.metrics_buffer = {}  # Buffer metrics by time window
+
+    @abstractmethod
+    def aggregate(self, metrics: List[Metric], window: TimeWindow) -> List[Metric]:
+        """Aggregate metrics within the given time window"""
+        pass
+
+    def should_aggregate(self, current_time: int) -> bool:
+        """True once per period (elapsed time since the last flush)."""
+        next_flush = getattr(self, "_next_flush", None)
+        if next_flush is None:
+            self._next_flush = current_time + self.period
+            return False
+        if current_time < next_flush:
+            return False
+        self._next_flush = current_time + self.period
+        return True
+
+    def flush(self) -> List[Metric]:
+        """Aggregate whatever is buffered right now (used on shutdown)."""
+        self._next_flush = 0
+        return self.process_metrics([])
+
+    def create_window(self, current_time: int) -> TimeWindow:
+        """Create a time window for aggregation"""
+        window_start = current_time - self.period
+        return TimeWindow(
+            start_time=window_start,
+            end_time=current_time,
+            window_size=self.period
+        )
+
+    def buffer_metric(self, metric: Metric) -> None:
+        """Buffer a metric for future aggregation"""
+        window_key = metric.timestamp // self.period
+        if window_key not in self.metrics_buffer:
+            self.metrics_buffer[window_key] = []
+        self.metrics_buffer[window_key].append(metric)
+
+    def get_buffered_metrics(self, window: TimeWindow) -> List[Metric]:
+        """Drain everything buffered since the last flush."""
+        # ponytail: flushes only when a batch arrives (plus flush() on shutdown);
+        # add a timer if an idle input must still emit its window on time.
+        drained = [m for key in sorted(self.metrics_buffer) for m in self.metrics_buffer[key]]
+        self.metrics_buffer.clear()
+        return drained
+
+    def cleanup_old_buffers(self, current_time: int, max_age: int = 300) -> None:
+        """Remove old metric buffers to prevent memory leaks"""
+        cutoff_time = current_time - max_age
+        old_keys = [k for k in self.metrics_buffer.keys() if k * self.period < cutoff_time]
+        for key in old_keys:
+            del self.metrics_buffer[key]

@@ -1,0 +1,21 @@
+name: high_error_rate
+description: Pipeline error rate spikes (likely transient input/output issue or bad data)
+match:
+  anomaly_type: error_rate
+  operator: ">="
+  threshold: 0.05  # 5% error rate = HIGH (0.7 = CRITICAL)
+
+diagnosis_hints: |
+  Check:
+  1. Which plugin is failing? (get_plugin_health)
+  2. Is it a specific input/output? (query_metrics on recent errors)
+  3. Are errors correlated with slow processing? (get_buffer_state)
+
+remediation_steps:
+  - Isolate the failing plugin (pause it temporarily)
+  - Check if error rate drops (verify effect)
+  - If errors drop, circuit-breaker the bad output and alert on-call
+  - Resume or restart the paused plugin
+
+confidence_required: 0.8
+human_gate: true  # HIGH risk due to disabling production outputs

@@ -1,0 +1,185 @@
+# TelegrafPy Phase 2 Configuration - Cloud Extension
+# Demonstrates AWS CloudWatch integration with auto-discovery
+
+# Global settings (Phase 1 - unchanged)
+[global]
+debug = false
+log_level = "INFO"
+data_format = "json"
+
+# Phase 2 Extensions Configuration
+[extensions]
+ml_enabled = false          # Disable ML extension for this example
+streaming_enabled = false   # Disable streaming extension
+web_enabled = false         # Disable web API
+cloud_enabled = true        # Enable Cloud extension
+
+# Cloud Extension Configuration
+[extensions.cloud]
+default_collection_interval = 300   # 5 minutes
+default_period = 300                # CloudWatch period
+default_delay = 300                 # Account for CloudWatch delay
+auto_discover_resources = true      # Automatically discover AWS resources
+resource_discovery_ttl = 3600       # Cache discovered resources for 1 hour
+
+# AWS CloudWatch Configuration
+[extensions.cloud.aws]
+region = "us-east-1"
+# Credentials (optional - will use default AWS credential chain if not provided)
+# access_key_id = "your-access-key"
+# secret_access_key = "your-secret-key"
+# profile_name = "default"
+
+# Auto-discovery settings
+auto_discover_resources = true
+resource_types = ["ec2", "rds", "lambda", "s3"]
+
+# CloudWatch Input Plugin Configuration
+[extensions.cloud.inputs.cloudwatch]
+region = "us-east-1"
+collection_interval = 300
+period = 300
+delay = 300
+auto_discover_resources = true
+resource_types = ["ec2", "rds", "lambda"]
+
+# Specific metrics to collect (in addition to auto-discovered ones)
+[[extensions.cloud.inputs.cloudwatch.metrics]]
+namespace = "AWS/EC2"
+metric_name = "CPUUtilization"
+dimensions = {}  # Empty means collect for all discovered instances
+statistics = ["Average", "Maximum"]
+
+[[extensions.cloud.inputs.cloudwatch.metrics]]
+namespace = "AWS/EC2"
+metric_name = "NetworkIn"
+dimensions = {}
+statistics = ["Sum"]
+
+[[extensions.cloud.inputs.cloudwatch.metrics]]
+namespace = "AWS/EC2"
+metric_name = "NetworkOut"
+dimensions = {}
+statistics = ["Sum"]
+
+[[extensions.cloud.inputs.cloudwatch.metrics]]
+namespace = "AWS/RDS"
+metric_name = "CPUUtilization"
+dimensions = {}
+statistics = ["Average", "Maximum"]
+
+[[extensions.cloud.inputs.cloudwatch.metrics]]
+namespace = "AWS/RDS"
+metric_name = "DatabaseConnections"
+dimensions = {}
+statistics = ["Average"]
+
+[[extensions.cloud.inputs.cloudwatch.metrics]]
+namespace = "AWS/Lambda"
+metric_name = "Invocations"
+dimensions = {}
+statistics = ["Sum"]
+
+[[extensions.cloud.inputs.cloudwatch.metrics]]
+namespace = "AWS/Lambda"
+metric_name = "Duration"
+dimensions = {}
+statistics = ["Average", "Maximum"]
+
+# Phase 1 Configuration (completely unchanged)
+[buffer]
+max_size = 25000
+batch_size = 250
+flush_interval = 2.0
+num_partitions = 4
+backpressure_policy = "drop_oldest"
+
+[output_manager]
+max_concurrent = 12
+timeout = 45.0
+circuit_breaker = true
+retry_attempts = 3
+
+[plugin_manager]
+health_check_interval = 30.0
+auto_restart_failed = true
+max_restart_attempts = 3
+
+# ====================
+# INPUT PLUGINS (Phase 1 - works alongside cloud inputs)
+# ====================
+
+# Local system monitoring continues to work
+[inputs.cpu]
+interval = 30
+percpu = false
+totalcpu = true
+
+[inputs.ram]
+interval = 30
+
+[inputs.network]
+interval = 60
+interfaces = ["eth0"]
+
+# ====================
+# PROCESSOR PLUGINS
+# ====================
+
+# Phase 1 Processors
+[processors.add_tag]
+key = "environment"
+value = "cloud_demo"
+namepass = ["cpu", "ram", "network", "cloud_*"]
+
+[processors.add_tag.source]
+key = "data_source"
+value = "hybrid_local_cloud"
+
+# Basic aggregation for cloud metrics
+[aggregators.basicstats]
+period = 600                        # 10 minute aggregation
+stats = ["mean", "max", "min", "count"]
+namepass = ["cloud_*"]              # Only aggregate cloud metrics
+
+# ====================
+# OUTPUT PLUGINS (Phase 1 - unchanged)
+# ====================
+
+[outputs.console]
+format = "json"
+namepass = ["cloud_*"]              # Show only cloud metrics in console
+
+[outputs.file]
+path = "/var/log/telegrafpy/cloud_metrics.jsonl"
+rotation_interval = "2h"
+rotation_max_size = "100MB"
+rotation_max_archives = 12
+
+[outputs.influxdb]
+host = "localhost"
+port = 8086
+database = "telegrafpy_cloud"
+timeout = 15
+
+# Separate InfluxDB for aggregated cloud metrics
+[outputs.influxdb.aggregated]
+host = "localhost"
+port = 8086
+database = "telegrafpy_cloud_agg"
+timeout = 15
+namepass = ["*_stats"]              # Aggregated metrics
+
+# Prometheus output optimized for cloud metrics
+[outputs.prometheus]
+port = 9092
+path = "/metrics"
+namepass = ["cloud_*"]
+
+# NOTE: This configuration will:
+# 1. Auto-discover EC2, RDS, and Lambda resources in us-east-1
+# 2. Collect comprehensive CloudWatch metrics for discovered resources
+# 3. Tag all metrics with cloud provider, region, and resource information
+# 4. Aggregate cloud metrics over 10-minute windows
+# 5. Output to separate databases for raw and aggregated cloud data
+# 6. Continue collecting local system metrics alongside cloud metrics

@@ -1,0 +1,101 @@
+# TelegrafPy Phase 1 Configuration
+# Features: Aggregator plugins and Hot Reload
+
+# Global settings
+[global]
+debug = false
+log_level = "INFO"
+data_format = "json"
+
+# Buffer configuration
+[buffer]
+max_size = 10000
+batch_size = 100
+flush_interval = 1.0
+num_partitions = 4
+backpressure_policy = "drop_oldest"
+
+# Output manager configuration
+[output_manager]
+max_concurrent = 10
+timeout = 30.0
+circuit_breaker = true
+retry_attempts = 3
+retry_delay = 1.0
+
+# Plugin manager configuration
+[plugin_manager]
+health_check_interval = 30.0
+auto_restart_failed = true
+max_restart_attempts = 3
+
+# ====================
+# INPUT PLUGINS
+# ====================
+
+# System monitoring
+[inputs.cpu]
+interval = 10
+percpu = true
+totalcpu = true
+
+[inputs.ram]
+interval = 10
+
+[inputs.network]
+interval = 10
+interfaces = ["*"]
+
+# ====================
+# PROCESSOR PLUGINS
+# ====================
+
+# Add environment tags
+[processors.add_tag]
+key = "environment"
+value = "phase1_test"
+namepass = ["cpu", "memory", "network"]
+
+# ====================
+# AGGREGATOR PLUGINS
+# ====================
+
+# Basic statistics for CPU metrics
+[aggregators.basicstats]
+period = 60
+drop_original = true
+stats = ["min", "max", "mean", "count"]
+namepass = ["cpu"]
+fieldpass = ["usage_percent", "usage_idle"]
+
+# Histogram for memory usage
+[aggregators.histogram]
+period = 120
+drop_original = false
+bucket_count = 10
+bucket_type = "linear"
+namepass = ["ram"]
+fieldpass = ["used_percent"]
+
+# Counter/rate for network traffic
+[aggregators.counter]
+period = 60
+calculate_rate = true
+calculate_delta = true
+namepass = ["network"]
+fieldpass = ["bytes_sent", "bytes_recv"]
+
+# ====================
+# OUTPUT PLUGINS
+# ====================
+
+# Console output for monitoring
+[outputs.console]
+format = "json"
+
+# File output for data retention
+[outputs.file]
+path = "/tmp/telegrafpy_phase1_metrics.jsonl"
+rotation_interval = "1h"
+rotation_max_size = "10MB"
+rotation_max_archives = 5

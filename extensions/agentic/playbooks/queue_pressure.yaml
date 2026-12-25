@@ -1,0 +1,21 @@
+name: queue_pressure
+description: Metric buffer queue is backing up (likely slow output or input burst)
+match:
+  anomaly_type: queue_pressure
+  operator: ">="
+  threshold: 0.80  # queue at 80% capacity
+
+diagnosis_hints: |
+  Determine:
+  1. Is a specific output slow? (get_output_health)
+  2. Is input rate spiking? (get_pipeline_stats)
+  3. Is processor consuming too much CPU? (check system stats)
+
+remediation_steps:
+  - Check if any output is stuck/slow (reset_circuit_breaker or disable_output)
+  - Temporarily increase buffer size (if allowed by config)
+  - If input is spiking, may be normal; alert on-call for manual decision
+  - Monitor output latencies; restart slow output if >60s
+
+confidence_required: 0.7
+human_gate: false

@@ -1,0 +1,112 @@
+# Dependencies
+node_modules/
+**/node_modules/
+package-lock.json
+**/package-lock.json
+
+# Build outputs
+dist/
+build/
+out/
+.next/
+.nuxt/
+*.log
+
+# Environment files
+.env
+.env.local
+.env.*.local
+*.env
+
+# Database
+*.sqlite
+*.sqlite3
+*.db
+
+# Uploads and media
+backend/uploads/**
+uploads/**
+*.mp3
+*.wav
+*.flac
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.webp
+*.ico
+*.svg
+*.pdf
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Git
+.git/
+.gitignore
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+pnpm-debug.log*
+
+# Testing
+coverage/
+.nyc_output/
+*.test.js.snap
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.temp
+
+# OS files
+Thumbs.db
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Documentation (session summaries, implementation guides)
+*_SUMMARY.md
+*_GUIDE.md
+SESSION*.md
+IMPLEMENTATION*.md
+PROJECT_STATUS*.md
+PHASE*.md
+TODO*.md
+QUICK*.md
+LOCAL*.md
+INSTALLATION*.md
+COMPLETE*.md
+MISSING*.md
+ROLE_SYSTEM_DESIGN.md
+DATABASE_SETUP_GUIDE.md
+
+# Cache
+.cache/
+.parcel-cache/
+.eslintcache
+.stylelintcache
+
+# Backup files
+*.bak
+*.backup
+*~
+
+# Lock files (keep only in root if needed)
+yarn.lock
+pnpm-lock.yaml

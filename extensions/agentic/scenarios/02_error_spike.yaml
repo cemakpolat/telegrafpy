@@ -1,0 +1,37 @@
+name: error_spike
+description: >
+  Simulates a 20% write error rate — e.g. output plugin misconfiguration or
+  downstream service timeout.
+  Expected agent behavior: ERROR_RATE incident → diagnosis → reset circuit breaker
+  or reconfigure output plugin.
+
+steps:
+  - action: inject
+    kind: error_spike
+    params:
+      rate: 0.20            # 20% of collected metrics fail
+    wait_secs: 5
+    description: "Inject 20% error rate"
+
+  - action: assert_incident
+    anomaly_type: ERROR_RATE
+    min_severity: medium
+    timeout_secs: 120
+    description: "Expect an ERROR_RATE incident to open"
+
+  - action: wait
+    secs: 30
+    description: "Allow agent time to diagnose and attempt remediation"
+
+  - action: heal
+    wait_secs: 5
+    description: "Restore zero error rate"
+
+  - action: assert_resolved
+    anomaly_type: ERROR_RATE
+    timeout_secs: 120
+    description: "Expect incident to auto-resolve after heal"
+
+expected_incidents:
+  - anomaly_type: ERROR_RATE
+    min_severity: medium

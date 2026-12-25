@@ -1,0 +1,21 @@
+name: plugin_down
+description: A plugin is unresponsive or in error state (likely crash or deadlock)
+match:
+  anomaly_type: plugin_down
+  operator: ">="
+  threshold: 0.5
+
+diagnosis_hints: |
+  Determine:
+  1. How long has it been down? (check health check history)
+  2. Is it an input or output? (affects remediation urgency)
+  3. Can we lose data by restarting? (check buffer state)
+
+remediation_steps:
+  - Attempt a restart (with dry_run first)
+  - If restart fails, pause the plugin and alert on-call
+  - For inputs: if paused >5 min, disable and reroute to backup input
+  - For outputs: if paused >5 min, enable alternate output and circuit-break the bad one
+
+confidence_required: 0.85
+human_gate: true  # HIGH risk: restarting a crashed plugin may lose in-flight state

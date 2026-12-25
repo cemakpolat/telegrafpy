@@ -1,0 +1,114 @@
+[build-system]
+requires = ["setuptools>=45", "wheel", "setuptools_scm[toml]>=6.2"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "telegrafpy"
+version = "1.0.0"
+description = "A Telegraf-style metrics agent in Python with 50+ plugins"
+readme = "README.md"
+dynamic = ["dependencies"]
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [
+    {name = "Cem Akpolat", email = "akpolatcem@gmail.com"}
+]
+keywords = ["telegraf", "metrics", "monitoring", "observability", "iot", "timeseries"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Topic :: System :: Monitoring",
+    "Topic :: System :: Networking :: Monitoring",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+Homepage = "https://github.com/cemakpolat/telegrafpy"
+Documentation = "https://github.com/cemakpolat/telegrafpy/blob/main/docs/GETTING_STARTED.md"
+Repository = "https://github.com/cemakpolat/telegrafpy"
+"Bug Tracker" = "https://github.com/cemakpolat/telegrafpy/issues"
+
+[project.scripts]
+telegrafpy = "main_v2:cli"
+telegrafpy-quickstart = "quickstart:main"
+telegrafpy-validate = "validate_config:main"
+
+[tool.setuptools]
+py-modules = ["main_v2", "base", "filter", "quickstart", "validate_config"]
+
+[tool.setuptools.packages.find]
+include = ["plugins*", "core*", "extensions*"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.package-data]
+"*" = ["*.toml", "*.json", "*.md"]
+
+[tool.pytest.ini_options]
+minversion = "7.0"
+addopts = "-ra -q --strict-markers"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+
+[tool.coverage.run]
+source = ["."]
+omit = [
+    "*/tests/*",
+    "*/test_*",
+    "*/.venv/*",
+    "*/venv/*",
+    "setup.py",
+]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+    "@abstractmethod",
+]
+
+[tool.black]
+line-length = 120
+target-version = ['py39', 'py310', 'py311', 'py312']
+include = '\.pyi?$'
+exclude = '''
+/(
+    \.git
+  | \.venv
+  | venv
+  | build
+  | dist
+)/
+'''
+
+[tool.isort]
+profile = "black"
+line_length = 120
+skip = [".venv", "venv", "build", "dist"]
+
+[tool.mypy]
+python_version = "3.9"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false
+ignore_missing_imports = true
+exclude = [
+    '^\.venv/',
+    '^venv/',
+    '^build/',
+    '^dist/',
+]

@@ -1,0 +1,26 @@
+# Test config: HTTP API scraping → console + file
+# Used by docker-compose.http.yml. The simulator serves a JSON array of
+# per-service metrics at http://http-sim:8090/metrics; the http_api input polls it.
+
+[global]
+debug = false
+log_level = "INFO"
+
+[buffer]
+max_size = 10000
+backpressure_policy = "drop_oldest"
+
+[inputs.http_api]
+url = "http://http-sim:8090/metrics"
+interval = 5
+timeout = 10
+
+[outputs.console]
+format = "text"
+
+[outputs.file]
+file_path = "/var/lib/telegrafpy/data/http_metrics.jsonl"
+
+[extensions]
+ml_enabled = false
+streaming_enabled = false

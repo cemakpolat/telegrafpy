@@ -1,0 +1,42 @@
+# Test config for the agentic layer (reference).
+#
+# NOTE: docker-compose.agentic.yml runs the self-contained demo
+# (extensions/agentic/demo.py) against a MOCK pipeline with injectable anomalies,
+# so it needs NO external infrastructure and NO API key when run with --dry-run.
+# This file documents the equivalent settings if you instead run the agentic
+# layer against the real pipeline via main_v2.py.
+
+[global]
+debug = false
+log_level = "INFO"
+
+[agentic]
+enabled = true
+model = "claude-sonnet-4-6"
+fast_model = "claude-haiku-4-5-20251001"
+anthropic_api_key = ""              # set via ANTHROPIC_API_KEY env var
+human_gate_risk_level = "HIGH"
+gate_timeout_secs = 120
+poll_interval_secs = 15
+anomaly_severity_threshold = 0.5
+episodic_db_path = "/var/lib/telegrafpy/data/incidents.db"
+playbooks_dir = "./extensions/agentic/playbooks"
+max_react_steps = 8
+dry_run_always = true               # safe default for testing: never auto-execute
+audit_log_path = "/var/lib/telegrafpy/data/agent_audit.jsonl"
+nl_interface_enabled = true
+nl_interface_host = "0.0.0.0"
+nl_interface_port = 8765
+
+# Base pipeline the agent observes
+[inputs.cpu]
+interval = 10
+[inputs.ram]
+interval = 10
+
+[outputs.console]
+format = "text"
+
+[extensions]
+ml_enabled = false
+streaming_enabled = false

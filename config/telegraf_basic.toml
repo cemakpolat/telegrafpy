@@ -1,0 +1,72 @@
+# TelegrafPy Basic Configuration
+# Simple system monitoring with core functionality only
+
+# Global settings
+[global]
+debug = false
+log_level = "INFO"
+data_format = "json"
+
+# Buffer configuration
+[buffer]
+max_size = 10000
+batch_size = 100
+flush_interval = 1.0
+num_partitions = 2
+backpressure_policy = "drop_oldest"
+
+# Output manager
+[output_manager]
+max_concurrent = 5
+timeout = 20.0
+circuit_breaker = true
+retry_attempts = 3
+
+# Plugin manager
+[plugin_manager]
+health_check_interval = 30.0
+auto_restart_failed = true
+max_restart_attempts = 3
+
+# ====================
+# INPUT PLUGINS
+# ====================
+
+# System CPU monitoring
+[inputs.cpu]
+interval = 30
+percpu = true
+totalcpu = true
+
+# System memory monitoring
+[inputs.ram]
+interval = 30
+
+# Network monitoring
+[inputs.network]
+interval = 60
+interfaces = ["eth0", "wlan0"]
+
+# ====================
+# PROCESSOR PLUGINS
+# ====================
+
+# Add environment tag to all metrics
+[processors.add_tag]
+key = "environment"
+value = "development"
+
+# ====================
+# OUTPUT PLUGINS
+# ====================
+
+# Console output for immediate feedback
+[outputs.console]
+format = "json"
+
+# File output for logging
+[outputs.file]
+path = "telegrafpy_metrics.jsonl"  # relative to the working directory
+rotation_interval = "1h"
+rotation_max_size = "10MB"
+rotation_max_archives = 3

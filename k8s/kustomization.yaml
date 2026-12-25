@@ -1,0 +1,32 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: telegrafpy
+
+resources:
+  - namespace.yaml
+  - secret.yaml
+  - configmap.yaml
+  - pvc.yaml
+  - deployment.yaml
+  - service.yaml
+
+# Override image tag for environment-specific deployments:
+# images:
+#   - name: telegrafpy
+#     newTag: "1.2.3"
+
+# Apply a common label to all resources:
+commonLabels:
+  app.kubernetes.io/managed-by: kustomize
+  app.kubernetes.io/part-of: telegrafpy
+
+# Patch replicas for production:
+# patches:
+#   - target:
+#       kind: Deployment
+#       name: telegrafpy-agent
+#     patch: |-
+#       - op: replace
+#         path: /spec/replicas
+#         value: 2

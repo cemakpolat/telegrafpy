@@ -1,0 +1,31 @@
+name: throughput_drop
+description: >
+  Simulates a 75% throughput drop — e.g. an upstream data source stalling.
+  Expected agent behavior: THROUGHPUT_DROP incident → diagnosis → reconfigure/restart plugin.
+
+steps:
+  - action: inject
+    kind: throughput_drop
+    params:
+      factor: 0.25          # throughput falls to 25% of baseline
+    wait_secs: 5
+    description: "Drop throughput to 25% of baseline"
+
+  - action: assert_incident
+    anomaly_type: THROUGHPUT_DROP
+    min_severity: medium
+    timeout_secs: 120
+    description: "Expect a THROUGHPUT_DROP incident to open"
+
+  - action: heal
+    wait_secs: 5
+    description: "Restore normal throughput"
+
+  - action: assert_resolved
+    anomaly_type: THROUGHPUT_DROP
+    timeout_secs: 120
+    description: "Expect incident to auto-resolve after heal"
+
+expected_incidents:
+  - anomaly_type: THROUGHPUT_DROP
+    min_severity: medium

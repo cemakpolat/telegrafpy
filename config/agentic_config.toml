@@ -1,0 +1,90 @@
+# TelegrafPy Agentic Extension Configuration
+# Requires: pip install anthropic
+
+[global]
+debug = false
+log_level = "INFO"
+
+[agentic]
+enabled = true
+
+# LLM models — uses Anthropic API
+model = "claude-sonnet-4-6"          # orchestrator, diagnosis, remediation, reporting
+fast_model = "claude-haiku-4-5-20251001"  # monitoring agent (cheap + fast)
+
+# API key — leave empty to use ANTHROPIC_API_KEY env var
+anthropic_api_key = ""
+
+# Human approval gate
+# Actions with risk >= this level pause for human confirmation before executing
+# Values: LOW | MED | HIGH
+human_gate_risk_level = "HIGH"
+gate_timeout_secs = 300             # seconds to wait before discarding the action
+
+# Monitoring agent
+poll_interval_secs = 30             # how often to snapshot + run anomaly detection
+anomaly_severity_threshold = 0.6   # 0.0–1.0; below this, incidents are ignored
+
+# Memory
+episodic_db_path = "./data/incidents.db"
+playbooks_dir = "./extensions/agentic/playbooks"
+semantic_memory_enabled = false     # requires: pip install chromadb
+
+# Safety
+max_react_steps = 12                # prevent runaway LLM loops
+dry_run_always = false              # if true: never auto-execute MED/HIGH actions
+audit_log_path = "./data/agent_audit.jsonl"
+
+# Natural Language WebSocket interface
+nl_interface_enabled = true
+nl_interface_host = "localhost"
+nl_interface_port = 8765
+
+# ── Tier 2: Log rotation ──────────────────────────────────────────────────────
+# Configure under [logging] in the main config (not here).
+# Example:
+#   [logging]
+#   log_file     = "./logs/telegrafpy.log"
+#   max_bytes    = 10485760    # 10 MB per file
+#   backup_count = 5           # keep 5 rotated files
+#   level        = "INFO"
+
+# ── Tier 2: Prometheus Pushgateway ───────────────────────────────────────────
+# Leave pushgateway_url empty to disable. Metrics are pushed on a background
+# thread so they survive telegrafpy restarts. Requires a running Pushgateway.
+pushgateway_url      = ""                  # e.g. "http://pushgateway:9091"
+pushgateway_job      = "telegrafpy"
+pushgateway_interval_secs = 15.0
+pushgateway_instance = ""                  # defaults to hostname
+
+# ── Tier 2: On-call integration ──────────────────────────────────────────────
+# Fires a notification whenever a HIGH-risk human gate request is raised.
+# Configure at least one backend; both can be active simultaneously.
+#
+# PagerDuty (Events API v2):
+oncall_pagerduty_routing_key = ""          # set or use PAGERDUTY_ROUTING_KEY env var
+#
+# Generic webhook — Slack-compatible (works with Slack, Teams, PagerDuty webhooks):
+oncall_webhook_url     = ""                # set or use ONCALL_WEBHOOK_URL env var
+oncall_webhook_timeout_secs = 5.0
+
+# ── Base pipeline config ───────────────────────────────────────────────────────
+
+[inputs.cpu]
+interval = 10
+percpu = false
+
+[inputs.ram]
+interval = 10
+
+[inputs.disk]
+interval = 30
+
+[outputs.console]
+format = "text"
+
+[extensions]
+ml_enabled = false
+streaming_enabled = false
+web_enabled = false
+cloud_enabled = false

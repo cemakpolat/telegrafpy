@@ -1,0 +1,284 @@
+# TelegrafPy Phase 1 Complete Configuration
+# Demonstrates: Aggregators, Hot Reload, Secret Management, Kubernetes, Certificate Monitoring
+
+# Global settings
+[global]
+debug = false
+log_level = "INFO"
+data_format = "json"
+
+# Secret Management Configuration
+[secrets]
+# Environment variables (always enabled)
+[secrets.env]
+enabled = true
+
+# File-based secrets
+[secrets.file]
+enabled = true
+file_path = "/etc/telegrafpy/secrets.json"
+encryption_key = "${secret:env:TELEGRAFPY_SECRET_KEY}"
+
+# HashiCorp Vault (optional)
+[secrets.vault]
+enabled = false
+url = "https://vault.company.com:8200"
+token = "${secret:env:VAULT_TOKEN}"
+mount_path = "secret"
+
+# Buffer configuration
+[buffer]
+max_size = 50000
+batch_size = 500
+flush_interval = 1.0
+num_partitions = 8
+backpressure_policy = "drop_oldest"
+
+# Output manager configuration
+[output_manager]
+max_concurrent = 15
+timeout = 30.0
+circuit_breaker = true
+retry_attempts = 3
+retry_delay = 1.0
+
+# Plugin manager configuration
+[plugin_manager]
+health_check_interval = 30.0
+auto_restart_failed = true
+max_restart_attempts = 3
+
+# ====================
+# INPUT PLUGINS
+# ====================
+
+# System monitoring
+[inputs.cpu]
+interval = 10
+percpu = true
+totalcpu = true
+
+[inputs.ram]
+interval = 10
+
+[inputs.network]
+interval = 15
+interfaces = ["*"]
+
+[inputs.disk]
+interval = 30
+mount_points = ["/", "/var/log", "/opt"]
+
+# Kubernetes cluster monitoring
+[inputs.kubernetes]
+interval = 60
+namespace = ""  # All namespaces
+node_metrics = true
+pod_metrics = true
+container_metrics = true
+service_metrics = true
+deployment_metrics = true
+include_labels = ["app", "version", "component", "tier", "environment"]
+
+# Certificate monitoring
+[inputs.x509cert]
+interval = 3600  # Check every hour
+timeout = 10
+warning_days = 30
+critical_days = 7
+verify_chain = true
+include_san = true
+include_issuer = true
+
+# Certificate sources to monitor
+[[inputs.x509cert.sources]]
+type = "url"
+source = "https://google.com"
+
+[[inputs.x509cert.sources]]
+type = "url"
+source = "https://github.com"
+
+[[inputs.x509cert.sources]]
+type = "url"
+source = "https://api.company.com"
+
+[[inputs.x509cert.sources]]
+type = "file"
+source = "/etc/ssl/certs/company.crt"
+
+# MQTT with secure credentials
+[inputs.mqtt]
+broker = "mqtt.company.com"
+port = 1883
+topic = "sensors/+/data"
+qos = 1
+username = "${secret:env:MQTT_USERNAME}"
+password = "${secret:file:mqtt_password}"
+client_id = "telegrafpy_phase1"
+
+# ====================
+# PROCESSOR PLUGINS
+# ====================
+
+# Add environment information
+[processors.add_tag]
+key = "environment"
+value = "production"
+namepass = ["cpu", "ram", "network", "disk"]
+
+[processors.add_tag.tags]
+datacenter = "us-east-1"
+cluster = "production"
+
+# Advanced data processing
+[processors.python_code]
+safe_mode = true
+code = """
+import time
+
+# Add processing metadata
+metric.fields['processed_timestamp'] = time.time()
+metric.tags['processor'] = 'telegrafpy_v2'
+
+# Add alerting logic for system metrics
+if 'cpu' in metric.name:
+    if 'usage_percent' in metric.fields:
+        usage = metric.fields['usage_percent']
+        if usage > 90:
+            metric.tags['alert_level'] = 'critical'
+            metric.tags['alert_message'] = 'High CPU usage detected'
+        elif usage > 70:
+            metric.tags['alert_level'] = 'warning'
+            metric.tags['alert_message'] = 'Elevated CPU usage'
+        else:
+            metric.tags['alert_level'] = 'normal'
+
+# Add Kubernetes-specific processing
+if 'kubernetes' in metric.name:
+    if 'namespace' in metric.tags:
+        # Add cluster-wide context
+        metric.tags['cluster_component'] = 'core' if metric.tags['namespace'] in ['kube-system', 'kube-public'] else 'application'
+
+    # Alert on pod issues
+    if metric.name == 'kubernetes_pod':
+        if metric.fields.get('phase_failed', 0) == 1:
+            metric.tags['alert_level'] = 'critical'
+            metric.tags['alert_message'] = 'Pod in failed state'
+        elif metric.fields.get('containers_not_ready', 0) > 0:
+            metric.tags['alert_level'] = 'warning'
+            metric.tags['alert_message'] = 'Containers not ready'
+
+# Certificate expiration alerts
+if 'x509_cert' in metric.name:
+    days_until_expiry = metric.fields.get('days_until_expiry', 999)
+    if days_until_expiry < 0:
+        metric.tags['alert_level'] = 'critical'
+        metric.tags['alert_message'] = 'Certificate expired'
+    elif days_until_expiry <= 7:
+        metric.tags['alert_level'] = 'critical'
+        metric.tags['alert_message'] = f'Certificate expires in {days_until_expiry} days'
+    elif days_until_expiry <= 30:
+        metric.tags['alert_level'] = 'warning'
+        metric.tags['alert_message'] = f'Certificate expires in {days_until_expiry} days'
+"""
+
+# ====================
+# AGGREGATOR PLUGINS
+# ====================
+
+# System metrics statistical analysis
+[aggregators.basicstats]
+period = 300  # 5 minute aggregation
+drop_original = false
+stats = ["min", "max", "mean", "median", "stddev", "count"]
+namepass = ["cpu", "ram", "network", "disk"]
+fieldpass = ["usage_percent", "used_percent", "bytes_sent", "bytes_recv"]
+
+# Network traffic histogram
+[aggregators.histogram]
+period = 600  # 10 minute aggregation
+drop_original = true
+bucket_count = 15
+bucket_type = "exponential"
+namepass = ["network"]
+fieldpass = ["bytes_sent", "bytes_recv", "packets_sent", "packets_recv"]
+
+# Kubernetes resource rate calculations
+[aggregators.counter]
+period = 300  # 5 minute aggregation
+calculate_rate = true
+calculate_delta = true
+namepass = ["kubernetes_node", "kubernetes_pod"]
+fieldpass = ["cpu_requests_cores", "memory_requests_bytes", "containers_total"]
+
+# Certificate status aggregation
+[aggregators.basicstats.cert_status]
+period = 3600  # 1 hour aggregation
+drop_original = false
+stats = ["min", "max", "mean", "count"]
+namepass = ["x509_cert"]
+fieldpass = ["days_until_expiry", "is_expired", "is_critical", "is_warning"]
+
+# ====================
+# OUTPUT PLUGINS
+# ====================
+
+# Console output for real-time monitoring
+[outputs.console]
+namepass = ["*_basicstats", "*_counter"]
+format = "json"
+
+# File output for data persistence
+[outputs.file]
+path = "/var/log/telegrafpy/phase1_metrics.jsonl"
+rotation_interval = "1h"
+rotation_max_size = "100MB"
+rotation_max_archives = 24
+namedrop = ["*_histogram"]  # Exclude histogram data from file output
+
+# InfluxDB for time-series storage
+[outputs.influxdb]
+host = "influxdb.company.com"
+port = 8086
+database = "telegrafpy_phase1"
+username = "${secret:env:INFLUXDB_USERNAME}"
+password = "${secret:env:INFLUXDB_PASSWORD}"
+timeout = 15
+ssl = true
+namepass = ["cpu", "ram", "network", "disk", "kubernetes_*", "x509_cert"]
+
+# Prometheus metrics endpoint
+[outputs.prometheus]
+port = 9090
+path = "/metrics"
+expiration_interval = "60s"
+namepass = ["*_basicstats", "kubernetes_*", "x509_cert"]
+
+# Elasticsearch for searchable metrics
+[outputs.elasticsearch]
+hosts = ["elasticsearch.company.com:9200"]
+index_pattern = "telegrafpy-phase1-%Y.%m.%d"
+username = "${secret:file:elasticsearch_username}"
+password = "${secret:file:elasticsearch_password}"
+namepass = ["x509_cert", "*_counter"]
+
+# Redis for real-time dashboards
+[outputs.redis]
+host = "redis.company.com"
+port = 6379
+password = "${secret:env:REDIS_PASSWORD}"
+db = 0
+key_prefix = "telegrafpy:phase1:"
+expiration = 7200  # 2 hours
+namepass = ["cpu", "ram", "kubernetes_pod", "x509_cert"]
+
+# Slack alerts for critical issues
+[outputs.slack]
+webhook_url = "${secret:file:slack_webhook}"
+channel = "#monitoring-alerts"
+username = "TelegrafPy-Phase1"
+# Only send critical alerts
+namepass = ["*"]
+[outputs.slack.tagpass]
+alert_level = ["critical"]

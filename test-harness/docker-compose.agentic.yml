@@ -1,0 +1,47 @@
+# Scenario C — Agentic layer (autonomous monitoring/diagnosis)
+#
+#   telegrafpy demo (mock pipeline + injectable anomalies)
+#     ├─ Dashboard  : http://localhost:8080
+#     ├─ NL WebSocket: ws://localhost:8765
+#     └─ /metrics   ◄── scraped by Prometheus (http://localhost:9091)
+#
+# Runs the self-contained demo (extensions/agentic/demo.py) which injects
+# throughput drops, error spikes, queue pressure, and plugin failures on a timer
+# against a MOCK pipeline — NO external infrastructure required.
+#
+# --dry-run means agents detect + reason but never call the LLM, so NO API key is
+# needed. To exercise real diagnosis/remediation, set ANTHROPIC_API_KEY in your
+# shell and drop --dry-run from the command below.
+#
+# Run:   docker compose -f test-harness/docker-compose.agentic.yml up --build
+# Open:  http://localhost:8080   (dashboard)   |   http://localhost:9091 (Prometheus)
+
+name: telegrafpy-test-agentic
+
+services:
+  telegrafpy:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: tp-agentic
+    command: ["python", "-m", "extensions.agentic.demo", "--dry-run", "--poll-interval", "10"]
+    environment:
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+    ports:
+      - "8080:8080"     # dashboard + REST API + /metrics
+      - "8765:8765"     # NL WebSocket
+    networks: [tp-net]
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: tp-prometheus
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9091:9090"
+    depends_on: [telegrafpy]
+    networks: [tp-net]
+
+networks:
+  tp-net:
+    driver: bridge

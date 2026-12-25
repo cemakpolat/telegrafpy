@@ -1,0 +1,126 @@
+# TelegrafPy Phase 2 Configuration - Streaming Extension
+# Demonstrates streaming processing with windowed aggregations
+
+# Global settings (Phase 1 - unchanged)
+[global]
+debug = false
+log_level = "INFO"
+data_format = "json"
+
+# Phase 2 Extensions Configuration
+[extensions]
+ml_enabled = false          # Disable ML extension for this example
+streaming_enabled = true    # Enable streaming extension
+web_enabled = false         # Disable web API
+cloud_enabled = false       # Disable cloud extensions
+
+# Streaming Extension Configuration
+[extensions.streaming]
+default_window_size = 60.0
+default_processing_interval = 5.0
+max_active_windows = 100
+
+# Streaming Processors Configuration
+[extensions.streaming.processors.realtime_aggregator]
+window_size = 30.0                          # 30 second tumbling windows
+window_type = "tumbling"
+processing_interval = 5.0                   # Process every 5 seconds
+aggregation_functions = ["mean", "count", "max", "min"]
+group_by_tags = ["host", "service"]         # Group metrics by these tags
+output_prefix = "realtime"
+include_raw_count = true
+include_window_metadata = true
+namepass = ["cpu", "memory", "network"]     # Only process these metrics
+
+[extensions.streaming.processors.trend_analyzer]
+processor_type = "sliding_window_analyzer"
+window_size = 300.0                         # 5 minute windows
+slide_interval = 60.0                       # Slide every minute
+processing_interval = 30.0                  # Process every 30 seconds
+aggregation_functions = ["mean", "stddev", "min", "max"]
+group_by_tags = ["host", "datacenter"]
+output_prefix = "trending"
+namepass = ["cpu", "memory", "disk_io", "network"]
+
+# Phase 1 Configuration (completely unchanged)
+[buffer]
+max_size = 15000
+batch_size = 150
+flush_interval = 1.0
+num_partitions = 3
+backpressure_policy = "drop_oldest"
+
+[output_manager]
+max_concurrent = 8
+timeout = 25.0
+circuit_breaker = true
+retry_attempts = 3
+
+[plugin_manager]
+health_check_interval = 30.0
+auto_restart_failed = true
+max_restart_attempts = 3
+
+# ====================
+# INPUT PLUGINS (Phase 1 - unchanged)
+# ====================
+
+[inputs.cpu]
+interval = 5        # High frequency for streaming demo
+percpu = true
+totalcpu = true
+
+[inputs.ram]
+interval = 5        # High frequency for streaming demo
+
+[inputs.network]
+interval = 10
+interfaces = ["eth0", "wlan0", "docker0"]
+
+[inputs.disk]
+interval = 15
+mount_points = ["/", "/var", "/tmp"]
+
+# ====================
+# PROCESSOR PLUGINS
+# ====================
+
+# Phase 1 Processors (work alongside streaming)
+[processors.add_tag]
+key = "environment"
+value = "streaming_demo"
+namepass = ["cpu", "ram", "network", "disk"]
+
+[processors.add_tag.host_info]
+key = "datacenter"
+value = "dc1"
+
+# NOTE: Streaming processors are configured in [extensions.streaming.processors] section above
+# They automatically integrate into the processing pipeline when streaming extension is enabled
+
+# ====================
+# OUTPUT PLUGINS (Phase 1 - unchanged)
+# ====================
+
+[outputs.console]
+format = "json"
+namepass = ["*realtime*", "*trending*"]     # Show streaming results
+
+[outputs.file]
+path = "/var/log/telegrafpy/streaming_metrics.jsonl"
+rotation_interval = "30m"
+rotation_max_size = "25MB"
+rotation_max_archives = 24
+namepass = ["*realtime*", "*trending*"]     # Save streaming aggregations
+
+[outputs.influxdb]
+host = "localhost"
+port = 8086
+database = "telegrafpy_streaming"
+timeout = 10
+
+# Prometheus output for both raw and aggregated metrics
+[outputs.prometheus]
+port = 9091
+path = "/metrics"
+# Include both raw and streaming aggregated metrics

@@ -1,0 +1,617 @@
+# TelegrafPy Agentic Layer — API Reference
+
+The agentic layer exposes a REST API (FastAPI, port **8080**) and a WebSocket
+natural-language interface (port **8765**). Both are started by `AgenticExtension`
+alongside the five AI agents.
+
+---
+
+## Table of Contents
+
+1. [Base URL](#base-url)
+2. [REST Endpoints](#rest-endpoints)
+   - [GET /](#get-)
+   - [GET /api/status](#get-apistatus)
+   - [GET /api/incidents](#get-apiincidents)
+   - [GET /api/audit](#get-apiaudit)
+   - [POST /api/query](#post-apiquery)
+   - [POST /api/gate](#post-apigate)
+   - [GET /api/tools](#get-apitools)
+   - [GET /api/playbooks](#get-apiplaybooks)
+   - [GET /metrics](#get-metrics)
+3. [WebSocket NL Interface](#websocket-nl-interface)
+4. [Human Gate Flow](#human-gate-flow)
+5. [Tool Risk Levels](#tool-risk-levels)
+6. [Incident Lifecycle](#incident-lifecycle)
+7. [Example Workflows](#example-workflows)
+
+---
+
+## Base URL
+
+| Service | Default URL |
+|---------|-------------|
+| REST API + Dashboard | `http://localhost:8080` |
+| Prometheus metrics | `http://localhost:8080/metrics` |
+| WebSocket NL | `ws://localhost:8765` |
+
+Configure host/port in `config/agentic_config.toml` or the `[agentic]` section.
+
+---
+
+## REST Endpoints
+
+### GET /
+
+Returns the embedded HTML dashboard (auto-refreshes every 5 seconds).
+
+**Response:** `text/html`
+
+---
+
+### GET /api/status
+
+Current pipeline snapshot and agent memory stats.
+
+**Response** `application/json`:
+
+```json
+{
+  "pipeline": {
+    "state": "running",
+    "uptime_seconds": 3721.4,
+    "metrics_collected": 7442880,
+    "metrics_written": 7440000,
+    "metrics_dropped": 0,
+    "throughput_per_second": 2001.3,
+    "queue_size": 124,
+    "error_counts": {
+      "total": 2880,
+      "input": 2880,
+      "processor": 0,
+      "aggregator": 0,
+      "output": 0
+    },
+    "plugin_states": {
+      "input_cpu": "running",
+      "input_memory": "running",
+      "output_influxdb": "running"
+    },
+    "component_counts": {
+      "inputs": 3,
+      "processors": 1,
+      "aggregators": 1,
+      "outputs": 2
+    }
+  },
+  "memory": {
+    "total": 12,
+    "open": 1,
+    "resolved": 11,
+    "playbooks": 4,
+    "tools": 25
+  },
+  "agents": {
+    "model": "claude-sonnet-4-6",
+    "fast_model": "claude-haiku-4-5-20251001",
+    "max_react_steps": 10
+  }
+}
+```
+
+---
+
+### GET /api/incidents
+
+List open (and recently resolved) incidents from episodic memory.
+
+**Query parameters:**
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `limit` | int | 20 | Maximum incidents to return |
+| `status` | string | `""` | Filter by status: `open`, `resolved`, `investigating` |
+
+**Response** `application/json`:
+
+```json
+{
+  "incidents": [
+    {
+      "id": "inc_1a2b3c4d",
+      "anomaly_type": "THROUGHPUT_DROP",
+      "severity": "high",
+      "severity_score": 0.82,
+      "plugin": "pipeline",
+      "metric": "throughput_per_second",
+      "description": "Throughput dropped 78% (441/s vs baseline 2003/s)",
+      "status": "open",
+      "timestamp": 1719000000.0,
+      "tags": ["playbook:throughput_drop"]
+    }
+  ],
+  "total": 1
+}
+```
+
+**Severity values:** `low`, `medium`, `high`, `critical`
+
+**Status values:** `open`, `investigating`, `resolved`, `false_positive`
+
+---
+
+### GET /api/audit
+
+Recent tool-call audit log entries.
+
+**Query parameters:**
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `limit` | int | 50 | Maximum entries to return |
+
+**Response** `application/json`:
+
+```json
+{
+  "entries": [
+    {
+      "timestamp": 1719000123.4,
+      "agent": "RemediationAgent",
+      "tool": "restart_plugin",
+      "args": {"plugin_name": "input_cpu"},
+      "result": {"success": true, "plugin": "input_cpu", "new_state": "running"},
+      "duration_ms": 12,
+      "incident_id": "inc_1a2b3c4d",
+      "dry_run": false
+    }
+  ],
+  "count": 1
+}
+```
+
+---
+
+### POST /api/query
+
+Send a natural-language question to the OrchestratorAgent.  The agent runs a
+full ReAct loop (using configured tools) and returns a plain-text answer.
+
+**Request body** `application/json`:
+
+```json
+{
+  "question": "What is the current pipeline throughput and are there any open incidents?",
+  "context": ""
+}
+```
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `question` | yes | Natural-language question |
+| `context` | no | Optional extra context injected into the agent's working memory |
+
+**Response** `application/json`:
+
+```json
+{
+  "question": "What is the current pipeline throughput and are there any open incidents?",
+  "answer": "Current throughput is 2,001 metrics/sec (baseline 2,000). There are no open incidents. Queue is at 1.2% capacity.",
+  "success": true
+}
+```
+
+**Error response** (HTTP 500):
+
+```json
+{
+  "detail": "LLM call failed: ..."
+}
+```
+
+---
+
+### POST /api/gate
+
+Approve or reject a pending human gate request.  Call this when the dashboard
+or WebSocket push notifies you that an agent is waiting for approval before
+executing a high-risk tool.
+
+**Request body** `application/json`:
+
+```json
+{
+  "incident_id": "inc_1a2b3c4d",
+  "tool": "disable_output",
+  "approved": true
+}
+```
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `incident_id` | yes | Incident ID from the gate request event |
+| `tool` | yes | Tool name from the gate request event |
+| `approved` | yes | `true` to allow, `false` to reject |
+
+**Response** `application/json`:
+
+```json
+{
+  "incident_id": "inc_1a2b3c4d",
+  "tool": "disable_output",
+  "verdict": "approved"
+}
+```
+
+The agent waiting on this gate will unblock within milliseconds of this
+response being received.  If no response arrives within `gate_timeout_secs`
+(default: 120s), the agent discards the action and continues.
+
+---
+
+### GET /api/tools
+
+List all registered tools with their risk levels and categories.
+
+**Query parameters:**
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `category` | string | `""` | Filter by category: `pipeline`, `metric`, `plugin`, `config`, `output` |
+
+**Response** `application/json`:
+
+```json
+{
+  "tools": [
+    {"name": "get_pipeline_status",   "risk": "READ", "category": "pipeline"},
+    {"name": "get_throughput_trend",  "risk": "READ", "category": "metric"},
+    {"name": "reconfigure_plugin",    "risk": "MED",  "category": "plugin"},
+    {"name": "disable_output",        "risk": "HIGH", "category": "output"},
+    {"name": "rollback_config",       "risk": "HIGH", "category": "config"}
+  ],
+  "count": 25
+}
+```
+
+---
+
+### GET /api/playbooks
+
+List all loaded YAML playbooks.
+
+**Response** `application/json`:
+
+```json
+{
+  "playbooks": [
+    {"name": "disk_pressure",    "match": {"anomaly_type": "eq:DISK_PRESSURE"}},
+    {"name": "high_error_rate",  "match": {"anomaly_type": "eq:ERROR_RATE"}},
+    {"name": "throughput_drop",  "match": {"anomaly_type": "eq:THROUGHPUT_DROP"}},
+    {"name": "plugin_down",      "match": {"anomaly_type": "eq:PLUGIN_DOWN"}}
+  ]
+}
+```
+
+---
+
+### GET /metrics
+
+Prometheus-compatible metrics export (text format 0.0.4).
+
+**Response** `text/plain; version=0.0.4; charset=utf-8`:
+
+```
+# HELP agentic_uptime_seconds Seconds since AgenticExtension started
+# TYPE agentic_uptime_seconds gauge
+agentic_uptime_seconds 3721.45
+
+# HELP agentic_incidents_total Total incidents detected by MonitoringAgent
+# TYPE agentic_incidents_total counter
+agentic_incidents_total{severity="high",anomaly_type="THROUGHPUT_DROP"} 3
+agentic_incidents_total{severity="medium",anomaly_type="ERROR_RATE"} 1
+
+# HELP agentic_incidents_open Currently open (unresolved) incidents
+# TYPE agentic_incidents_open gauge
+agentic_incidents_open 1
+
+# HELP agentic_incidents_resolved_total Total incidents resolved
+# TYPE agentic_incidents_resolved_total counter
+agentic_incidents_resolved_total 3
+
+# HELP agentic_tool_calls_total Total tool invocations by agent
+# TYPE agentic_tool_calls_total counter
+agentic_tool_calls_total{tool="get_pipeline_status",agent="DiagnosisAgent",success="true"} 12
+
+# HELP agentic_tool_duration_seconds Tool execution latency
+# TYPE agentic_tool_duration_seconds histogram
+agentic_tool_duration_seconds_bucket{tool="restart_plugin",le="0.1"} 4
+agentic_tool_duration_seconds_bucket{tool="restart_plugin",le="+Inf"} 4
+agentic_tool_duration_seconds_sum{tool="restart_plugin"} 0.0421
+agentic_tool_duration_seconds_count{tool="restart_plugin"} 4
+
+# HELP agentic_react_steps_total Total ReAct loop steps taken per agent
+# TYPE agentic_react_steps_total counter
+agentic_react_steps_total{agent="DiagnosisAgent"} 24
+agentic_react_steps_total{agent="RemediationAgent"} 8
+
+# HELP agentic_gate_requests_total Human gate requests by verdict
+# TYPE agentic_gate_requests_total counter
+agentic_gate_requests_total{verdict="approved"} 2
+agentic_gate_requests_total{verdict="rejected"} 0
+
+# HELP agentic_observer_snapshots_total Total pipeline snapshots taken
+# TYPE agentic_observer_snapshots_total counter
+agentic_observer_snapshots_total 248
+```
+
+Add to your `prometheus.yml` scrape config:
+
+```yaml
+scrape_configs:
+  - job_name: telegrafpy-agentic
+    static_configs:
+      - targets: ['telegrafpy-agent:8080']
+```
+
+---
+
+## WebSocket NL Interface
+
+Connect to `ws://localhost:8765` for a bidirectional natural-language channel.
+
+### Client → Server messages
+
+All messages are JSON objects with a `type` field.
+
+#### query
+
+Ask the agent a question.
+
+```json
+{
+  "type": "query",
+  "question": "Why is the error rate elevated?",
+  "request_id": "req_abc123"
+}
+```
+
+#### gate_decision
+
+Respond to a human gate request (same semantics as `POST /api/gate`).
+
+```json
+{
+  "type": "gate_decision",
+  "incident_id": "inc_1a2b3c4d",
+  "tool": "disable_output",
+  "approved": true
+}
+```
+
+### Server → Client messages
+
+#### answer
+
+Response to a `query` message.
+
+```json
+{
+  "type": "answer",
+  "request_id": "req_abc123",
+  "answer": "The error rate is 8.3% — above the 5% threshold. Root cause appears to be output_influxdb timing out. I recommend restarting the output plugin.",
+  "success": true
+}
+```
+
+#### event
+
+Pushed unsolicited when significant pipeline events occur.
+
+```json
+{
+  "type": "event",
+  "event_type": "incident.detected",
+  "payload": {
+    "incident": {
+      "id": "inc_1a2b3c4d",
+      "anomaly_type": "THROUGHPUT_DROP",
+      "severity": "high",
+      "description": "Throughput dropped 78%"
+    }
+  },
+  "source_agent": "MonitoringAgent",
+  "timestamp": 1719000000.0
+}
+```
+
+#### gate_request
+
+Pushed when an agent needs human approval before executing a high-risk tool.
+
+```json
+{
+  "type": "gate_request",
+  "incident_id": "inc_1a2b3c4d",
+  "tool": "disable_output",
+  "args": {"output_name": "output_influxdb"},
+  "risk": "HIGH",
+  "agent": "RemediationAgent",
+  "timeout_secs": 120
+}
+```
+
+Respond with a `gate_decision` message before the timeout, or the agent will
+discard the action.
+
+---
+
+## Human Gate Flow
+
+The human gate prevents high-risk tool calls from executing without explicit
+approval. The flow:
+
+```
+RemediationAgent
+      │
+      │  wants to call disable_output (risk=HIGH)
+      │
+      ▼
+  Gate check:  risk >= config.human_gate_risk_level?
+      │
+      YES ──► emit  human.gate.request  event
+      │              │
+      │              ├─► WebSocket push → connected clients
+      │              └─► Available via GET /api/incidents
+      │
+      │       wait up to gate_timeout_secs (default 120s)
+      │
+      ├── POST /api/gate {approved: true}  ──► tool executes
+      ├── POST /api/gate {approved: false} ──► tool skipped
+      └── timeout                          ──► tool discarded, agent continues
+```
+
+**Configure the gate threshold** in `agentic_config.toml`:
+
+```toml
+[agentic]
+human_gate_risk_level = "HIGH"   # gate only HIGH-risk tools (default)
+# human_gate_risk_level = "MED"  # also gate medium-risk tools
+# human_gate_risk_level = "LOW"  # gate everything except READ
+```
+
+---
+
+## Tool Risk Levels
+
+| Level | Value | Requires gate | Examples |
+|-------|-------|--------------|---------|
+| `READ` | 0 | Never | `get_pipeline_status`, `get_throughput_trend`, `list_plugins` |
+| `LOW` | 1 | If gate ≤ LOW | `get_metric_history`, `get_error_analysis` |
+| `MED` | 2 | If gate ≤ MED | `reconfigure_plugin`, `pause_plugin`, `silence_alert` |
+| `HIGH` | 3 | Always (default) | `disable_output`, `rollback_config`, `restart_plugin` |
+
+All tools with `dry_run=True` in their arguments execute in simulation mode
+regardless of risk level.  Set `dry_run_always = true` in config to force
+dry-run for all non-READ tools.
+
+---
+
+## Incident Lifecycle
+
+```
+MonitoringAgent polls every poll_interval_secs
+      │
+      ├── snapshot() ──► PipelineSnapshot
+      │
+      └── detect_anomalies() ──► [Incident, ...]
+                │
+                ├── severity < threshold? ──► discard
+                ├── metric silenced?      ──► discard
+                ├── already open?         ──► deduplicate
+                │
+                └── new incident ──► EpisodicMemory.save()
+                                 ──► event_bus.emit(incident.detected)
+                                        │
+                                        ▼
+                              OrchestratorAgent (PriorityQueue)
+                                        │
+                              ┌─────────┴──────────┐
+                              ▼                    ▼
+                        DiagnosisAgent      PlaybookStore.match()
+                        (ReAct loop)              │
+                              │              fast-path hints
+                              ▼                    │
+                        RemediationAgent ◄─────────┘
+                        (dry_run first,
+                         then verify)
+                              │
+                              ▼
+                        ReportingAgent
+                        (post-mortem)
+```
+
+**Incident status transitions:**
+
+```
+open  →  investigating  →  resolved
+                        →  false_positive
+```
+
+---
+
+## Example Workflows
+
+### 1. Query current pipeline health
+
+```bash
+curl -s http://localhost:8080/api/status | python3 -m json.tool
+```
+
+### 2. Ask the agent in natural language
+
+```bash
+curl -s -X POST http://localhost:8080/api/query \
+  -H 'Content-Type: application/json' \
+  -d '{"question": "What is the pipeline throughput trend over the last 10 minutes?"}' \
+  | python3 -m json.tool
+```
+
+### 3. Check open incidents
+
+```bash
+curl -s 'http://localhost:8080/api/incidents?status=open&limit=10' | python3 -m json.tool
+```
+
+### 4. Approve a high-risk remediation via curl
+
+```bash
+# Get the incident_id and tool from a gate_request event, then:
+curl -s -X POST http://localhost:8080/api/gate \
+  -H 'Content-Type: application/json' \
+  -d '{"incident_id": "inc_1a2b3c4d", "tool": "disable_output", "approved": true}'
+```
+
+### 5. Scrape Prometheus metrics
+
+```bash
+curl -s http://localhost:8080/metrics
+```
+
+### 6. Run WebSocket chat (requires wscat)
+
+```bash
+npm install -g wscat
+wscat -c ws://localhost:8765
+# then type: {"type":"query","question":"Are there any open incidents?","request_id":"1"}
+```
+
+### 7. Run a scenario test
+
+```bash
+# All scenarios (dry-run, no LLM needed):
+python -m extensions.agentic.scenarios.runner
+
+# Single scenario with live LLM:
+ANTHROPIC_API_KEY=sk-ant-... \
+  python -m extensions.agentic.scenarios.runner --scenario cascading_failure --no-dry-run
+```
+
+### 8. Deploy to Kubernetes
+
+```bash
+# Apply all manifests via kustomize:
+kubectl apply -k k8s/
+
+# Patch in your API key:
+kubectl create secret generic telegrafpy-secrets \
+  --from-literal=ANTHROPIC_API_KEY=sk-ant-... \
+  --from-literal=INFLUXDB_TOKEN=your-token \
+  -n telegrafpy --dry-run=client -o yaml | kubectl apply -f -
+
+# Watch the deployment:
+kubectl rollout status deploy/telegrafpy-agent -n telegrafpy
+
+# Forward the dashboard locally:
+kubectl port-forward svc/telegrafpy-agent 8080:8080 -n telegrafpy
+```

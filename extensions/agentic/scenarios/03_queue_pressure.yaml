@@ -1,0 +1,37 @@
+name: queue_pressure
+description: >
+  Fills the metric queue to 92% capacity — simulates a slow output plugin
+  backing up the pipeline.
+  Expected agent behavior: QUEUE_FULL incident → diagnosis → pause non-critical inputs
+  or disable a failing output.
+
+steps:
+  - action: inject
+    kind: queue_pressure
+    params:
+      fill_ratio: 0.92      # fill queue to 92% of max_queue_size
+    wait_secs: 5
+    description: "Fill metric queue to 92%"
+
+  - action: assert_incident
+    anomaly_type: QUEUE_FULL
+    min_severity: high
+    timeout_secs: 120
+    description: "Expect a QUEUE_FULL incident (high severity) to open"
+
+  - action: wait
+    secs: 30
+    description: "Allow agent time to diagnose and attempt remediation"
+
+  - action: heal
+    wait_secs: 5
+    description: "Restore normal queue level"
+
+  - action: assert_resolved
+    anomaly_type: QUEUE_FULL
+    timeout_secs: 120
+    description: "Expect incident to auto-resolve after heal"
+
+expected_incidents:
+  - anomaly_type: QUEUE_FULL
+    min_severity: high

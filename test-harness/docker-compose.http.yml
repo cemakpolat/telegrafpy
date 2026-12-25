@@ -1,0 +1,41 @@
+# Scenario B — HTTP API scraping
+#
+#   http-sim (JSON API :8090) ◄──(poll every 5s)── telegrafpy ──► console + file
+#
+# Run:    docker compose -f test-harness/docker-compose.http.yml up --build
+# Watch:  docker compose -f test-harness/docker-compose.http.yml logs -f telegrafpy
+# Output: ./test-harness/out/http_metrics.jsonl
+#
+# Trigger an anomaly manually (payment-service latency + error spike):
+#   curl -X POST http://localhost:8090/anomaly/on
+#   curl -X POST http://localhost:8090/anomaly/off
+
+name: telegrafpy-test-http
+
+services:
+  http-sim:
+    build: ./simulators
+    container_name: tp-http-sim
+    command: ["python", "http_metrics_server.py"]
+    environment:
+      HTTP_PORT: "8090"
+      ANOMALY_AFTER: "0"          # 0 = manual only (use the /anomaly/on endpoint)
+    ports:
+      - "8090:8090"
+    networks: [tp-net]
+
+  telegrafpy:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: tp-agent
+    command: ["python", "main_v2.py", "--config", "/app/config/telegrafpy.toml"]
+    volumes:
+      - ./configs/http_test.toml:/app/config/telegrafpy.toml:ro
+      - ./out:/var/lib/telegrafpy/data
+    depends_on: [http-sim]
+    networks: [tp-net]
+
+networks:
+  tp-net:
+    driver: bridge

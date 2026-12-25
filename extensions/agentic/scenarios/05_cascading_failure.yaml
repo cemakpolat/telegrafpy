@@ -1,0 +1,66 @@
+name: cascading_failure
+description: >
+  Simulates a cascading failure: plugin crash → error spike → queue pressure.
+  Tests that the orchestrator handles multiple simultaneous incidents,
+  prioritises by severity, and doesn't confuse overlapping remediations.
+
+steps:
+  - action: inject_plugin_error
+    plugin: input_disk
+    error_msg: "disk plugin crashed — device not found"
+    wait_secs: 3
+    description: "Step 1: Crash the disk input plugin"
+
+  - action: inject
+    kind: error_spike
+    params:
+      rate: 0.15
+    wait_secs: 3
+    description: "Step 2: Add 15% error rate (downstream effect)"
+
+  - action: inject
+    kind: queue_pressure
+    params:
+      fill_ratio: 0.88
+    wait_secs: 5
+    description: "Step 3: Add queue pressure (back-pressure)"
+
+  - action: assert_incident
+    anomaly_type: PLUGIN_DOWN
+    plugin: input_disk
+    min_severity: medium
+    timeout_secs: 120
+    description: "Expect PLUGIN_DOWN for input_disk"
+
+  - action: assert_incident
+    anomaly_type: ERROR_RATE
+    min_severity: medium
+    timeout_secs: 120
+    description: "Expect ERROR_RATE incident"
+
+  - action: assert_incident
+    anomaly_type: QUEUE_FULL
+    min_severity: medium
+    timeout_secs: 120
+    description: "Expect QUEUE_FULL incident"
+
+  - action: wait
+    secs: 60
+    description: "Allow orchestrator to work through the incident queue"
+
+  - action: heal
+    wait_secs: 3
+    description: "Heal pipeline anomalies"
+
+  - action: heal_plugins
+    wait_secs: 5
+    description: "Heal all plugins"
+
+expected_incidents:
+  - anomaly_type: PLUGIN_DOWN
+    plugin: input_disk
+    min_severity: medium
+  - anomaly_type: ERROR_RATE
+    min_severity: medium
+  - anomaly_type: QUEUE_FULL
+    min_severity: medium

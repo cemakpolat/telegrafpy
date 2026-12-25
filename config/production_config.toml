@@ -1,0 +1,249 @@
+# TelegrafPy V2 Production Configuration
+# High-performance, scalable metric collection configuration
+
+# Global settings
+[global]
+debug = false
+log_level = "INFO"
+data_format = "json"
+
+# Buffer configuration for high-throughput
+[buffer]
+max_size = 100000           # Maximum metrics in buffer
+batch_size = 1000           # Metrics per batch
+flush_interval = 0.5        # Seconds between flushes
+num_partitions = 8          # Parallel processing partitions
+backpressure_policy = "drop_oldest"  # drop_oldest, drop_newest, block, sample
+
+# Output manager configuration
+[output_manager]
+max_concurrent = 20         # Maximum concurrent output operations
+timeout = 30.0              # Timeout per output operation (seconds)
+circuit_breaker = true      # Enable circuit breaker for fault tolerance
+retry_attempts = 3          # Retry attempts for failed outputs
+retry_delay = 1.0           # Base retry delay (seconds)
+
+# Plugin manager configuration
+[plugin_manager]
+health_check_interval = 30.0  # Health check interval (seconds)
+auto_restart_failed = true    # Auto-restart failed plugins
+max_restart_attempts = 3      # Maximum restart attempts
+
+# ====================
+# INPUT PLUGINS
+# ====================
+
+# System monitoring inputs
+[inputs.cpu]
+interval = 10
+percpu = true
+totalcpu = true
+collect_cpu_time = false
+report_active = false
+
+[inputs.ram]
+interval = 10
+
+[inputs.network]
+interval = 10
+interfaces = ["*"]
+
+[inputs.disk]
+interval = 30
+mount_points = ["/", "/var", "/tmp"]
+
+# High-volume IoT data via MQTT
+[inputs.mqtt]
+broker = "broker.emqx.io"
+port = 1883
+topic = "sensors/+/data"
+qos = 1
+keepalive = 60
+client_id = "telegrafpy_v2_001"
+username = ""
+password = ""
+
+# REST API data collection
+[inputs.http_api]
+url = "http://api.example.com/metrics"
+interval = 15
+timeout = 10
+method = "GET"
+headers.User-Agent = "TelegrafPy-V2/1.0"
+headers.Accept = "application/json"
+
+# WebSocket real-time streams
+[inputs.websocket]
+uri = "wss://stream.example.com/metrics"
+timeout = 10
+ping_interval = 20
+ping_timeout = 10
+max_message_size = 1048576  # 1MB max message
+
+# Message queue inputs for enterprise
+[inputs.kafka]
+bootstrap_servers = "kafka1.example.com:9092,kafka2.example.com:9092"
+topic = "telemetry"
+group_id = "telegrafpy_consumers"
+timeout_ms = 1000
+session_timeout_ms = 30000
+heartbeat_interval_ms = 3000
+
+[inputs.amqp]
+queue = "metrics_queue"
+host = "rabbitmq.example.com"
+port = 5672
+username = "telegrafpy"
+password = "${TELEGRAFPY_PASSWORD}"
+vhost = "/telemetry"
+
+# Network monitoring
+[inputs.snmp]
+host = "switch.example.com"
+community = "public"
+port = 161
+timeout = 10
+retries = 3
+oids = [
+    "1.3.6.1.2.1.1.3.0",      # sysUpTime
+    "1.3.6.1.2.1.2.2.1.10",   # ifInOctets
+    "1.3.6.1.2.1.2.2.1.16"    # ifOutOctets
+]
+
+# Syslog collection
+[inputs.syslog]
+host = "0.0.0.0"
+port = 514
+buffer_size = 65536
+timeout = 1.0
+
+# Container monitoring
+[inputs.docker]
+endpoint = "unix:///var/run/docker.sock"
+gather_services = false
+container_names = []
+container_name_include = []
+container_name_exclude = []
+timeout = 5
+
+# ====================
+# PROCESSOR PLUGINS
+# ====================
+
+# Add environment tags
+[processors.add_tag]
+key = "environment"
+value = "production"
+namepass = ["cpu", "memory", "network"]
+
+# Data enrichment with Python
+[processors.python_code]
+safe_mode = true
+code = """
+# Add derived metrics
+if 'cpu' in metric.name:
+    if 'usage_percent' in metric.fields:
+        usage = metric.fields['usage_percent']
+        if usage > 90:
+            metric.tags['alert_level'] = 'critical'
+        elif usage > 70:
+            metric.tags['alert_level'] = 'warning'
+        else:
+            metric.tags['alert_level'] = 'normal'
+
+# Add processing timestamp
+import time
+metric.fields['processed_at'] = time.time()
+metric.tags['processor'] = 'telegrafpy_v2'
+"""
+
+# External processing for complex transformations
+[processors.external_executable]
+command = "/opt/telegrafpy/processors/enrichment_processor.py"
+timeout = 10
+working_dir = "/opt/telegrafpy"
+
+# ====================
+# OUTPUT PLUGINS
+# ====================
+
+# Console output for monitoring
+[outputs.console]
+namepass = ["internal_stats"]
+format = "json"
+
+# Time-series database for metrics storage
+[outputs.influxdb]
+host = "influxdb.example.com"
+port = 8086
+database = "telemetry"
+username = "telegrafpy"
+password = "${TELEGRAFPY_PASSWORD}"
+timeout = 10
+retries = 3
+ssl = true
+verify_ssl = true
+
+# Elasticsearch for log-style metrics
+[outputs.elasticsearch]
+hosts = ["elasticsearch1.example.com:9200", "elasticsearch2.example.com:9200"]
+index_pattern = "telegrafpy-metrics-%Y.%m.%d"
+timeout = 30
+max_retries = 3
+username = "telegrafpy"
+password = "${TELEGRAFPY_PASSWORD}"
+
+# Kafka for streaming to other systems
+[outputs.kafka]
+bootstrap_servers = "kafka1.example.com:9092,kafka2.example.com:9092"
+topic = "processed_metrics"
+acks = "all"
+retries = 3
+batch_size = 16384
+linger_ms = 10
+compression_type = "snappy"
+
+# HTTP webhook for alerting
+[outputs.http]
+url = "https://webhook.example.com/telegrafpy"
+timeout = 15
+retries = 2
+batch_size = 500
+headers.Content-Type = "application/json"
+headers.Authorization = "Bearer your_webhook_token"
+
+# Prometheus metrics endpoint
+[outputs.prometheus]
+port = 9090
+path = "/metrics"
+expiration_interval = "60s"
+
+# File output for backup/debugging
+[outputs.file]
+path = "/var/log/telegrafpy/metrics.jsonl"
+rotation_interval = "1h"
+rotation_max_size = "100MB"
+rotation_max_archives = 24
+
+# Cloud storage for long-term archival
+[outputs.s3]
+bucket = "telemetry-archive"
+region = "us-east-1"
+path_prefix = "telegrafpy/year={{.Year}}/month={{.Month}}/day={{.Day}}/"
+file_format = "json"
+compression = "gzip"
+
+# Alert notifications
+[outputs.slack]
+webhook_url = "https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK"
+channel = "#alerts"
+username = "TelegrafPy-V2"
+
+# Redis for caching/real-time access
+[outputs.redis]
+host = "redis.example.com"
+port = 6379
+db = 0
+password = "${TELEGRAFPY_PASSWORD}"
+key_prefix = "telegrafpy:"
+expiration = 3600  # 1 hour TTL

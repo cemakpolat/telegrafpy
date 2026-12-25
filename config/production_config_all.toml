@@ -1,0 +1,265 @@
+# TelegrafPy V2 Production Configuration
+# High-performance, scalable metric collection configuration
+
+# Global settings
+[global]
+debug = false
+log_level = "INFO"
+data_format = "json"
+
+# Buffer configuration for high-throughput
+[buffer]
+max_size = 100000           # Maximum metrics in buffer
+batch_size = 1000           # Metrics per batch
+flush_interval = 0.5        # Seconds between flushes
+num_partitions = 8          # Parallel processing partitions
+backpressure_policy = "drop_oldest"  # drop_oldest, drop_newest, block, sample
+
+# Output manager configuration
+[output_manager]
+max_concurrent = 20         # Maximum concurrent output operations
+timeout = 30.0              # Timeout per output operation (seconds)
+circuit_breaker = true      # Enable circuit breaker for fault tolerance
+retry_attempts = 3          # Retry attempts for failed outputs
+retry_delay = 1.0           # Base retry delay (seconds)
+
+# Plugin manager configuration
+[plugin_manager]
+health_check_interval = 30.0  # Health check interval (seconds)
+auto_restart_failed = true    # Auto-restart failed plugins
+max_restart_attempts = 3      # Maximum restart attempts
+
+# ====================
+# INPUT PLUGINS
+# ====================
+
+# System monitoring inputs
+[inputs.cpu]
+interval = 10
+percpu = true
+totalcpu = true
+collect_cpu_time = false
+report_active = false
+
+[inputs.ram]
+interval = 10
+
+[inputs.network]
+interval = 10
+interfaces = ["*"]
+
+[inputs.disk]
+interval = 30
+mount_points = ["/", "/var", "/tmp"]
+
+# High-volume IoT data via MQTT
+[inputs.mqtt]
+broker = "mosquitto" # <-- CHANGED: Use Docker service name
+port = 1883
+topic = "sensors/+/data"
+qos = 1
+keepalive = 60
+client_id = "telegrafpy_v2_001"
+username = "" # If mosquitto uses auth: "${secret:env:MOSQUITTO_USERNAME}"
+password = "" # If mosquitto uses auth: "${secret:env:MOSQUITTO_PASSWORD}"
+
+# REST API data collection - Keep as example or configure another internal service
+[inputs.http_api]
+url = "http://api.example.com/metrics" # Keep as example or change to another service
+interval = 15
+timeout = 10
+method = "GET"
+headers.User-Agent = "TelegrafPy-V2/1.0"
+headers.Accept = "application/json"
+
+# WebSocket real-time streams - Keep as example or configure another internal service
+[inputs.websocket]
+uri = "wss://stream.example.com/metrics" # Keep as example or change to another service
+timeout = 10
+ping_interval = 20
+ping_timeout = 10
+max_message_size = 1048576  # 1MB max message
+
+# Message queue inputs for enterprise
+[inputs.kafka]
+bootstrap_servers = "kafka:29092" # <-- CHANGED: Use Docker service name and port
+topic = "telemetry"
+group_id = "telegrafpy_consumers"
+timeout_ms = 1000
+session_timeout_ms = 30000
+heartbeat_interval_ms = 3000
+
+# AMQP input - no RabbitMQ service in docker-compose.yml. Either add RabbitMQ or comment this out.
+# [inputs.amqp]
+# queue = "metrics_queue"
+# host = "rabbitmq" # <-- CHANGED: Use Docker service name if added
+# port = 5672
+# username = "telegrafpy" # Or "${secret:env:AMQP_USERNAME}"
+# password = "${secret:env:AMQP_PASSWORD}" # Or "${secret:env:AMQP_PASSWORD}"
+# vhost = "/telemetry"
+
+# Network monitoring - SNMP host is still external unless you have an internal SNMP device
+[inputs.snmp]
+host = "switch.example.com" # Keep as example or change to an internal device IP if you have one
+community = "public"
+port = 161
+timeout = 10
+retries = 3
+oids = [
+    "1.3.6.1.2.1.1.3.0",      # sysUpTime
+    "1.3.6.1.2.1.2.2.1.10",   # ifInOctets
+    "1.3.6.1.2.1.2.2.1.16"    # ifOutOctets
+]
+
+# Syslog collection - Will listen on the agent itself
+[inputs.syslog]
+host = "0.0.0.0"
+port = 514
+buffer_size = 65536
+timeout = 1.0
+
+# Container monitoring
+[inputs.docker]
+endpoint = "unix:///var/run/docker.sock"
+gather_services = false
+container_names = []
+container_name_include = []
+container_name_exclude = []
+timeout = 5
+
+# ====================
+# PROCESSOR PLUGINS
+# ====================
+
+# Add environment tags
+[processors.add_tag]
+key = "environment"
+value = "production"
+namepass = ["cpu", "memory", "network"]
+
+# Data enrichment with Python
+[processors.python_code]
+safe_mode = true
+code = """
+# Add derived metrics
+if 'cpu' in metric.name:
+    if 'usage_percent' in metric.fields:
+        usage = metric.fields['usage_percent']
+        if usage > 90:
+            metric.tags['alert_level'] = 'critical'
+        elif usage > 70:
+            metric.tags['alert_level'] = 'warning'
+        else:
+            metric.tags['alert_level'] = 'normal'
+
+# Add processing timestamp
+import time
+metric.fields['processed_at'] = time.time()
+metric.tags['processor'] = 'telegrafpy_v2'
+"""
+
+# External processing for complex transformations
+[processors.external_executable]
+command = "/opt/telegrafpy/processors/enrichment_processor.py"
+timeout = 10
+working_dir = "/opt/telegrafpy"
+
+# ====================
+# AGGREGATOR PLUGINS # <-- ADDED SECTION
+# ====================
+[aggregators.counter]
+period = 10 # Aggregate every 10 seconds
+drop_original = true # Only send aggregated metrics, drop the raw inputs
+calculate_rate = true
+calculate_delta = true
+# namepass = ["cpu"] # Example: only aggregate CPU metrics
+# fieldpass = ["usage_percent"] # Example: only aggregate this specific field
+
+# ====================
+# OUTPUT PLUGINS
+# ====================
+
+# Console output for monitoring
+[outputs.console]
+namepass = ["internal_stats", "cpu_counter"] # Example: show internal stats and aggregated CPU
+format = "json"
+
+# Time-series database for metrics storage
+[outputs.influxdb]
+host = "influxdb" # <-- CHANGED: Use Docker service name
+port = 8086
+database = "metrics" # <-- CHANGED: To match DOCKER_INFLUXDB_INIT_BUCKET
+username = "admin" # <-- CHANGED: To match DOCKER_INFLUXDB_INIT_USERNAME
+password = "${secret:env:INFLUXDB_PASSWORD}" # <-- CHANGED: Specific env var name
+timeout = 10
+retries = 3
+ssl = false # <-- CHANGED: InfluxDB in Docker Compose typically uses HTTP
+verify_ssl = false # <-- CHANGED
+
+# Elasticsearch for log-style metrics
+[outputs.elasticsearch]
+hosts = ["elasticsearch:9200"] # <-- CHANGED: Use Docker service name
+index_pattern = "telegrafpy-metrics-%Y.%m.%d"
+timeout = 30
+max_retries = 3
+# username = "telegrafpy" # <-- REMOVED/COMMENTED OUT (security disabled in docker-compose)
+# password = "${secret:env:ELASTIC_PASSWORD}" # <-- REMOVED/COMMENTED OUT
+
+# Kafka for streaming to other systems
+[outputs.kafka]
+bootstrap_servers = "kafka:29092" # <-- CHANGED: Use Docker service name and port
+topic = "processed_metrics"
+acks = "all"
+retries = 3
+batch_size = 16384
+linger_ms = 10
+compression_type = "snappy"
+
+# HTTP webhook for alerting - Keep as example or configure another internal service
+[outputs.http]
+url = "https://webhook.example.com/telegrafpy" # Keep as example
+timeout = 15
+retries = 2
+batch_size = 500
+headers.Content-Type = "application/json"
+headers.Authorization = "Bearer your_webhook_token"
+
+# Prometheus metrics endpoint
+[outputs.prometheus]
+port = 9090
+path = "/metrics"
+expiration_interval = "60s"
+
+# File output for backup/debugging
+[outputs.file]
+path = "/var/lib/telegrafpy/data/metrics.jsonl" # <-- CHANGED: To match data volume mount
+rotation_interval = "1h"
+rotation_max_size = "100MB"
+rotation_max_archives = 24
+
+# Cloud storage for long-term archival - Keep as example
+# [outputs.s3]
+# bucket = "telemetry-archive" # Keep as example
+
+# Alert notifications - Keep as example
+# [outputs.slack]
+# webhook_url = "https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK" # Keep as example
+
+# Redis for caching/real-time access
+[outputs.redis]
+host = "redis" # <-- CHANGED: Use Docker service name
+port = 6379
+db = 0
+password = "${secret:env:REDIS_PASSWORD}" # <-- CHANGED: Specific env var name
+key_prefix = "telegrafpy:"
+expiration = 3600  # 1 hour TTL
+
+# ====================
+# EXTENSIONS (Phase 2) # <-- ADDED/MODIFIED
+# ====================
+[extensions]
+# Enable the web extension for health checks and status API
+web_enabled = true # <-- ADDED: To make the Dockerfile healthcheck work
+
+[extensions.web]
+port = 8086 # This must match the port exposed in docker-compose.yml and used by the Dockerfile healthcheck

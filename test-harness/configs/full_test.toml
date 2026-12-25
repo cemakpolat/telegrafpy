@@ -1,0 +1,45 @@
+# Test config: full stack — MQTT + HTTP inputs running simultaneously → console + file
+# Used by docker-compose.full.yml.
+#
+# Outputs are console + file because they have zero external dependencies and are
+# trivial to verify (docker logs / cat the jsonl file). The bundled influxdb
+# output targets InfluxDB 1.x and needs the `influxdb` client lib — see the
+# test-harness README for how to wire a database sink if you want one.
+
+[global]
+debug = false
+log_level = "INFO"
+
+[buffer]
+max_size = 50000
+backpressure_policy = "drop_oldest"
+
+[output_manager]
+max_concurrent = 10
+timeout = 30.0
+circuit_breaker = true
+retry_attempts = 3
+
+# ── Inputs (both active at once) ──────────────────────────────────────────────
+[inputs.mqtt]
+broker = "mosquitto"
+port = 1883
+topic = "sensors/telemetry/#"
+qos = 0
+keepalive = 30
+
+[inputs.http_api]
+url = "http://http-sim:8090/metrics"
+interval = 5
+timeout = 10
+
+# ── Outputs ───────────────────────────────────────────────────────────────────
+[outputs.console]
+format = "text"
+
+[outputs.file]
+file_path = "/var/lib/telegrafpy/data/all_metrics.jsonl"
+
+[extensions]
+ml_enabled = false
+streaming_enabled = false

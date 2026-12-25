@@ -1,0 +1,28 @@
+# Test config: MQTT telemetry → console + file
+# Used by docker-compose.mqtt.yml. The simulator publishes JSON sensor readings
+# to sensors/telemetry/<device>; the mqtt input subscribes with a wildcard.
+
+[global]
+debug = false
+log_level = "INFO"
+
+[buffer]
+max_size = 10000
+backpressure_policy = "drop_oldest"
+
+[inputs.mqtt]
+broker = "mosquitto"
+port = 1883
+topic = "sensors/telemetry/#"     # '#' = all devices
+qos = 0
+keepalive = 30
+
+[outputs.console]
+format = "text"
+
+[outputs.file]
+file_path = "/var/lib/telegrafpy/data/mqtt_metrics.jsonl"
+
+[extensions]
+ml_enabled = false
+streaming_enabled = false

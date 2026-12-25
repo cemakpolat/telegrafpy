@@ -1,0 +1,22 @@
+name: bad_data
+description: Input metrics are malformed or outside expected ranges
+match:
+  anomaly_type: bad_data
+  operator: ">="
+  threshold: 0.10  # 10% malformed metrics = HIGH
+
+diagnosis_hints: |
+  Identify:
+  1. Which input is producing bad data? (query_metrics for recent errors)
+  2. What's the error pattern? (NaN fields, type mismatch, out-of-range values)
+  3. Is it a config change or external system issue? (check input config vs baseline)
+
+remediation_steps:
+  - Query recent metrics to understand the issue
+  - If input can be reconfigured, try adjusting parsing/validation
+  - If input is misconfigured, fix and restart it
+  - Consider silencing the alert if bad data is expected/temporary
+  - As last resort: pause input and use backup source
+
+confidence_required: 0.7
+human_gate: false

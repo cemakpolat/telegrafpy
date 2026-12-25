@@ -1,0 +1,21 @@
+name: disk_pressure
+description: Disk utilization is high (likely file output buffering up or log growth)
+match:
+  anomaly_type: disk_pressure
+  operator: ">="
+  threshold: 0.75  # 75% full = HIGH
+
+diagnosis_hints: |
+  Investigate:
+  1. Which file outputs are buffered? (check buffer_state)
+  2. Are output files growing unbounded? (check file sizes)
+  3. Is log rotation configured? (check telegrafpy.log growth)
+
+remediation_steps:
+  - Increase file output batch size (reduce file creation overhead)
+  - Enable log rotation if not already enabled
+  - If file output is stuck, restart it or disable temporarily
+  - Alert on-call if disk is >90% (imminent failure)
+
+confidence_required: 0.75
+human_gate: false

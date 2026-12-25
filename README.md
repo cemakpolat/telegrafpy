@@ -1,0 +1,553 @@
+# TelegrafPy - Advanced Metrics Collection Platform
+
+TelegrafPy is a comprehensive, modular metrics collection platform inspired by Telegraf. It features a solid **Phase 1 core** with optional **Phase 2 extensions** for machine learning, streaming, web APIs, and cloud integrations.
+
+## 🚀 Quick Start
+
+### Prerequisites
+- Python 3.8+
+- Docker & Docker Compose (optional)
+- AWS/Azure/GCP credentials (for cloud extensions)
+
+### Installation & First Run
+
+```bash
+# 1. Clone repository
+git clone <repository-url>
+cd telegrafpy
+
+# 2. Install core dependencies
+pip install -r requirements.txt
+
+# 3. Quick start (recommended)
+python quickstart.py
+
+# 4. Or run manually
+python main_v2.py --config config/telegraf_basic.toml
+
+# 5. Or start with Docker
+docker-compose up telegrafpy-core
+```
+
+## 🌟 System Architecture
+
+### Phase 1 - Core Platform (Always Available)
+Solid, production-ready foundation with 32+ plugins:
+
+```mermaid
+graph LR
+    A[INPUTS] --> B[PROCESSORS]
+    B --> C[AGGREGATORS]
+    C --> D[OUTPUTS]
+
+    A1[CPU Monitor] --> A
+    A2[RAM Monitor] --> A
+    A3[Network Monitor] --> A
+    A4[Kubernetes] --> A
+    A5[X509 Certs] --> A
+    A6[Docker Stats] --> A
+
+    B1[Add Tags] --> B
+    B2[Python Code] --> B
+    B3[External Exec] --> B
+
+    C1[BasicStats] --> C
+    C2[Histogram] --> C
+    C3[Counter] --> C
+
+    D --> D1[Console]
+    D --> D2[File]
+    D --> D3[InfluxDB]
+    D --> D4[Prometheus]
+    D --> D5[Elasticsearch]
+
+    style A fill:#e1f5fe
+    style B fill:#f3e5f5
+    style C fill:#e8f5e8
+    style D fill:#fff3e0
+```
+
+### Phase 2 - Optional Extensions (Modular & Independent)
+Advanced capabilities that don't affect core stability:
+
+```mermaid
+graph TB
+    subgraph ML[Machine Learning Extension]
+        ML1[Anomaly Detection]
+        ML2[Isolation Forest]
+        ML3[Online Learning]
+        ML4[Context-aware Alerts]
+    end
+
+    subgraph STREAM[Streaming Extension]
+        ST1[Windowed Aggregation]
+        ST2[Real-time Processing]
+        ST3[Sliding Windows]
+        ST4[Stream Analytics]
+    end
+
+    subgraph WEB[Web API Extension]
+        WEB1[REST API]
+        WEB2[Health Checks]
+        WEB3[Plugin Control]
+        WEB4[Config Reload]
+    end
+
+    subgraph CLOUD[Cloud Extension]
+        CL1[AWS CloudWatch]
+        CL2[Auto-discovery]
+        CL3[Multi-region]
+        CL4[Cost Optimized]
+    end
+
+    CORE[Phase 1 Core] -.->|Optional| ML
+    CORE -.->|Optional| STREAM
+    CORE -.->|Optional| WEB
+    CORE -.->|Optional| CLOUD
+
+    style ML fill:#ffebee
+    style STREAM fill:#e8f5e8
+    style WEB fill:#e3f2fd
+    style CLOUD fill:#fff8e1
+    style CORE fill:#f5f5f5
+```
+
+**Key Design Principles:**
+- ✅ **Modular**: Each extension is completely optional
+- ✅ **Zero Impact**: Core works perfectly without any extensions
+- ✅ **Graceful Degradation**: Missing dependencies don't break anything
+- ✅ **Backward Compatible**: All Phase 1 configs continue working
+
+## 🏗️ Architecture
+
+TelegrafPy follows a modular, plugin-based architecture:
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    TelegrafPy Agent                        │
+├─────────────────────────────────────────────────────────────┤
+│  Input Plugins          │  Metric Buffer    │  Output Plugins │
+│  ┌─────────────────┐   │  ┌─────────────┐  │  ┌─────────────┐ │
+│  │ CPU Monitoring  │   │  │ Partition 1 │  │  │  InfluxDB   │ │
+│  │ MQTT Listener   │──▶│  │ Partition 2 │──┼─▶│ Prometheus  │ │
+│  │ HTTP API        │   │  │ Partition 3 │  │  │ File Output │ │
+│  │ Docker Stats    │   │  │ Partition N │  │  │    Redis    │ │
+│  └─────────────────┘   │  └─────────────┘  │  └─────────────┘ │
+├─────────────────────────────────────────────────────────────┤
+│                  Processor Plugins                          │
+│  ┌─────────────┐ ┌─────────────┐ ┌─────────────────────────┐ │
+│  │  Add Tags   │ │ Python Code │ │ External Executable    │ │
+│  └─────────────┘ └─────────────┘ └─────────────────────────┘ │
+├─────────────────────────────────────────────────────────────┤
+│              Plugin Manager & Health Monitor               │
+└─────────────────────────────────────────────────────────────┘
+```
+
+## 🚀 Quick Start
+
+### Local Installation
+
+1. **Clone and Setup**
+```bash
+git clone <repository-url>
+cd telegrafpy
+pip install -r requirements.txt
+```
+
+2. **Run with Configuration**
+```bash
+python main_v2.py --config config/production_config.toml
+```
+
+### Docker Deployment
+
+1. **Basic Setup**
+```bash
+# Build and run with default configuration
+docker-compose up -d telegrafpy
+
+# Run with monitoring stack
+docker-compose --profile monitoring up -d
+
+# Run with full ecosystem (Kafka, MQTT, etc.)
+docker-compose --profile kafka --profile mqtt --profile monitoring up -d
+```
+
+2. **Custom Configuration**
+```bash
+# Use your own config file
+cp config/production_config.toml config/my_config.toml
+# Edit config/my_config.toml
+docker-compose up -d
+```
+
+## 📊 Configuration
+
+TelegrafPy uses TOML configuration files. Choose the right template for your needs:
+
+```mermaid
+graph TD
+    CONFIG[Configuration Templates]
+
+    CONFIG --> BASIC[telegraf_basic.toml<br/>Core Only]
+    CONFIG --> ML[phase2_ml_config.toml<br/>+ Machine Learning]
+    CONFIG --> STREAM[phase2_streaming_config.toml<br/>+ Real-time Processing]
+    CONFIG --> WEB[phase2_web_config.toml<br/>+ REST API Management]
+    CONFIG --> CLOUD[phase2_cloud_config.toml<br/>+ AWS Integration]
+
+    BASIC --> USE1[System Monitoring<br/>Beginner]
+    ML --> USE2[Anomaly Detection<br/>Intermediate]
+    STREAM --> USE3[Real-time Analytics<br/>Intermediate]
+    WEB --> USE4[Remote Management<br/>Intermediate]
+    CLOUD --> USE5[Cloud Monitoring<br/>Advanced]
+
+    style BASIC fill:#e8f5e8
+    style ML fill:#ffebee
+    style STREAM fill:#e3f2fd
+    style WEB fill:#f3e5f5
+    style CLOUD fill:#fff8e1
+```
+
+### Configuration Flow
+
+```mermaid
+flowchart LR
+    A[Load Config] --> B{Extensions<br/>Enabled?}
+    B -->|No| C[Phase 1 Only<br/>Core Plugins]
+    B -->|Yes| D[Check Dependencies]
+
+    D --> E{ML Available?}
+    E -->|Yes| F[Load ML Extension]
+    E -->|No| G[Skip ML]
+
+    D --> H{Streaming<br/>Available?}
+    H -->|Yes| I[Load Streaming]
+    H -->|No| J[Skip Streaming]
+
+    D --> K{Web API<br/>Available?}
+    K -->|Yes| L[Load Web API]
+    K -->|No| M[Skip Web]
+
+    D --> N{Cloud<br/>Available?}
+    N -->|Yes| O[Load Cloud]
+    N -->|No| P[Skip Cloud]
+
+    C --> Q[Start TelegrafPy]
+    F --> Q
+    G --> Q
+    I --> Q
+    J --> Q
+    L --> Q
+    M --> Q
+    O --> Q
+    P --> Q
+
+    style A fill:#e1f5fe
+    style Q fill:#e8f5e8
+```
+
+### Configuration Structure
+
+### Buffer Configuration
+```toml
+[buffer]
+max_size = 100000
+batch_size = 1000
+flush_interval = 0.5
+num_partitions = 8
+backpressure_policy = "drop_oldest"  # drop_oldest, drop_newest, block, sample
+```
+
+### Input Plugin Example
+```toml
+[inputs.cpu]
+interval = 10
+percpu = true
+totalcpu = true
+
+[inputs.mqtt]
+broker = "broker.emqx.io"
+port = 1883
+topic = "sensors/+/data"
+qos = 1
+```
+
+### Output Plugin Example
+```toml
+[outputs.influxdb]
+host = "influxdb.example.com"
+port = 8086
+database = "telemetry"
+username = "telegrafpy"
+password = "secure_password"
+
+[outputs.prometheus]
+port = 9090
+path = "/metrics"
+```
+
+## 🔌 Plugin Development
+
+### Creating an Input Plugin
+```python
+from base import InputPlugin, Metric
+
+class MyInputPlugin(InputPlugin):
+    def __init__(self, interval=10, custom_param="default"):
+        super().__init__(interval)
+        self.custom_param = custom_param
+
+    def gather(self):
+        # Collect your metrics
+        metric = Metric(
+            name="my_metric",
+            fields={"value": 42},
+            tags={"source": "my_plugin"}
+        )
+        return [metric]
+```
+
+### Creating an Output Plugin
+```python
+from base import OutputPlugin, Metric
+
+class MyOutputPlugin(OutputPlugin):
+    def __init__(self, endpoint, timeout=30):
+        self.endpoint = endpoint
+        self.timeout = timeout
+
+    def write(self, metrics):
+        # Write metrics to your destination
+        for metric in metrics:
+            self.send_metric(metric)
+        return True
+```
+
+## 🐳 Docker Deployment
+
+### Docker Architecture
+
+```mermaid
+graph TB
+    subgraph "Docker Compose Stack"
+        TELE[TelegrafPy Container<br/>:8080, :9090]
+        INFLUX[InfluxDB<br/>:8086]
+        REDIS[Redis<br/>:6379]
+        GRAFANA[Grafana<br/>:3000]
+        ELASTIC[Elasticsearch<br/>:9200]
+        MQTT[MQTT Broker<br/>:1883]
+        KAFKA[Kafka<br/>:9092]
+    end
+
+    TELE --> INFLUX
+    TELE --> REDIS
+    GRAFANA --> INFLUX
+    TELE --> ELASTIC
+    MQTT --> TELE
+    KAFKA --> TELE
+
+    EXT[External Systems] --> MQTT
+    EXT --> KAFKA
+    GRAFANA --> USER[Users/Dashboards]
+
+    style TELE fill:#e1f5fe
+    style INFLUX fill:#e8f5e8
+    style GRAFANA fill:#fff3e0
+```
+
+### Deployment Profiles
+
+```mermaid
+graph LR
+    BASE[Base: telegrafpy-core]
+
+    BASE --> MON[+ monitoring<br/>Grafana]
+    BASE --> ELASTIC[+ elastic<br/>Elasticsearch]
+    BASE --> MQTTPROF[+ mqtt<br/>MQTT Broker]
+    BASE --> KAFKAPROF[+ kafka<br/>Kafka + Zookeeper]
+
+    MON --> FULL[Full Stack<br/>All Services]
+    ELASTIC --> FULL
+    MQTTPROF --> FULL
+    KAFKAPROF --> FULL
+
+    style BASE fill:#e8f5e8
+    style FULL fill:#ffebee
+```
+
+### Available Services
+
+| Service | Port | Purpose | Profile |
+|---------|------|---------|---------|
+| TelegrafPy | 8080, 9090 | Main agent with API and metrics | default |
+| InfluxDB | 8086 | Time-series database | default |
+| Redis | 6379 | Caching and real-time data | default |
+| Grafana | 3000 | Visualization dashboard | monitoring |
+| Elasticsearch | 9200 | Log-style metrics | elastic |
+| MQTT Broker | 1883 | IoT data ingestion | mqtt |
+| Kafka | 9092 | Message streaming | kafka |
+
+## 📈 Monitoring & Health
+
+### Built-in Metrics
+- Input/output rates per second
+- Buffer utilization and health
+- Plugin status and error counts
+- Processing latency statistics
+- Circuit breaker status
+
+### Health Endpoints
+- Plugin health: Individual plugin status
+- Buffer health: Queue depth and throughput
+- System health: Overall agent status
+
+### Grafana Dashboard
+Pre-configured Grafana dashboards for:
+- System metrics visualization
+- Plugin performance monitoring
+- Alert configuration
+- Custom metric exploration
+
+## ⚡ Performance Tuning
+
+### Buffer Optimization
+```toml
+[buffer]
+max_size = 100000      # Increase for high-throughput
+batch_size = 1000      # Larger batches = better performance
+num_partitions = 8     # More partitions = better concurrency
+flush_interval = 0.5   # Lower = more real-time, higher = better efficiency
+```
+
+### Output Optimization
+```toml
+[output_manager]
+max_concurrent = 20    # Parallel output operations
+timeout = 30.0         # Adjust based on output latency
+circuit_breaker = true # Enable fault tolerance
+retry_attempts = 3     # Retry failed operations
+```
+
+## 🔧 Troubleshooting
+
+### Quick Diagnostics
+
+```bash
+# Check dependencies and configuration
+python quickstart.py --check-deps
+python quickstart.py --validate-only -c config/your_config.toml
+
+# Validate any configuration file
+python validate_config.py config/your_config.toml
+
+# List available configurations
+python quickstart.py --list-configs
+```
+
+### Common Issues
+
+1. **Configuration Errors**
+   ```bash
+   # Error: "Key name found without value"
+   # Fix: TOML inline table syntax issue
+   # Wrong: headers = {"key" = "value"}
+   # Right: headers.key = "value"
+   ```
+
+2. **Missing Dependencies**
+   ```bash
+   # Error: "ModuleNotFoundError: No module named 'toml'"
+   pip install toml psutil
+
+   # For extensions:
+   pip install numpy scikit-learn  # ML extension
+   pip install fastapi uvicorn     # Web API extension
+   pip install boto3 botocore      # AWS cloud extension
+   ```
+
+3. **High Memory Usage**
+   - Reduce `buffer.max_size`
+   - Increase `buffer.flush_interval`
+   - Check for failing output plugins
+
+4. **Plugin Failures**
+   - Check plugin logs
+   - Verify configuration parameters
+   - Test connectivity to external services
+
+### Debug Mode
+```bash
+python main_v2.py --config config.toml --debug
+python quickstart.py --dry-run -c config.toml  # Safe testing
+```
+
+### Log Analysis
+```bash
+# View container logs
+docker logs telegrafpy-agent -f
+
+# Check specific plugin logs
+grep "ERROR" /var/log/telegrafpy/telegrafpy.log
+```
+
+## 🚧 Current Limitations vs Telegraf
+
+While TelegrafPy provides robust functionality, here are areas where it differs from full Telegraf:
+
+| Feature | TelegrafPy | Telegraf |
+|---------|------------|----------|
+| Total Plugins | 32 | 300+ |
+| Aggregator Plugins | Not implemented | Available |
+| Secret Management | Basic | Advanced |
+| Configuration Reload | Not supported | Hot reload |
+| Binary Distribution | Python runtime required | Standalone binary |
+| Windows Support | Limited | Full |
+
+## 🎯 Enhancement Opportunities
+
+### Short-term Improvements
+1. **Aggregator Plugin Support**: Implement statistical aggregation capabilities
+2. **Configuration Hot Reload**: Enable runtime configuration updates
+3. **Secret Management**: Add encrypted configuration support
+4. **Windows Support**: Improve Windows-specific plugins
+5. **Web UI**: Add configuration and monitoring interface
+
+### Long-term Roadmap
+1. **Multi-tenant Support**: Support multiple isolated configurations
+2. **Custom Metrics**: Build-in custom metric collection framework
+3. **Machine Learning**: Anomaly detection and predictive analytics
+4. **Edge Computing**: Lightweight deployment for IoT gateways
+5. **Cloud Native**: Kubernetes operator and Helm charts
+
+## 📚 Documentation
+
+- [Plugin Development Guide](docs/plugin-development.md)
+- [Configuration Reference](docs/configuration.md)
+- [Docker Deployment Guide](docs/docker-deployment.md)
+- [Performance Tuning](docs/performance.md)
+- [Troubleshooting Guide](docs/troubleshooting.md)
+
+## 🤝 Contributing
+
+1. Fork the repository
+2. Create feature branch: `git checkout -b feature/amazing-feature`
+3. Add your plugin to the appropriate directory
+4. Write tests for your plugin
+5. Update documentation
+6. Submit pull request
+
+## 📄 License
+
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+
+## 🙏 Acknowledgments
+
+- Inspired by [InfluxData Telegraf](https://github.com/influxdata/telegraf)
+- Built with Python asyncio for high performance
+- Community-driven plugin ecosystem
+
+---
+
+**Made with ❤️ by Cem Akpolat**
+
+*Bringing the power of Telegraf to the Python ecosystem*

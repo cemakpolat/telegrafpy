@@ -1,0 +1,120 @@
+# TelegrafPy Phase 2 Configuration - Machine Learning Extension
+# Demonstrates optional ML capabilities with complete backward compatibility
+
+# Global settings (Phase 1 - unchanged)
+[global]
+debug = false
+log_level = "INFO"
+data_format = "json"
+
+# Phase 2 Extensions Configuration (completely optional)
+[extensions]
+ml_enabled = true           # Enable ML extension
+streaming_enabled = false   # Disable streaming (not implemented yet)
+web_enabled = false        # Disable web API (not implemented yet)
+cloud_enabled = false      # Disable cloud extensions (not implemented yet)
+
+# ML Extension Configuration (only processed if ml_enabled = true)
+[extensions.ml]
+models_path = "/opt/telegrafpy/models"
+auto_training = true
+training_window = 1000
+
+# ML Processors Configuration
+[extensions.ml.processors.anomaly_detection]
+model_path = "/opt/telegrafpy/models/anomaly_detector.pkl"
+contamination = 0.05           # Expect 5% anomalies
+sensitivity = 0.8              # High sensitivity
+training_enabled = true        # Enable online learning
+update_interval = 3600         # Update model hourly
+alert_threshold = -0.3         # Stricter threshold for alerts
+namepass = ["cpu", "ram", "network", "kubernetes_pod"]  # Only monitor these metrics
+include_scores = true          # Include anomaly scores in output
+include_context = true         # Include statistical context
+
+# Phase 1 Configuration (completely unchanged and unaffected)
+[buffer]
+max_size = 20000
+batch_size = 200
+flush_interval = 1.0
+num_partitions = 4
+backpressure_policy = "drop_oldest"
+
+[output_manager]
+max_concurrent = 10
+timeout = 30.0
+circuit_breaker = true
+retry_attempts = 3
+
+[plugin_manager]
+health_check_interval = 30.0
+auto_restart_failed = true
+max_restart_attempts = 3
+
+# ====================
+# INPUT PLUGINS (Phase 1 - unchanged)
+# ====================
+
+[inputs.cpu]
+interval = 10
+percpu = true
+totalcpu = true
+
+[inputs.ram]
+interval = 10
+
+[inputs.network]
+interval = 15
+interfaces = ["eth0", "wlan0"]
+
+[inputs.kubernetes]
+interval = 60
+namespace = "production"
+node_metrics = true
+pod_metrics = true
+service_metrics = false
+
+# ====================
+# PROCESSOR PLUGINS
+# ====================
+
+# Phase 1 Processors (unchanged)
+[processors.add_tag]
+key = "environment"
+value = "ml_test"
+namepass = ["cpu", "ram", "network"]
+
+# Phase 1 aggregators work alongside Phase 2 ML
+[aggregators.basicstats]
+period = 300
+stats = ["mean", "max", "min", "stddev"]
+namepass = ["cpu", "ram"]
+
+# NOTE: ML processors are configured in [extensions.ml.processors] section above
+# They are automatically integrated into the processing pipeline when ML extension is enabled
+
+# ====================
+# OUTPUT PLUGINS (Phase 1 - unchanged)
+# ====================
+
+[outputs.console]
+format = "json"
+namepass = ["*anomaly*"]  # Show anomaly detection results
+
+[outputs.file]
+path = "/var/log/telegrafpy/phase2_ml_metrics.jsonl"
+rotation_interval = "1h"
+rotation_max_size = "50MB"
+rotation_max_archives = 12
+
+[outputs.influxdb]
+host = "localhost"
+port = 8086
+database = "telegrafpy_ml"
+timeout = 10
+
+# Special output for ML-enhanced metrics
+[outputs.prometheus]
+port = 9090
+path = "/metrics"
+namepass = ["cpu", "ram", "network", "kubernetes_*"]  # Include anomaly-enhanced metrics

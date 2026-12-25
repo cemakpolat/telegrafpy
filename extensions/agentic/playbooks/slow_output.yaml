@@ -1,0 +1,22 @@
+name: slow_output
+description: An output plugin is responding slowly (latency spike)
+match:
+  anomaly_type: slow_output
+  operator: ">="
+  threshold: 0.60  # latency p99 >60s = CRITICAL
+
+diagnosis_hints: |
+  Investigate:
+  1. Which output is slow? (get_output_health)
+  2. Is it a network/database connectivity issue? (ping/check external service)
+  3. Is the remote service overloaded? (check its status page / health endpoint)
+  4. Is telegrafpy CPU/memory constrained? (check system resources)
+
+remediation_steps:
+  - Restart the slow output plugin (with dry_run first)
+  - If restart doesn't help and backend is down, disable output and buffer to file
+  - If telegrafpy is CPU-bound, reduce processor work or increase batch size
+  - For database outputs: check connection pool health, retry logic, query time
+
+confidence_required: 0.75
+human_gate: true  # Disabling outputs is risky; requires approval

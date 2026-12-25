@@ -1,0 +1,124 @@
+# TelegrafPy Phase 2 Configuration - Web API Extension
+# Demonstrates REST API for monitoring and management
+
+# Global settings (Phase 1 - unchanged)
+[global]
+debug = false
+log_level = "INFO"
+data_format = "json"
+
+# Phase 2 Extensions Configuration
+[extensions]
+ml_enabled = false          # Disable ML extension for this example
+streaming_enabled = false   # Disable streaming extension
+web_enabled = true          # Enable Web API extension
+cloud_enabled = false       # Disable cloud extensions
+
+# Web API Extension Configuration
+[extensions.web]
+port = 8080
+host = "0.0.0.0"
+enable_cors = true
+api_key = "your-secure-api-key-here"  # Optional authentication
+max_connections = 100
+request_timeout = 30.0
+
+# Web API Security (optional)
+[extensions.web.security]
+rate_limiting = true
+max_requests_per_minute = 1000
+require_api_key = true
+allowed_origins = ["http://localhost:3000", "https://monitoring.example.com"]
+
+# Phase 1 Configuration (completely unchanged)
+[buffer]
+max_size = 10000
+batch_size = 100
+flush_interval = 1.0
+num_partitions = 2
+backpressure_policy = "drop_oldest"
+
+[output_manager]
+max_concurrent = 5
+timeout = 20.0
+circuit_breaker = true
+retry_attempts = 3
+
+[plugin_manager]
+health_check_interval = 30.0
+auto_restart_failed = true
+max_restart_attempts = 3
+
+# ====================
+# INPUT PLUGINS (Phase 1 - unchanged)
+# ====================
+
+[inputs.cpu]
+interval = 30       # Standard interval
+percpu = true
+totalcpu = true
+
+[inputs.ram]
+interval = 30
+
+[inputs.network]
+interval = 60
+interfaces = ["eth0", "wlan0"]
+
+
+# ====================
+# PROCESSOR PLUGINS
+# ====================
+
+# Phase 1 Processors
+[processors.add_tag]
+key = "environment"
+value = "web_api_demo"
+namepass = ["cpu", "ram", "network", "system"]
+
+[processors.add_tag.datacenter]
+key = "datacenter"
+value = "web-enabled-dc"
+
+# Basic aggregation for demonstration
+[aggregators.basicstats]
+period = 300                    # 5 minute aggregation
+stats = ["mean", "max", "min"]
+namepass = ["cpu", "ram"]
+
+# ====================
+# OUTPUT PLUGINS (Phase 1 - unchanged)
+# ====================
+
+[outputs.console]
+format = "json"
+namedrop = ["*"]               # Disable console output to reduce noise
+
+[outputs.file]
+path = "/var/log/telegrafpy/web_api_metrics.jsonl"
+rotation_interval = "1h"
+rotation_max_size = "10MB"
+rotation_max_archives = 6
+
+[outputs.influxdb]
+host = "localhost"
+port = 8086
+database = "telegrafpy_web"
+timeout = 10
+
+# Prometheus endpoint (separate from Web API)
+[outputs.prometheus]
+port = 9090
+path = "/metrics"
+
+# NOTE: Web API provides additional REST endpoints at http://localhost:8080/
+# Available endpoints:
+# - GET  /health                    - Basic health check
+# - GET  /health/detailed           - Detailed health information
+# - GET  /api/metrics/status        - Metrics processing status
+# - GET  /api/metrics/recent        - Recent metrics (if buffered)
+# - GET  /api/plugins/status        - Plugin status information
+# - POST /api/plugins/{name}/restart - Restart specific plugin
+# - GET  /api/extensions/status     - Extension status
+# - GET  /api/config/summary        - Configuration summary
+# - POST /api/config/reload         - Reload configuration

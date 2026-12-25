@@ -1,0 +1,72 @@
+"""Agentic extension configuration."""
+
+import os
+from dataclasses import dataclass, field
+from typing import List, Optional
+
+
+@dataclass
+class AgenticConfig:
+    enabled: bool = False
+
+    # LLM models
+    model: str = "claude-sonnet-4-6"
+    fast_model: str = "claude-haiku-4-5-20251001"
+    anthropic_api_key: Optional[str] = None
+
+    # Human approval gate — actions at or above this risk level pause for human confirmation
+    # Values: LOW | MED | HIGH  (HIGH = only most destructive actions need approval)
+    human_gate_risk_level: str = "HIGH"
+    gate_timeout_secs: int = 300
+
+    # Monitoring agent
+    poll_interval_secs: int = 30
+    anomaly_severity_threshold: float = 0.6
+
+    # Memory
+    episodic_db_path: str = "./data/incidents.db"
+    playbooks_dir: str = "./extensions/agentic/playbooks"
+    semantic_memory_enabled: bool = False
+
+    # Safety
+    max_react_steps: int = 12
+    dry_run_always: bool = False
+    audit_log_path: str = "./data/agent_audit.jsonl"
+
+    # NL WebSocket interface
+    nl_interface_enabled: bool = True
+    nl_interface_host: str = "localhost"
+    nl_interface_port: int = 8765
+
+    # Security
+    api_rate_limit_rps: float = 10.0
+    api_rate_limit_burst: int = 30
+    api_allowed_origins: List[str] = field(default_factory=lambda: ["*"])
+    api_key_required: bool = False
+    api_key: Optional[str] = None
+
+    # Prometheus Pushgateway — keeps metrics alive across restarts (leave empty to disable)
+    pushgateway_url: str = ""               # e.g. "http://pushgateway:9091"
+    pushgateway_job: str = "telegrafpy"
+    pushgateway_interval_secs: float = 15.0
+    pushgateway_instance: str = ""          # defaults to hostname
+
+    # On-call integration — notified when a HIGH-risk human gate request fires
+    oncall_pagerduty_routing_key: str = ""  # PagerDuty Events API v2 integration key
+    oncall_webhook_url: str = ""            # generic POST webhook (Slack, Teams, etc.)
+    oncall_webhook_timeout_secs: float = 5.0
+
+    def __post_init__(self):
+        if self.anthropic_api_key is None:
+            self.anthropic_api_key = os.environ.get("ANTHROPIC_API_KEY")
+        if self.api_key is None:
+            self.api_key = os.environ.get("TELEGRAFPY_API_KEY")
+        if not self.oncall_pagerduty_routing_key:
+            self.oncall_pagerduty_routing_key = os.environ.get("PAGERDUTY_ROUTING_KEY", "")
+        if not self.oncall_webhook_url:
+            self.oncall_webhook_url = os.environ.get("ONCALL_WEBHOOK_URL", "")
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "AgenticConfig":
+        known = {k for k in cls.__dataclass_fields__}
+        return cls(**{k: v for k, v in d.items() if k in known})
