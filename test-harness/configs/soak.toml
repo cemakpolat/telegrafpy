@@ -1,0 +1,44 @@
+# For test-harness/docker-compose.soak.yml
+[global]
+interval = 10
+
+[output_manager]
+undelivered_path = "/var/lib/telegrafpy/data/undelivered"
+crash_safe = true
+metric_buffer_limit = 100000   # more than an hour without InfluxDB
+
+[plugin_manager]
+auto_restart_failed = true
+
+[inputs.cpu]
+[inputs.ram]
+[inputs.disk]
+[inputs.network]
+interfaces = ["*"]
+[inputs.process]               # the memory of the agent itself
+processes = ["python"]
+[inputs.ping]
+urls = ["influxdb"]
+[inputs.prometheus]            # what the agent counts: errors, waiting and dropped metrics
+url = "http://127.0.0.1:8080/metrics"
+[inputs.statsd]                # the numbered stream of the service "load"
+host = "0.0.0.0"
+
+[aggregators.basicstats]
+period = 60
+drop_original = false
+stats = ["mean", "max"]
+namepass = ["cpu", "ram"]
+
+[outputs.influxdb]
+host = "influxdb"
+port = 8086
+database = "metrics"
+username = "admin"
+password = "${secret:env:INFLUXDB_TOKEN}"
+
+[extensions]
+web_enabled = true
+[extensions.web]
+host = "0.0.0.0"
+port = 8080

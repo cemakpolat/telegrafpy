@@ -121,3 +121,17 @@ docker compose -f test-harness/docker-compose.<scenario>.yml down -v
 - **Other protocols**: the same pattern works for the `prometheus`, `coap`,
   `snmp`, and `websocket` inputs — add a simulator service and a matching
   `[inputs.<name>]` section.
+
+## Long-running test
+
+Runs the agent for days with InfluxDB, Grafana and a numbered StatsD stream, to find lost metrics, memory leaks and errors:
+
+```bash
+docker compose -f test-harness/docker-compose.soak.yml up -d
+python test-harness/soak_check.py 24h      # OK or PROBLEMS FOUND, with the details
+docker compose -f test-harness/docker-compose.soak.yml down -v   # removes everything, also the data
+```
+
+The dashboard is at http://127.0.0.1:13300. InfluxDB keeps 7 days. `TELEGRAFPY_IMAGE` selects another version of the agent.
+
+To see what an outage does, stop InfluxDB for a while: `docker stop telegrafpy-soak-influxdb-1`, later `docker start telegrafpy-soak-influxdb-1`.

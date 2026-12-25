@@ -1,0 +1,87 @@
+# Long-running test: does the agent lose metrics, leak memory or collect errors over days?
+#
+#   load (numbered StatsD stream) ──► telegrafpy ──► InfluxDB ──► Grafana
+#
+# Start:      docker compose -f test-harness/docker-compose.soak.yml up -d
+# Dashboard:  http://127.0.0.1:13300 (no login needed)
+# Result:     python test-harness/soak_check.py 24h
+# Remove all: docker compose -f test-harness/docker-compose.soak.yml down -v
+#
+# To test another version, set TELEGRAFPY_IMAGE. InfluxDB keeps 7 days.
+
+name: telegrafpy-soak
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    options: {max-size: 5m, max-file: "2"}
+
+services:
+  telegrafpy:
+    <<: *common
+    image: ${TELEGRAFPY_IMAGE:-ghcr.io/cemakpolat/telegrafpy:1.0.1}
+    mem_limit: 512m
+    environment:
+      INFLUXDB_TOKEN: soak-test-token
+    volumes:
+      - ./configs/soak.toml:/app/config/telegrafpy.toml:ro
+      - data:/var/lib/telegrafpy/data
+    ports:
+      - "127.0.0.1:18080:8080"
+    depends_on: [influxdb]
+
+  load:
+    <<: *common
+    image: ${TELEGRAFPY_IMAGE:-ghcr.io/cemakpolat/telegrafpy:1.0.1}
+    healthcheck: {disable: true}
+    mem_limit: 64m
+    command:
+      - python
+      - -uc
+      - |
+        import socket, time
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        n = 0
+        while True:
+            try:
+                s.sendto(b"soak_sent:1|c\nsoak_total:%d|g" % (n + 1), ("telegrafpy", 8125))
+                n += 1
+            except OSError as e:  # the agent is restarting
+                print(e)
+            time.sleep(0.05)
+    depends_on: [telegrafpy]
+
+  influxdb:
+    <<: *common
+    image: influxdb:2.7
+    mem_limit: 1g
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: admin
+      DOCKER_INFLUXDB_INIT_PASSWORD: soak-test-password
+      DOCKER_INFLUXDB_INIT_ORG: telegrafpy
+      DOCKER_INFLUXDB_INIT_BUCKET: metrics
+      DOCKER_INFLUXDB_INIT_RETENTION: 7d
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: soak-test-token
+    volumes:
+      - influxdb:/var/lib/influxdb2
+
+  grafana:
+    <<: *common
+    image: grafana/grafana-oss:11.5.2
+    mem_limit: 512m
+    environment:
+      INFLUXDB_TOKEN: soak-test-token
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/dashboards/soak.json
+    volumes:
+      - ../grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provider.yml:/etc/grafana/provisioning/dashboards/provider.yml:ro
+      - ./grafana/soak.json:/etc/dashboards/soak.json:ro
+    ports:
+      - "127.0.0.1:13300:3000"
+    depends_on: [influxdb]
+
+volumes:
+  data:
+  influxdb:

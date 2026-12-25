@@ -50,6 +50,7 @@ htmlcov/
 *.json
 !requirements.txt
 !package.json
+!test-harness/grafana/*.json
 
 # OS
 .DS_Store

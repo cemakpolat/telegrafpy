@@ -1,0 +1,400 @@
+{
+ "uid": "telegrafpy-soak",
+ "title": "TelegrafPy: long-running test",
+ "timezone": "browser",
+ "schemaVersion": 38,
+ "refresh": "30s",
+ "time": {
+  "from": "now-6h",
+  "to": "now"
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "timeseries",
+   "title": "Memory of the agent",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "decmbytes",
+     "min": 0,
+     "displayName": "${__field.name}",
+     "custom": {
+      "fillOpacity": 8,
+      "lineWidth": 1,
+      "spanNulls": false
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "query": "from(bucket: \"metrics\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n|> filter(fn: (r) => r._measurement =~ /^(process_metrics)$/ and r._field =~ /^(memory_mb)$/)\n|> group(columns: [\"_measurement\", \"_field\"])\n|> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\n|> map(fn: (r) => ({_time: r._time, _value: float(v: r._value), _field: if r._field == \"value\" then r._measurement else r._field}))\n|> group(columns: [\"_field\"])"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "timeseries",
+   "title": "CPU of the agent",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "min": 0,
+     "displayName": "${__field.name}",
+     "custom": {
+      "fillOpacity": 8,
+      "lineWidth": 1,
+      "spanNulls": false
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "query": "from(bucket: \"metrics\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n|> filter(fn: (r) => r._measurement =~ /^(process_metrics)$/ and r._field =~ /^(cpu_percent)$/)\n|> group(columns: [\"_measurement\", \"_field\"])\n|> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n|> map(fn: (r) => ({_time: r._time, _value: float(v: r._value), _field: if r._field == \"value\" then r._measurement else r._field}))\n|> group(columns: [\"_field\"])"
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "timeseries",
+   "title": "Numbered stream: both lines should match",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0,
+     "displayName": "${__field.name}",
+     "custom": {
+      "fillOpacity": 8,
+      "lineWidth": 1,
+      "spanNulls": false
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "query": "sent = from(bucket: \"metrics\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"soak_sent\") |> group() |> sort(columns: [\"_time\"]) |> aggregateWindow(every: 1m, fn: sum, createEmpty: false) |> set(key: \"_field\", value: \"received per minute\")\ntotal = from(bucket: \"metrics\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"soak_total\") |> group() |> sort(columns: [\"_time\"]) |> aggregateWindow(every: 1m, fn: last, createEmpty: false) |> difference() |> set(key: \"_field\", value: \"sent per minute\")\nunion(tables: [sent, total]) |> group(columns: [\"_field\"])\n|> map(fn: (r) => ({_time: r._time, _value: float(v: r._value), _field: r._field}))\n|> group(columns: [\"_field\"])"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "timeseries",
+   "title": "Seconds between two readings (normal: 10)",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "min": 0,
+     "displayName": "${__field.name}",
+     "custom": {
+      "fillOpacity": 8,
+      "lineWidth": 1,
+      "spanNulls": false
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "query": "from(bucket: \"metrics\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n|> filter(fn: (r) => r._measurement == \"ram\" and r._field == \"percent\")\n|> group() |> sort(columns: [\"_time\"]) |> elapsed(unit: 1s) |> map(fn: (r) => ({_time: r._time, _value: r.elapsed, _field: \"seconds\"}))\n|> group(columns: [\"_field\"]) |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\n|> map(fn: (r) => ({_time: r._time, _value: float(v: r._value), _field: r._field}))\n|> group(columns: [\"_field\"])"
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "timeseries",
+   "title": "Waiting and dropped metrics, errors",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 16
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0,
+     "displayName": "${__field.name}",
+     "custom": {
+      "fillOpacity": 8,
+      "lineWidth": 1,
+      "spanNulls": false
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "query": "from(bucket: \"metrics\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n|> filter(fn: (r) => r._measurement =~ /^(telegrafpy_output_metrics_waiting|telegrafpy_output_metrics_dropped_total|telegrafpy_errors_total)$/ and r._field =~ /^(value)$/)\n|> group(columns: [\"_measurement\", \"_field\"])\n|> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\n|> map(fn: (r) => ({_time: r._time, _value: float(v: r._value), _field: if r._field == \"value\" then r._measurement else r._field}))\n|> group(columns: [\"_field\"])"
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "type": "timeseries",
+   "title": "Uptime of the agent",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 16
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "min": 0,
+     "displayName": "${__field.name}",
+     "custom": {
+      "fillOpacity": 8,
+      "lineWidth": 1,
+      "spanNulls": false
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "query": "from(bucket: \"metrics\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n|> filter(fn: (r) => r._measurement =~ /^(telegrafpy_uptime_seconds)$/ and r._field =~ /^(value)$/)\n|> group(columns: [\"_measurement\", \"_field\"])\n|> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n|> map(fn: (r) => ({_time: r._time, _value: float(v: r._value), _field: if r._field == \"value\" then r._measurement else r._field}))\n|> group(columns: [\"_field\"])"
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "Computer: CPU",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 24
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "min": 0,
+     "displayName": "${__field.name}",
+     "custom": {
+      "fillOpacity": 8,
+      "lineWidth": 1,
+      "spanNulls": false
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "query": "from(bucket: \"metrics\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n|> filter(fn: (r) => r._measurement =~ /^(cpu)$/ and r._field =~ /^(usage_percent)$/)\n|> group(columns: [\"_measurement\", \"_field\"])\n|> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n|> map(fn: (r) => ({_time: r._time, _value: float(v: r._value), _field: if r._field == \"value\" then r._measurement else r._field}))\n|> group(columns: [\"_field\"])"
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "type": "timeseries",
+   "title": "Computer: memory and disk",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 24
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "min": 0,
+     "displayName": "${__field.name}",
+     "custom": {
+      "fillOpacity": 8,
+      "lineWidth": 1,
+      "spanNulls": false
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "query": "from(bucket: \"metrics\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n|> filter(fn: (r) => r._measurement =~ /^(ram|disk)$/ and r._field =~ /^(percent|used_percent)$/)\n|> group(columns: [\"_measurement\", \"_field\"])\n|> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n|> map(fn: (r) => ({_time: r._time, _value: float(v: r._value), _field: if r._field == \"value\" then r._measurement else r._field}))\n|> group(columns: [\"_field\"])"
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "type": "timeseries",
+   "title": "Ping to InfluxDB",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 24
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0,
+     "displayName": "${__field.name}",
+     "custom": {
+      "fillOpacity": 8,
+      "lineWidth": 1,
+      "spanNulls": false
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "query": "from(bucket: \"metrics\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n|> filter(fn: (r) => r._measurement =~ /^(ping)$/ and r._field =~ /^(average_response_ms|percent_packet_loss)$/)\n|> group(columns: [\"_measurement\", \"_field\"])\n|> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n|> map(fn: (r) => ({_time: r._time, _value: float(v: r._value), _field: if r._field == \"value\" then r._measurement else r._field}))\n|> group(columns: [\"_field\"])"
+    }
+   ]
+  }
+ ]
+}
