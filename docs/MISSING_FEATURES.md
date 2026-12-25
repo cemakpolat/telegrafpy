@@ -23,19 +23,17 @@ S3, Azure Blob Storage and Google Cloud Storage were tested against local stand-
 
 Telegraf has more than 300 plugins, this project 76. Limits of the ones that both have:
 
-- **MySQL:** status counters, replication and table sizes, but no statistics per query, user or index.
-- **Azure Monitor:** the managed identity works on virtual machines and AKS nodes, not in App Service or with AKS workload identity.
 - **Google Cloud Monitoring:** values of a series that are less than 5 seconds apart are left out, because Google refuses them.
+- **CoAP:** encryption over UDP (`coaps://`) works with a shared key, not with certificates, and needs `DTLSSocket`, which has to be compiled.
 
 ### Functions
 
 | Function | Today |
 |----------|-------|
-| Metrics kept after a crash | With `undelivered_path` and `crash_safe`, all but those still in the `[buffer]` (about a second) and in the open windows of aggregators |
-| Encryption settings | Most network plugins have the common `tls` settings. Docker, Kubernetes and the AWS plugins use those of their client libraries. CoAP, SNMP and Syslog have none |
-| OAuth2 logins | For the HTTP input and output and Azure Monitor, with client credentials only |
-| Running as a Windows service | Set up with WinSW, not yet tested on Windows |
-| Installation | You can build a single program for your system, but there are none to download |
+| Metrics kept after a power failure | With `crash_safe`, all but those of the last seconds. After a crash of the agent alone, all that the agent had read |
+| OAuth2 logins | As an application only (client credentials). Logins of a person, with a refresh token, are not supported |
+| Running as a Windows service | Set up with WinSW. The release workflow tries it on Windows, but has not run yet |
+| Installation | The release workflow builds a single program for Linux, macOS and Windows, but there is no release yet. No `.deb`, `.rpm` or Homebrew packages |
 
 ## References
 

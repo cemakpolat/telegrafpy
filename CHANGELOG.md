@@ -29,7 +29,11 @@
 - 20 plugins, OAuth2 for HTTP, a systemd service, undelivered metrics kept on disk, changes to
   the configuration while running, automatic restart of failing plugins, `process_timeout`.
 - Web API: restart, pause and resume plugins and replace the configuration, with an `admin_key`.
-- `[output_manager] crash_safe`; `tls_*` settings for more plugins; a build of a single program;
+- `[output_manager] crash_safe`, which also restores the buffer and open windows after a crash.
+- Encryption for SNMP (version 3), Syslog (TLS) and CoAP (TLS, DTLS); Syslog messages in RFC 5424 format.
+- OAuth2 with signed tokens, token files and header login, also for Prometheus and VictoriaMetrics.
+- MySQL statistics per query, user and index; Azure App Service and AKS workload identities.
+- `tls_*` settings for more plugins; a build of a single program;
   a Windows service; ping on Windows; MySQL replication and table sizes; Azure managed identity.
 
 ### Removed

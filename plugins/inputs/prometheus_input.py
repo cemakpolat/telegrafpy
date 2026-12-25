@@ -4,7 +4,7 @@ import logging
 import re
 from typing import Optional, List
 from base import Metric, InputPlugin
-from plugins.http_tools import requests_tls
+from plugins.http_tools import http_auth, requests_tls
 
 logger = logging.getLogger(__name__)
 
@@ -20,8 +20,11 @@ class PrometheusInputPlugin(InputPlugin):
                  fielddrop: Optional[List[str]] = None,
                  fieldpass: Optional[List[str]] = None,
                  tls_ca_cert: Optional[str] = None, tls_cert: Optional[str] = None,
-                 tls_key: Optional[str] = None, tls_insecure: bool = False):
+                 tls_key: Optional[str] = None, tls_insecure: bool = False,
+                 oauth2: Optional[dict] = None):
         self.tls = requests_tls(tls_ca_cert, tls_cert, tls_key, tls_insecure)
+        # oauth2: a table with the settings of OAuth2 in plugins/http_tools.py
+        self.oauth2 = http_auth(oauth2=oauth2, **self.tls) if oauth2 else None
         self.url = url
         self.timeout = timeout
         self.bearer_token = bearer_token
@@ -175,7 +178,7 @@ class PrometheusInputPlugin(InputPlugin):
             headers['Authorization'] = f'Bearer {self.bearer_token}'
 
         # Prepare authentication
-        auth = None
+        auth = self.oauth2
         if self.username and self.password:
             auth = (self.username, self.password)
 

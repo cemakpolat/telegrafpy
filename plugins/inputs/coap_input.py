@@ -7,13 +7,32 @@ from typing import Optional, List
 from aiocoap import Context, Message, GET, POST
 from aiocoap.error import Error as CoAPError
 from base import Metric, InputPlugin, ReadError
+from plugins.tls import tls_context
+
 
 class CoAPInputPlugin(InputPlugin):
     def __init__(self, uri: str, request_interval: int = 5, timeout: int = 10, method: str = "GET",
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 tls_ca_cert: Optional[str] = None, tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None, tls_insecure: bool = False,
+                 psk_identity: Optional[str] = None, psk: Optional[str] = None):
+        """uri: coap://, coaps+tcp:// (TLS, with the tls_* settings) or coaps:// (DTLS, with a
+        shared key: psk_identity and psk, and needs pip install DTLSSocket)"""
+        scheme = uri.partition("://")[0]
+        if (tls_ca_cert or tls_cert or tls_key or tls_insecure) and scheme != "coaps+tcp":
+            raise ValueError("coap: the tls_* settings need a coaps+tcp:// address")
+        if (scheme == "coaps") != bool(psk_identity and psk):
+            raise ValueError("coap: a coaps:// address needs psk_identity and psk, and other addresses do not take them")
+        self.tls = tls_context(scheme == "coaps+tcp", tls_ca_cert, tls_cert, tls_key, tls_insecure)
+        if psk:
+            try:
+                import DTLSSocket  # noqa: F401
+            except ImportError as e:
+                raise ImportError("coaps:// needs DTLSSocket: pip install DTLSSocket") from e
+        self.psk = (psk_identity, psk)
         self.uri = uri
         self.request_interval = request_interval
         self.last_request_time = 0
@@ -29,7 +48,13 @@ class CoAPInputPlugin(InputPlugin):
         """Get or create CoAP context"""
         if self.context is None:
             try:
-                self.context = await Context.create_client_context()
+                context = await Context.create_client_context()
+                if self.tls:
+                    context.client_credentials.ssl_client_context = lambda scheme, host: self.tls
+                if self.psk[1]:
+                    context.client_credentials.load_from_dict({f"coaps://{self.uri.split('/')[2]}/*": {
+                        "dtls": {"client-identity": {"ascii": self.psk[0]}, "psk": {"ascii": self.psk[1]}}}})
+                self.context = context
             except Exception as e:
                 logging.error(f"Failed to create CoAP context: {e}")
                 raise

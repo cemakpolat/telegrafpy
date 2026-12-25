@@ -40,11 +40,15 @@ class MysqlInput(DatabaseInput):
     """All numbers of SHOW GLOBAL STATUS as one metric, and the limit for connections"""
 
     def __init__(self, connection_string: str, replication: bool = False, table_sizes: bool = False,
+                 query_statistics: int = 0, user_statistics: bool = False, index_statistics: bool = False,
                  tls_ca_cert: Optional[str] = None, tls_cert: Optional[str] = None,
                  tls_key: Optional[str] = None, tls_insecure: bool = False):
         """connection_string: user:password@host:port
         replication: state and delay of a replica, needs the right REPLICATION CLIENT
-        table_sizes: rows (estimated) and bytes of every table the user can see"""
+        table_sizes: rows (estimated) and bytes of every table the user can see
+        query_statistics: that many kinds of queries, those that took the most time in total
+        user_statistics, index_statistics: connections of each user, reads and writes of each index
+        The last three need the right SELECT on performance_schema, which MariaDB turns off by default"""
         queries = [{"name": "mysql", "query": "SHOW GLOBAL STATUS"},
                    {"name": "mysql", "query": "SHOW GLOBAL VARIABLES WHERE Variable_name = 'max_connections'"}]
         if replication:
@@ -55,12 +59,31 @@ class MysqlInput(DatabaseInput):
                        data_length AS data_bytes, index_length AS index_bytes, data_free AS free_bytes
                 FROM information_schema.tables WHERE table_type = 'BASE TABLE'
                 AND table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')"""})
+        # The counters count since the start of the server. Times there are in picoseconds
+        if query_statistics:
+            queries.append({"name": "mysql_query", "query": f"""
+                SELECT schema_name AS `schema`, digest, LEFT(digest_text, 200) AS query, count_star AS calls,
+                       sum_timer_wait / 1e12 AS seconds, max_timer_wait / 1e12 AS max_seconds, sum_errors AS errors,
+                       sum_rows_sent AS rows_sent, sum_rows_examined AS rows_examined,
+                       sum_no_index_used AS without_index
+                FROM performance_schema.events_statements_summary_by_digest WHERE digest IS NOT NULL
+                ORDER BY sum_timer_wait DESC LIMIT {int(query_statistics)}"""})
+        if user_statistics:
+            queries.append({"name": "mysql_user", "query": """
+                SELECT user, current_connections, total_connections FROM performance_schema.users
+                WHERE user IS NOT NULL"""})
+        if index_statistics:
+            queries.append({"name": "mysql_index", "query": """
+                SELECT object_schema AS `schema`, object_name AS `table`, coalesce(index_name, 'none') AS `index`,
+                       count_read AS `reads`, count_write AS writes, sum_timer_wait / 1e12 AS seconds
+                FROM performance_schema.table_io_waits_summary_by_index_usage WHERE count_star > 0
+                AND object_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')"""})
         super().__init__(connection_string, "mysql", queries, pool_size=1, tls_ca_cert=tls_ca_cert, tls_cert=tls_cert,
                          tls_key=tls_key, tls_insecure=tls_insecure)
 
     def _execute_query(self, query_config) -> List[Metric]:
         name, query = query_config["name"], query_config["query"]
-        if name == "mysql_table":
+        if name not in ("mysql", "mysql_replication"):
             metrics = super()._execute_query(query_config)
             for m in metrics:
                 m.tags.pop("metric_name", None)

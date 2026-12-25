@@ -27,6 +27,7 @@ import functools
 from base import Metric, __version__
 from filter import Filter
 from core.buffer import MetricBuffer, BackpressurePolicy
+from core.pipeline_journal import STATE, WINDOWS, PipelineJournal, fingerprint
 from core.output_manager import AsyncOutputManager
 from core.plugin_manager import PluginManager, PluginState
 from core.config_manager import ConfigManager, ConfigChangeEvent, unknown_settings
@@ -366,6 +367,9 @@ class TelegrafPyV2:
                 undelivered_path=output_config.get('undelivered_path'),
                 crash_safe=output_config.get('crash_safe', False)
             )
+
+            self.journal = (PipelineJournal(self.output_manager.undelivered_path / "pipeline")
+                            if self.output_manager.crash_safe else None)
 
             # Agentic extension (optional); last, because it is handed the components above
             self._initialize_agentic()
@@ -817,6 +821,9 @@ class TelegrafPyV2:
         if self.extension_manager:
             self.extension_manager.start_services(self)
 
+        if self.journal:
+            await self._recover_pipeline()
+
         # Start metric buffer with processing callback
         self.metric_buffer.start(self._process_metrics_batch)
 
@@ -934,6 +941,9 @@ class TelegrafPyV2:
         def put_all():
             return sum(1 for metric in metrics if self.metric_buffer.put(metric))
 
+        if getattr(self, "journal", None):
+            put_all = functools.partial(self.journal.add, metrics, self.output_manager._line, put_all)
+
         # With the "block" policy put() waits for space, which must not happen on
         # the event loop (it would stall every other input and all outputs).
         if self.metric_buffer.backpressure_policy is BackpressurePolicy.BLOCK:
@@ -967,6 +977,45 @@ class TelegrafPyV2:
     def _process_metrics_batch(self, metrics: List[Metric]):
         with self._pipeline_lock:  # plugins are only exchanged between batches
             self._run_pipeline(metrics)
+            if getattr(self, "journal", None) and self.journal.due():
+                self._save_pipeline()
+
+    def _pipeline_plugins(self):
+        return {name: spec for name, spec in self._loaded.items()
+                if spec.plugin and spec.section in ("processors", "aggregators")}
+
+    def _save_pipeline(self):
+        """For crash_safe, between two batches: save what is on its way through the pipeline"""
+        try:
+            # Everything sent so far has reached the files of its outputs once the event loop
+            # gets to this: it starts tasks in order
+            asyncio.run_coroutine_threadsafe(asyncio.sleep(0), self.event_loop).result(10)
+            state = {name: (fingerprint(spec.config), {k: v for k, v in vars(spec.plugin).items() if k in STATE})
+                     for name, spec in self._pipeline_plugins().items()}
+            self.journal.checkpoint(state, lambda: [m for p in self.metric_buffer.partitions for m in list(p.queue)])
+        except Exception as e:
+            logging.error(f"Cannot save the metrics in the pipeline, a crash would lose them: {e!r}")
+            self.journal.retry_later()
+
+    async def _recover_pipeline(self):
+        """Continue where a crashed run stopped"""
+        state, metrics = await asyncio.to_thread(self.journal.load)
+        plugins = self._pipeline_plugins()
+        for name, (config, attributes) in state.items():
+            if name in plugins and fingerprint(plugins[name].config) == config:
+                vars(plugins[name].plugin).update(attributes)
+            elif any(attributes.get(k) for k in WINDOWS):
+                logging.warning(f"Plugin {name} is gone or has new settings: its saved windows are dropped")
+        if metrics:
+            logging.info(f"Processing {len(metrics)} metrics that were on their way when the agent crashed")
+
+        def process():
+            self.journal.pause()  # if this is interrupted, start over with the same files
+            for i in range(0, len(metrics), 1000):
+                self._process_metrics_batch(metrics[i:i + 1000])
+            with self._pipeline_lock:
+                self._save_pipeline()
+        await asyncio.to_thread(process)
 
     def _run_pipeline(self, metrics: List[Metric]):
         """
@@ -1248,6 +1297,8 @@ class TelegrafPyV2:
                 await asyncio.gather(*(asyncio.wrap_future(f) for f in list(self._pending_sends)),
                                      return_exceptions=True)
             await self.output_manager.close()
+            if getattr(self, "journal", None):
+                self.journal.clear()
 
         if self.plugin_manager:
             self.plugin_manager.stop()

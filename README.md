@@ -269,6 +269,20 @@ Splunk's certificate is only checked if you set `tls_ca_cert` or `tls_insecure =
 
 `inputs.http_api` and `outputs.http` can log in with OAuth2 (client credentials): set `token_url`, `client_id`, `client_secret` and, if needed, `scopes`. The token is renewed automatically.
 
+They, `inputs.prometheus` and `outputs.victoriametrics` also take a table with more settings:
+
+```toml
+[outputs.http.oauth2]
+token_url = "https://login.example.com/token"
+client_id = "agent"
+client_secret = "${secret:env:CLIENT_SECRET}"  # or client_key = "key.pem" (RSA), or assertion_file = "token.jwt"
+# basic = true                      # send id and secret in a header
+# scopes = ["metrics"]
+# params = {audience = "metrics"}   # more fields that the server expects
+```
+
+`inputs.snmp`, `inputs.syslog` and `inputs.coap` can encrypt too: [`config/more_plugins_example.toml`](config/more_plugins_example.toml) shows how.
+
 ### Time limit for a processor
 
 Processors run one after another, so one that hangs stops the pipeline. Set `process_timeout` (seconds, off by default) on any processor, including extension processors, to skip it when it takes too long:
@@ -597,7 +611,7 @@ circuit_breaker = true # Enable fault tolerance
 retry_attempts = 3     # Retry failed operations
 metric_buffer_limit = 10000 # Undelivered metrics kept per output (default)
 # undelivered_path = "/var/lib/telegrafpy/data/undelivered" # Also keep them on disk
-# crash_safe = true     # Write every metric to that folder before it is sent
+# crash_safe = true     # Write every metric to that folder as soon as it arrives
 ```
 
 When a server is down, its output keeps the metrics in memory and sends them, oldest first, once the server is back. Beyond `metric_buffer_limit` the oldest are dropped. Data that the server refuses as invalid is logged and skipped.
@@ -606,8 +620,9 @@ When the agent stops, it tries once more to send what is waiting. The rest is lo
 
 - Give every agent its own folder. In Docker and Kubernetes it must be on a volume.
 - A crash loses what came in since the last save, and what the S3, cloud storage and Slack outputs were collecting for their next upload. With `crash_safe = true` it loses neither, at the price of more writing to the disk.
-- In both cases a crash loses metrics still in the `[buffer]` (at most `flush_interval`, unless the outputs are slow) and in the open windows of aggregators. A power failure can also lose the last seconds of what was written to the file.
-- After a crash some metrics can be sent twice.
+- Without `crash_safe`, a crash also loses metrics still in the `[buffer]` and in the open windows of aggregators and streaming processors. With it, they are restored at the next start.
+- A power failure can still lose the last seconds, because the files are not forced onto the disk.
+- After a crash the metrics of up to 10 seconds can be sent twice.
 
 ## 🔧 Troubleshooting
 
@@ -680,7 +695,7 @@ While TelegrafPy provides robust functionality, here are areas where it differs 
 | Feature | TelegrafPy | Telegraf |
 |---------|------------|----------|
 | Total Plugins | 73 | 300+ |
-| Binary Distribution | Build your own with PyInstaller | Ready to download |
+| Binary Distribution | A single program, for tagged releases | A single program and packages |
 | Windows Support | Limited | Full |
 
 ## 🎯 Enhancement Opportunities

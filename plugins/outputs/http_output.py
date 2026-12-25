@@ -21,14 +21,16 @@ class HTTPOutputPlugin(OutputPlugin):
                  tls_ca_cert: Optional[str] = None,
                  tls_cert: Optional[str] = None,
                  tls_key: Optional[str] = None,
-                 tls_insecure: bool = False):
+                 tls_insecure: bool = False,
+                 oauth2: Optional[dict] = None):
         self.url = url
         self.timeout = timeout
         self.retries = retries
         self.options = requests_tls(tls_ca_cert, tls_cert, tls_key, tls_insecure or not verify_ssl)
-        # token_url, client_id, client_secret, scopes: OAuth2 login
+        # token_url, client_id, client_secret, scopes: OAuth2 login. oauth2: a table with more settings, see OAuth2
         self.auth = tuple(auth) if auth else http_auth(
-            token_url=token_url, client_id=client_id, client_secret=client_secret, scopes=scopes, **self.options)
+            token_url=token_url, client_id=client_id, client_secret=client_secret, scopes=scopes, oauth2=oauth2,
+            **self.options)
         self.verify_ssl = verify_ssl
         self.batch_size = batch_size
         self.namespace = namespace

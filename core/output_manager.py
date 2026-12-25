@@ -254,6 +254,9 @@ class AsyncOutputManager:
                     self._keep(slot, metrics)
                     continue
 
+            # Before the first await: the pipeline relies on it, see agent._save_pipeline()
+            self._journal(slot, metrics)
+
             # Create async task for this output
             task = asyncio.create_task(
                 self._enqueue_write(slot, metrics)
@@ -289,7 +292,6 @@ class AsyncOutputManager:
     async def _enqueue_write(self, slot: OutputSlot, metrics: List[Metric]) -> str:
         """Write metrics once the output is free, together with whatever else is waiting.
         Returns "" when they were delivered, else the error."""
-        self._journal(slot, metrics)
         done = asyncio.get_running_loop().create_future()
         slot.pending.append((metrics, done))
 

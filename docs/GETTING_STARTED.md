@@ -530,7 +530,9 @@ journalctl -u telegrafpy -f
 
 ## Running Without Python
 
-PyInstaller makes a single program with everything in it. Build it on the kind of system it will run on, such as Windows for Windows:
+Each [release](https://github.com/cemakpolat/telegrafpy/releases) has a single program for Linux, macOS and Windows with everything in it.
+
+You can also build it yourself with PyInstaller. Build it on the kind of system it will run on, such as Windows for Windows:
 
 ```bash
 pip install -r requirements.txt pyinstaller
@@ -542,9 +544,9 @@ It contains the client libraries that are installed when you build it, so first 
 
 ## Running as a Windows Service
 
-[WinSW](https://github.com/winsw/winsw/releases) runs the program as a service. This has not been tested on Windows yet.
+[WinSW](https://github.com/winsw/winsw/releases) runs the program as a service.
 
-1. Build `telegrafpy.exe` as described above and copy it to `C:\Program Files\TelegrafPy`.
+1. Download or build the program as described above and copy it as `telegrafpy.exe` to `C:\Program Files\TelegrafPy`.
 2. Copy WinSW into the same folder as `telegrafpy-service.exe`, together with `packaging/telegrafpy-service.xml`.
 3. Put your configuration into `C:\ProgramData\TelegrafPy\telegrafpy.toml`. The log is written to the same folder.
 4. In a terminal opened as administrator, run:

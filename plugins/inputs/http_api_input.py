@@ -19,7 +19,8 @@ class Http_apiInputPlugin(InputPlugin):
                  tls_ca_cert: Optional[str] = None,
                  tls_cert: Optional[str] = None,
                  tls_key: Optional[str] = None,
-                 tls_insecure: bool = False):
+                 tls_insecure: bool = False,
+                 oauth2: Optional[dict] = None):
         self.method = method.lower()
         if self.method not in ("get", "post", "put", "patch", "delete", "head"):
             raise ValueError(f"Unsupported HTTP method: {method}")
@@ -29,9 +30,10 @@ class Http_apiInputPlugin(InputPlugin):
         self.headers = headers or {"Content-Type": "application/json"}
         # requests only treats a tuple as basic auth; config (YAML) delivers a list
         self.options = requests_tls(tls_ca_cert, tls_cert, tls_key, tls_insecure)
-        # token_url, client_id, client_secret, scopes: OAuth2 login
+        # token_url, client_id, client_secret, scopes: OAuth2 login. oauth2: a table with more settings, see OAuth2
         self.auth = tuple(auth) if auth else http_auth(
-            token_url=token_url, client_id=client_id, client_secret=client_secret, scopes=scopes, **self.options)
+            token_url=token_url, client_id=client_id, client_secret=client_secret, scopes=scopes, oauth2=oauth2,
+            **self.options)
         self.namespace = namespace
         self.namedrop = namedrop
         self.fielddrop = fielddrop

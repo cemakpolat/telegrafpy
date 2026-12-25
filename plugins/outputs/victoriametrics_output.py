@@ -6,6 +6,7 @@ from datetime import datetime
 import time
 
 from base import Metric, OutputPlugin, REJECTED_STATUS, WriteError, write_in_batches
+from plugins.http_tools import http_auth
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,8 @@ class VictoriaMetricsOutput(OutputPlugin):
                  tls_ca_cert: Optional[str] = None,
                  tls_cert: Optional[str] = None,
                  tls_key: Optional[str] = None,
-                 tls_insecure: bool = False):
+                 tls_insecure: bool = False,
+                 oauth2: Optional[dict] = None):
         """
         Initialize VictoriaMetrics output plugin.
 
@@ -50,6 +52,7 @@ class VictoriaMetricsOutput(OutputPlugin):
             fieldpass: List of field names to include (whitelist)
             username, password: Basic authentication
             bearer_token: Token authentication, instead of username and password
+            oauth2: Table with the settings of OAuth2 in plugins/http_tools.py
             tls_ca_cert, tls_cert, tls_key, tls_insecure: For https URLs, see plugins/tls.py
         """
         self.url = url.rstrip('/')
@@ -67,6 +70,10 @@ class VictoriaMetricsOutput(OutputPlugin):
             "auth": (username, password or "") if username and not bearer_token else None,
             "verify": False if tls_insecure else tls_ca_cert or True,
             "cert": (tls_cert, tls_key) if tls_cert and tls_key else tls_cert}
+
+        if oauth2:
+            self.request_options["auth"] = http_auth(
+                oauth2=oauth2, verify=self.request_options["verify"], cert=self.request_options["cert"])
 
         # Verify connectivity
         try:

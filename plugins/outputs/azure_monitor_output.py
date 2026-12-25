@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 import requests
 from base import Metric, OutputPlugin, write_in_batches
-from plugins.http_tools import AzureManagedIdentity, OAuth2, delivered
+from plugins.http_tools import azure_auth, delivered
 
 MAX_AGE = 29 * 60  # Azure refuses anything older than 30 minutes
 
@@ -22,19 +22,14 @@ class AzureMonitorOutput(OutputPlugin):
                  token_url: Optional[str] = None):
         """resource_id: "/subscriptions/...". The app registration (tenant_id, client_id,
         client_secret) needs the role Monitoring Metrics Publisher on that resource. Without
-        tenant_id and client_secret the managed identity of the machine is used, and client_id
-        chooses one if it has several."""
+        tenant_id and client_secret it uses the workload identity of an AKS pod, or the managed
+        identity of the machine or App Service. client_id chooses one if there are several."""
         if bool(tenant_id) != bool(client_secret) or (tenant_id and not client_id):
             raise ValueError("azuremonitor: give tenant_id, client_id and client_secret, or neither tenant_id nor "
                              "client_secret for a managed identity")
         self.url = f"{(endpoint_url or f'https://{region}.monitoring.azure.com').rstrip('/')}/" \
                    f"{resource_id.strip('/')}/metrics"
-        if tenant_id:
-            self.auth = OAuth2(token_url or f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token",
-                               client_id, client_secret, ["https://monitoring.azure.com/.default"], timeout)
-        else:
-            self.auth = AzureManagedIdentity("https://monitoring.azure.com/", client_id, timeout,
-                                             **({"token_url": token_url} if token_url else {}))
+        self.auth = azure_auth("https://monitoring.azure.com/", tenant_id, client_id, client_secret, timeout, token_url)
         self.prefix, self.batch_size, self.timeout, self.retries = namespace_prefix, batch_size, timeout, retries
 
     def write(self, metrics: List[Metric]):

@@ -1,0 +1,13 @@
+# Used by .github/workflows/release.yml to try a program that was just built
+[global]
+interval = 1
+
+[inputs.cpu]
+interval = 1
+
+[inputs.ping]
+interval = 1
+urls = ["127.0.0.1"]
+
+[outputs.file]
+path = "metrics.jsonl"

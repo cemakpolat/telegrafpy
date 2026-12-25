@@ -337,8 +337,9 @@ def test_azure_monitor(web, caplog):
                Metric("cpu", {}, {"usage": 6}, now - 3600)])
     out.write([Metric("cpu", {}, {"usage": 7}, now)])
     login, first, second = web.seen  # one login for both
-    assert login.body == (b"grant_type=client_credentials&client_id=id&client_secret=secret"
-                          b"&scope=https%3A%2F%2Fmonitoring.azure.com%2F.default")
+    assert parse_qs(login.body.decode()) == {
+        "grant_type": ["client_credentials"], "client_id": ["id"], "client_secret": ["secret"],
+        "scope": ["https://monitoring.azure.com/.default"]}
     assert first.path == "/subscriptions/1/metrics" and first.headers["Authorization"] == "Bearer abc"
     assert json.loads(first.body)["data"]["baseData"] == {
         "metric": "usage", "namespace": "telegrafpy/cpu", "dimNames": ["a", "b"],
