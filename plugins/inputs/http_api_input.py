@@ -3,6 +3,7 @@ import requests
 import logging
 from typing import Optional, List
 from base import Metric, InputPlugin
+from plugins.http_tools import http_auth, requests_tls
 
 class Http_apiInputPlugin(InputPlugin):
     def __init__(self, url: str, interval: int = 5, timeout: int = 10, headers: dict = None, auth: tuple = None,
@@ -10,7 +11,15 @@ class Http_apiInputPlugin(InputPlugin):
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
                  fieldpass: Optional[List[str]] = None,
-                 method: str = "GET"):
+                 method: str = "GET",
+                 token_url: Optional[str] = None,
+                 client_id: Optional[str] = None,
+                 client_secret: Optional[str] = None,
+                 scopes: Optional[List[str]] = None,
+                 tls_ca_cert: Optional[str] = None,
+                 tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None,
+                 tls_insecure: bool = False):
         self.method = method.lower()
         if self.method not in ("get", "post", "put", "patch", "delete", "head"):
             raise ValueError(f"Unsupported HTTP method: {method}")
@@ -19,7 +28,10 @@ class Http_apiInputPlugin(InputPlugin):
         self.timeout = timeout
         self.headers = headers or {"Content-Type": "application/json"}
         # requests only treats a tuple as basic auth; config (YAML) delivers a list
-        self.auth = tuple(auth) if auth else None
+        self.options = requests_tls(tls_ca_cert, tls_cert, tls_key, tls_insecure)
+        # token_url, client_id, client_secret, scopes: OAuth2 login
+        self.auth = tuple(auth) if auth else http_auth(
+            token_url=token_url, client_id=client_id, client_secret=client_secret, scopes=scopes, **self.options)
         self.namespace = namespace
         self.namedrop = namedrop
         self.fielddrop = fielddrop
@@ -31,7 +43,8 @@ class Http_apiInputPlugin(InputPlugin):
             self.url,
             timeout=self.timeout,
             headers=self.headers,
-            auth=self.auth
+            auth=self.auth,
+            **self.options
         )
         response.raise_for_status()
 

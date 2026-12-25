@@ -4,6 +4,7 @@ import json
 import logging
 from typing import Optional, List
 from base import Metric, OutputPlugin, REJECTED_STATUS, WriteError, write_in_batches
+from plugins.http_tools import http_auth, requests_tls
 
 class HTTPOutputPlugin(OutputPlugin):
     def __init__(self, url: str, headers: dict = None, timeout: int = 30,
@@ -12,11 +13,22 @@ class HTTPOutputPlugin(OutputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 token_url: Optional[str] = None,
+                 client_id: Optional[str] = None,
+                 client_secret: Optional[str] = None,
+                 scopes: Optional[List[str]] = None,
+                 tls_ca_cert: Optional[str] = None,
+                 tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None,
+                 tls_insecure: bool = False):
         self.url = url
         self.timeout = timeout
         self.retries = retries
-        self.auth = tuple(auth) if auth else None
+        self.options = requests_tls(tls_ca_cert, tls_cert, tls_key, tls_insecure or not verify_ssl)
+        # token_url, client_id, client_secret, scopes: OAuth2 login
+        self.auth = tuple(auth) if auth else http_auth(
+            token_url=token_url, client_id=client_id, client_secret=client_secret, scopes=scopes, **self.options)
         self.verify_ssl = verify_ssl
         self.batch_size = batch_size
         self.namespace = namespace
@@ -35,12 +47,12 @@ class HTTPOutputPlugin(OutputPlugin):
         # Configure session for connection pooling
         self.session = requests.Session()
         self.session.headers.update(self.headers)
-        if auth:
+        if self.auth:
             self.session.auth = self.auth
 
         # Test connection
         try:
-            test_response = self.session.get(self.url, timeout=5, verify=self.verify_ssl)
+            test_response = self.session.get(self.url, timeout=5, **self.options)
             logging.info(f"HTTP output endpoint accessible: {self.url}")
         except Exception as e:
             logging.warning(f"Could not verify HTTP endpoint {self.url}: {e}")
@@ -72,7 +84,7 @@ class HTTPOutputPlugin(OutputPlugin):
         payload = self._prepare_payload(metrics)
         if not payload:
             return 0
-        response = self.session.post(self.url, json=payload, timeout=self.timeout, verify=self.verify_ssl)
+        response = self.session.post(self.url, json=payload, timeout=self.timeout, **self.options)
         if response.status_code < 300:
             logging.debug(f"Successfully sent {len(payload)} metrics (status: {response.status_code})")
             return len(payload)

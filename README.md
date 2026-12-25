@@ -36,7 +36,7 @@ docker-compose up telegrafpy
 ## 🌟 System Architecture
 
 ### Phase 1 - Core Platform (Always Available)
-The core pipeline, with 53 plugins (23 inputs, 7 processors, 7 aggregators, 16 outputs):
+The core pipeline, with 73 plugins (32 inputs, 13 processors, 7 aggregators, 21 outputs):
 
 ```mermaid
 graph LR
@@ -195,6 +195,13 @@ fieldpass = ["used", "available"]
 
 A processor passes on metrics that do not match unchanged. Its `fieldpass` and `fielddrop` remove the fields for good, for all plugins after it. An aggregator only leaves them out of its calculation.
 
+### Services, transformations and cloud monitoring
+[`config/more_plugins_example.toml`](config/more_plugins_example.toml) shows the settings of these plugins:
+
+- **Inputs:** `nginx`, `jenkins`, `postgresql`, `mysql`, `ping`, `dns`, and on Linux `kernel`, `interrupts`, `conntrack`
+- **Processors:** `rename`, `defaults`, `enum`, `date`, `pivot`, `clone`
+- **Outputs:** `questdb`, `cratedb`, `kinesis`, `azuremonitor`, `googlecloudmonitoring`
+
 ### Login and encryption
 The AMQP, MQTT, Redis, TimescaleDB and VictoriaMetrics plugins take the same settings:
 
@@ -215,6 +222,10 @@ tls = true                    # trust the system's certificate authorities
 AMQP brokers usually expect encrypted connections on port 5671. TimescaleDB calls the login name `user`. VictoriaMetrics also takes `bearer_token`, and uses encryption when its `url` starts with `https://`.
 
 The Kafka plugins take them as well. They log in with `sasl_mechanism = "PLAIN"` unless you set `"SCRAM-SHA-256"` or `"SCRAM-SHA-512"`. `PLAIN` sends the password in readable form, so use it together with `tls = true`.
+
+The HTTP input and output and the Nginx, Jenkins, QuestDB and CrateDB plugins take `tls_ca_cert`, `tls_cert`, `tls_key` and `tls_insecure`. An `https://` address turns encryption on, and `tls_ca_cert` replaces the system's certificate authorities.
+
+`inputs.http_api` and `outputs.http` can log in with OAuth2 (client credentials): set `token_url`, `client_id`, `client_secret` and, if needed, `scopes`. The token is renewed automatically.
 
 ### Time limit for a processor
 
@@ -622,7 +633,7 @@ While TelegrafPy provides robust functionality, here are areas where it differs 
 
 | Feature | TelegrafPy | Telegraf |
 |---------|------------|----------|
-| Total Plugins | 50+ | 300+ |
+| Total Plugins | 73 | 300+ |
 | Binary Distribution | Python runtime required | Standalone binary |
 | Windows Support | Limited | Full |
 

@@ -1,0 +1,108 @@
+# Example settings for the plugins that watch services, reshape metrics, or send them to
+# time-series databases and cloud monitoring. Copy the sections you need into your own file:
+# as it stands, this one expects all of these servers to exist.
+
+[global]
+interval = 30
+
+# ==================== inputs: services ====================
+
+[inputs.nginx]                    # needs a location with "stub_status;" in the Nginx configuration
+urls = ["http://localhost/nginx_status"]
+
+[inputs.jenkins]
+url = "http://localhost:8080"
+username = "monitoring"
+password = "${secret:env:JENKINS_TOKEN}"   # an API token
+interval = 60
+
+[inputs.postgresql]               # the user should be a member of pg_monitor
+connection_string = "postgresql://monitoring@localhost:5432/postgres"
+
+[inputs.mysql]                    # also MariaDB
+connection_string = "monitoring@localhost:3306"
+
+# ==================== inputs: network ====================
+
+[inputs.ping]
+urls = ["192.0.2.1", "example.com"]
+count = 3
+timeout = 1.0
+
+[inputs.dns]
+domains = ["example.com"]
+record_type = "A"
+# servers = ["192.0.2.53"]        # default: those of /etc/resolv.conf
+
+# ==================== inputs: Linux only ====================
+# proc_path = "/host/proc" reads the host's values from inside a container
+
+[inputs.kernel]
+
+[inputs.interrupts]
+per_cpu = false
+
+[inputs.conntrack]
+
+# ==================== processors, in this order ====================
+
+[processors.rename]
+replace = [
+    { measurement = "dns_query", dest = "dns" },
+    { tag = "url", dest = "target" },
+    { field = "percent_packet_loss", dest = "loss" },
+]
+
+[processors.defaults]
+namepass = ["ping"]
+fields = { average_response_ms = -1.0 }     # hosts that do not answer have no response time
+
+[processors.enum]
+mapping = [
+    { tag = "result", dest = "ok", value_mappings = { success = "yes", SUCCESS = "yes" }, default = "no" },
+]
+
+[processors.date]
+tag_key = "month"
+date_format = "%Y-%m"             # as in Python's strftime
+timezone = "Europe/Berlin"
+
+[processors.pivot]                # sensor=temperature value=21 becomes temperature=21
+tag_key = "sensor"
+value_key = "value"
+
+[processors.clone]                # sends a second copy, here only of ping
+namepass = ["ping"]
+name_suffix = "_copy"
+
+# ==================== outputs ====================
+
+[outputs.questdb]
+url = "http://localhost:9000"
+
+[outputs.cratedb]
+url = "http://localhost:4200"
+table = "doc.metrics"             # created if it is missing
+
+[outputs.kinesis]
+stream = "metrics"
+region = "eu-central-1"
+partition_tag = "host"
+
+[outputs.azuremonitor]            # the app needs the role Monitoring Metrics Publisher
+region = "westeurope"
+resource_id = "/subscriptions/ID/resourceGroups/GROUP/providers/Microsoft.Compute/virtualMachines/NAME"
+tenant_id = "TENANT"
+client_id = "APP"
+client_secret = "${secret:env:AZURE_CLIENT_SECRET}"
+
+[outputs.googlecloudmonitoring]   # needs: pip install google-auth
+project = "my-project"
+
+# OAuth2 login; inputs.http_api takes the same settings
+[outputs.http]
+url = "https://metrics.example.com/ingest"
+token_url = "https://login.example.com/oauth2/token"
+client_id = "telegrafpy"
+client_secret = "${secret:env:OAUTH_CLIENT_SECRET}"
+scopes = ["metrics.write"]

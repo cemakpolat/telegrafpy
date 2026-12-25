@@ -10,7 +10,8 @@ This guide will help you get TelegrafPy up and running quickly, from basic syste
 4. [Usage Examples](#usage-examples)
 5. [Extension Setup](#extension-setup)
 6. [Docker Deployment](#docker-deployment)
-7. [Troubleshooting](#troubleshooting)
+7. [Running as a Linux Service](#running-as-a-linux-service)
+8. [Troubleshooting](#troubleshooting)
 
 ## System Requirements
 
@@ -117,6 +118,7 @@ Choose the right starting template:
 | `streaming.toml` | Real-time analytics | Streaming | Intermediate |
 | `web_api.toml` | Status over HTTP (read-only) | Web API | Intermediate |
 | `cloud.toml` | AWS monitoring | Cloud | Advanced |
+| `more_plugins_example.toml` | Settings to copy for services, databases and cloud monitoring | None | Intermediate |
 
 ## Usage Examples
 
@@ -480,6 +482,29 @@ nano docker-compose.yml
 # 3. Run with custom config
 docker-compose up -d
 ```
+
+## Running as a Linux Service
+
+`systemd/telegrafpy.service` starts the agent at boot, restarts it after a crash and gives it only the rights it needs. It expects the code in `/opt/telegrafpy`:
+
+```bash
+sudo git clone https://github.com/cemakpolat/telegrafpy /opt/telegrafpy
+sudo python3 -m venv /opt/telegrafpy/.venv
+sudo /opt/telegrafpy/.venv/bin/pip install -r /opt/telegrafpy/requirements.txt
+sudo useradd --system --home-dir /var/lib/telegrafpy --shell /usr/sbin/nologin telegrafpy
+
+sudo mkdir -p /etc/telegrafpy
+sudo cp /opt/telegrafpy/config/system_basic.toml /etc/telegrafpy/telegrafpy.toml
+sudo cp /opt/telegrafpy/systemd/telegrafpy.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now telegrafpy
+
+systemctl status telegrafpy
+journalctl -u telegrafpy -f
+```
+
+- The service can only write to `/var/lib/telegrafpy` and `/var/log/telegrafpy`. Use absolute paths there for file outputs and `undelivered_path`.
+- Put secrets as `NAME=value` lines into `/etc/telegrafpy/environment`, make it readable for root only, and use them as `${secret:env:NAME}`.
 
 ## Troubleshooting
 

@@ -1,0 +1,30 @@
+# TelegrafPy as a systemd service. Setup: "Running as a Linux service" in docs/GETTING_STARTED.md
+[Unit]
+Description=TelegrafPy metrics agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=telegrafpy
+Group=telegrafpy
+WorkingDirectory=/opt/telegrafpy
+# Secrets as NAME=value lines, for ${secret:env:NAME} in the configuration. Optional
+EnvironmentFile=-/etc/telegrafpy/environment
+ExecStart=/opt/telegrafpy/.venv/bin/python agent.py --config /etc/telegrafpy/telegrafpy.toml
+Restart=on-failure
+RestartSec=5
+# Time to deliver or save what is waiting
+TimeoutStopSec=60
+# Creates /var/lib/telegrafpy and /var/log/telegrafpy, which are writable
+StateDirectory=telegrafpy
+LogsDirectory=telegrafpy
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+# The ping input needs this on systems where only root may send pings
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+
+[Install]
+WantedBy=multi-user.target

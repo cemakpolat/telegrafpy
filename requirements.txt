@@ -72,4 +72,4 @@ mcp>=2,<3  # MCP server (mcp_enabled)
 
 # GCP (optional)
 # google-cloud-monitoring>=2.11.0
-# google-auth>=2.16.0
+# google-auth>=2.16.0  # Google Cloud Monitoring output
