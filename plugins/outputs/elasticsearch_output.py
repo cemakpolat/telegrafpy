@@ -3,7 +3,7 @@ from elasticsearch import Elasticsearch
 from elasticsearch.exceptions import ConnectionError, RequestError, TransportError
 import logging
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, List
 from base import Metric, OutputPlugin
 
@@ -31,11 +31,11 @@ class ElasticsearchOutputPlugin(OutputPlugin):
 
             self.client = Elasticsearch(
                 hosts=hosts,
-                timeout=timeout,
+                request_timeout=timeout,   # 'timeout'/'http_auth' were removed in client 9
                 max_retries=max_retries,
                 retry_on_timeout=True,
                 verify_certs=verify_certs,
-                http_auth=auth
+                basic_auth=auth
             )
 
             # Test connection
@@ -63,7 +63,7 @@ class ElasticsearchOutputPlugin(OutputPlugin):
         """Prepare metric for Elasticsearch indexing"""
         try:
             doc = {
-                "@timestamp": datetime.fromtimestamp(metric.timestamp).isoformat(),
+                "@timestamp": datetime.fromtimestamp(metric.timestamp, tz=timezone.utc).isoformat(),
                 "metric_name": metric.name,
                 "tags": metric.tags,
                 "fields": {},
@@ -90,8 +90,10 @@ class ElasticsearchOutputPlugin(OutputPlugin):
             return None
 
     def write(self, metrics: list[Metric]):
-        if not self.client or not self.connected:
-            logging.warning("Elasticsearch client not connected, skipping metrics")
+        # Only a missing client is fatal: a failed ping or an earlier connection
+        # error must not disable the output for good
+        if not self.client:
+            logging.warning("Elasticsearch client not initialized, skipping metrics")
             return
 
         if not metrics:
@@ -108,12 +110,8 @@ class ElasticsearchOutputPlugin(OutputPlugin):
                         index_name = self._get_index_name(metric.timestamp)
 
                         # Add index operation
-                        bulk_body.append({
-                            "index": {
-                                "_index": index_name,
-                                "_type": "_doc"  # Use _doc type for ES 7+
-                            }
-                        })
+                        # (no "_type": mapping types are rejected since ES 8)
+                        bulk_body.append({"index": {"_index": index_name}})
                         bulk_body.append(doc)
 
                 except Exception as e:
@@ -122,7 +120,8 @@ class ElasticsearchOutputPlugin(OutputPlugin):
             if bulk_body:
                 try:
                     # Perform bulk insert
-                    response = self.client.bulk(body=bulk_body, refresh=False)
+                    response = self.client.bulk(operations=bulk_body, refresh=False)
+                    self.connected = True
 
                     # Check for errors in response
                     if response.get("errors"):

@@ -91,9 +91,8 @@ key = "environment"
 value = "streaming_demo"
 namepass = ["cpu", "ram", "network", "disk"]
 
-[processors.add_tag.host_info]
-key = "datacenter"
-value = "dc1"
+[processors.add_tag.tags]
+datacenter = "dc1"
 
 # NOTE: Streaming processors are configured in [extensions.streaming.processors] section above
 # They automatically integrate into the processing pipeline when streaming extension is enabled

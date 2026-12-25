@@ -13,7 +13,6 @@ from extensions.agentic.memory.working import WorkingMemory
 from extensions.agentic.observation.models import AgentEvent
 from extensions.agentic.tools.registry import RiskLevel, ToolRegistry
 from extensions.agentic.communication.metrics import metrics as agent_metrics
-from extensions.agentic.agents.safe_remediations import validate_tool_call
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +135,7 @@ class BaseAgent:
                 )
 
             if response.stop_reason == "tool_use":
-                tool_results = self._handle_tool_calls(response.content, wm)
+                tool_results = self._handle_tool_calls(response.content, wm, tool_names)
                 tools_called.extend(
                     b.name for b in response.content if hasattr(b, "name")
                 )
@@ -160,7 +159,8 @@ class BaseAgent:
 
     # ── Tool execution ─────────────────────────────────────────────────────────
 
-    def _handle_tool_calls(self, content: list, wm: WorkingMemory) -> list:
+    def _handle_tool_calls(self, content: list, wm: WorkingMemory,
+                           allowed: Optional[List[str]] = None) -> list:
         results = []
         for block in content:
             if not hasattr(block, "type") or block.type != "tool_use":
@@ -169,9 +169,12 @@ class BaseAgent:
             tool_name = block.name
             tool_args = block.input or {}
 
-            # Validate that the tool call is safe (whitelisted pattern + valid args)
-            is_safe, error_msg = validate_tool_call(tool_name, tool_args)
-            if not is_safe:
+            # Only tools this agent was offered, with arguments matching the tool's schema
+            if allowed is not None and tool_name not in allowed:
+                error_msg = f"Tool '{tool_name}' is not available to {self.name}"
+            else:
+                error_msg = self.tool_registry.validate(tool_name, tool_args)
+            if error_msg:
                 logger.warning(f"Tool call validation failed: {tool_name} — {error_msg}")
                 result_data = {"error": f"Tool call rejected: {error_msg}"}
                 result_text = str(result_data)
@@ -185,9 +188,20 @@ class BaseAgent:
                 continue
 
             risk = self.tool_registry.get_risk(tool_name)
+            if tool_name == "reconfigure_plugin" and tool_args.get("dry_run") is True:
+                risk = RiskLevel.READ  # a preview changes nothing
 
             gate_level = RiskLevel[self.config.human_gate_risk_level]
-            if risk >= gate_level and not self.config.dry_run_always:
+            if self.config.dry_run_always and risk > RiskLevel.READ:
+                result_data = {
+                    "dry_run": True,
+                    "would_call": tool_name,
+                    "args": tool_args,
+                    "note": "dry_run_always is set: nothing was executed",
+                }
+                result_text = str(result_data)
+                self.audit_log.record(self.name, tool_name, tool_args, result_data, 0.0, wm.incident_id, dry_run=True)
+            elif risk >= gate_level:
                 outcome = self._request_human_gate(tool_name, tool_args, wm)
                 agent_metrics.record_gate_request(
                     "timeout" if outcome == _GATE_TIMEOUT else ("approved" if outcome else "rejected")
@@ -208,12 +222,11 @@ class BaseAgent:
                     self.audit_log.record(self.name, tool_name, tool_args, result_data, tr.duration_ms, wm.incident_id)
                     agent_metrics.record_tool_call(tool_name, self.name, tr.success, tr.duration_ms / 1000.0)
             else:
-                dry = self.config.dry_run_always and risk > RiskLevel.READ
                 tr = self.tool_registry.execute(tool_name, tool_args)
                 result_data = tr.to_dict()
                 result_text = str(result_data)
                 wm.add_tool_result(tool_name, tool_args, result_data, tr.duration_ms)
-                self.audit_log.record(self.name, tool_name, tool_args, result_data, tr.duration_ms, wm.incident_id, dry_run=dry)
+                self.audit_log.record(self.name, tool_name, tool_args, result_data, tr.duration_ms, wm.incident_id)
                 agent_metrics.record_tool_call(tool_name, self.name, tr.success, tr.duration_ms / 1000.0)
 
             results.append({

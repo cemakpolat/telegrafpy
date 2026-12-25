@@ -177,11 +177,10 @@ class CloudInput(InputPlugin, ABC):
             collection_interval: How often to collect metrics (seconds)
             max_metrics_per_request: Maximum metrics per API request
         """
-        super().__init__(**kwargs)
-
         self.cloud_provider = cloud_provider
         self.metrics_config = metrics_config
         self.collection_interval = collection_interval
+        self.interval = collection_interval  # the agent polls gather() at this rate
         self.max_metrics_per_request = max_metrics_per_request
 
         # Collection state
@@ -201,16 +200,21 @@ class CloudInput(InputPlugin, ABC):
         """Collect metrics from cloud provider"""
         pass
 
-    def collect(self) -> List[Metric]:
-        """Collect metrics (implements Input interface)"""
-        if not self.should_collect():
-            return []
+    def gather(self) -> List[Metric]:
+        """InputPlugin interface: the agent calls this every `interval` seconds"""
+        return self.collect()
 
+    def collect(self) -> List[Metric]:
+        """Collect metrics; returns [] (and logs why) when the provider is unreachable"""
         try:
             # Ensure provider is authenticated
             if not self.cloud_provider.is_authenticated():
                 if not self.cloud_provider.authenticate():
-                    logging.error("Failed to authenticate with cloud provider")
+                    self._failed_collections += 1
+                    logging.error(
+                        f"{self.__class__.__name__}: cannot authenticate with "
+                        f"{self.cloud_provider.provider_type.value} (missing or invalid credentials?); "
+                        f"no metrics collected, retrying in {self.interval}s")
                     return []
 
             # Collect cloud metrics

@@ -11,6 +11,7 @@ Phase 4 Enhancements:
 - Request logging middleware
 """
 
+import hmac
 import json
 import logging
 import threading
@@ -100,22 +101,34 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
 <script>
 const BASE = '';
 
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+let askedForKey = false;
+
+// Calls the API and returns the `data` of its {success, data, error} envelope
+async function api(path, opts = {}) {
+  const key = sessionStorage.getItem('apiKey');
+  const r = await fetch(BASE + path, {...opts, headers: {...opts.headers, ...(key ? {'X-API-Key': key} : {})}});
+  if (r.status === 401 && !askedForKey) {
+    askedForKey = true;
+    const entered = prompt('API key');
+    if (entered) { sessionStorage.setItem('apiKey', entered); return api(path, opts); }
+  }
+  const d = await r.json();
+  if (!r.ok || !d.success) throw new Error(d.error || d.detail || r.statusText);
+  return d.data;
+}
+
 async function refresh() {
   try {
-    const r = await fetch(BASE + '/api/status');
-    const d = await r.json();
+    const d = await api('/api/status');
     renderPipeline(d.pipeline || {});
     renderMemory(d.memory || {});
   } catch(e) {}
   try {
-    const r = await fetch(BASE + '/api/incidents?limit=5');
-    const d = await r.json();
-    renderIncidents(d.incidents || []);
+    renderIncidents((await api('/api/incidents?limit=5')).incidents || []);
   } catch(e) {}
   try {
-    const r = await fetch(BASE + '/api/audit?limit=8');
-    const d = await r.json();
-    renderAudit(d.entries || []);
+    renderAudit((await api('/api/audit?limit=8')).entries || []);
   } catch(e) {}
 }
 
@@ -123,7 +136,7 @@ function renderPipeline(p) {
   const el = document.getElementById('pipeline-stats');
   if (!p.throughput_per_second && p.throughput_per_second !== 0) { el.innerHTML='<div class="stat"><span>No data</span></div>'; return; }
   el.innerHTML = `
-    <div class="stat"><span>State</span><span class="val">${p.state || '?'}</span></div>
+    <div class="stat"><span>State</span><span class="val">${esc(p.state || '?')}</span></div>
     <div class="stat"><span>Throughput</span><span class="val">${(p.throughput_per_second||0).toFixed(0)}/s</span></div>
     <div class="stat"><span>Collected</span><span class="val">${(p.metrics_collected||0).toLocaleString()}</span></div>
     <div class="stat"><span>Written</span><span class="val">${(p.metrics_written||0).toLocaleString()}</span></div>
@@ -148,9 +161,9 @@ function renderIncidents(list) {
   if (!list.length) { el.innerHTML = '<div style="color:#555;font-size:12px">No open incidents</div>'; return; }
   el.innerHTML = list.map(i => `
     <div class="incident">
-      <span class="sev sev-${i.severity}">${i.severity.toUpperCase()}</span>
-      <strong>${i.plugin}</strong> — ${i.description}
-      <div style="color:#555;font-size:10px;margin-top:4px">${i.anomaly_type} · ${new Date(i.timestamp*1000).toLocaleTimeString()} · ${i.status}</div>
+      <span class="sev sev-${esc(i.severity)}">${esc(i.severity).toUpperCase()}</span>
+      <strong>${esc(i.plugin)}</strong> — ${esc(i.description)}
+      <div style="color:#555;font-size:10px;margin-top:4px">${esc(i.anomaly_type)} · ${new Date(i.timestamp*1000).toLocaleTimeString()} · ${esc(i.status)}</div>
     </div>
   `).join('');
 }
@@ -160,9 +173,9 @@ function renderAudit(list) {
   if (!list.length) { el.innerHTML = '<div style="color:#555;font-size:12px">No entries yet</div>'; return; }
   el.innerHTML = list.map(e => `
     <div class="audit-entry">
-      <span class="tool">${e.tool}</span>
-      <span style="color:#555"> by ${e.agent}</span>
-      <span style="float:right;color:#555">${e.duration_ms}ms ${e.dry_run ? '(dry)':''}</span>
+      <span class="tool">${esc(e.tool)}</span>
+      <span style="color:#555"> by ${esc(e.agent)}</span>
+      <span style="float:right;color:#555">${esc(e.duration_ms)}ms ${e.dry_run ? '(dry)':''}</span>
     </div>
   `).join('');
 }
@@ -173,14 +186,13 @@ async function sendQuery() {
   const q = input.value.trim();
   if (!q) return;
   input.value = '';
-  log.innerHTML += `<div class="human">You: ${q}</div>`;
+  log.innerHTML += `<div class="human">You: ${esc(q)}</div>`;
   log.scrollTop = log.scrollHeight;
   try {
-    const r = await fetch(BASE + '/api/query', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({question: q})});
-    const d = await r.json();
-    log.innerHTML += `<div class="agent">Agent: ${d.answer}</div>`;
+    const d = await api('/api/query', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({question: q})});
+    log.innerHTML += `<div class="agent">Agent: ${esc(d.answer)}</div>`;
   } catch(e) {
-    log.innerHTML += `<div class="agent" style="color:#dc2626">Error: ${e.message}</div>`;
+    log.innerHTML += `<div class="agent" style="color:#dc2626">Error: ${esc(e.message)}</div>`;
   }
   log.scrollTop = log.scrollHeight;
 }
@@ -363,7 +375,7 @@ def make_api_key_dep(expected_key: str) -> Callable:
     """Create a dependency that validates API key from X-API-Key header."""
 
     async def verify_api_key(x_api_key: str = Header(default="")) -> None:
-        if x_api_key != expected_key:
+        if not hmac.compare_digest(x_api_key.encode(), expected_key.encode()):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing X-API-Key header",
@@ -424,12 +436,25 @@ def create_api_app(agentic_ext) -> "FastAPI":
     )
 
     # ── API Key Dependency ─────────────────────────────────────────────────────
-    _api_key_dep = None
-    if cfg.api_key_required and cfg.api_key:
-        _api_key_dep = Depends(make_api_key_dep(cfg.api_key))
+    if cfg.api_key_required and not cfg.api_key:
+        raise ValueError("api_key_required is set but no api_key is configured "
+                         "(set api_key or TELEGRAFPY_API_KEY)")
+
+    _api_key_dep = None    # read endpoints
+    _write_dep = None      # /api/query and /api/gate, which make the agent act
+    if cfg.api_key_required:
+        _api_key_dep = _write_dep = Depends(make_api_key_dep(cfg.api_key))
         logger.info("API key authentication enabled")
-    else:
-        logger.debug("API key authentication disabled")
+    elif cfg.needs_key(cfg.api_host):
+        async def _refuse() -> None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Disabled: the API is reachable from the network without an API key. "
+                       "Set api_key_required = true and api_key.",
+            )
+        _write_dep = Depends(_refuse)
+        logger.warning("Agent API on %s has no API key: /api/query and /api/gate are disabled",
+                       cfg.api_host)
 
     # ── Dashboard ──────────────────────────────────────────────────────────────
     @app.get("/", response_class=HTMLResponse, tags=["Dashboard"])
@@ -506,7 +531,7 @@ def create_api_app(agentic_ext) -> "FastAPI":
     # ── Agent Interface ────────────────────────────────────────────────────────
     @app.post("/api/query", response_model=ApiResponse, tags=["Query"])
     async def query(
-        req: QueryRequest, api_key_dep=_api_key_dep
+        req: QueryRequest, api_key_dep=_write_dep
     ) -> ApiResponse:
         """Ask the agent a natural-language question.
 
@@ -528,7 +553,7 @@ def create_api_app(agentic_ext) -> "FastAPI":
 
     @app.post("/api/gate", response_model=ApiResponse, tags=["Gate"])
     async def gate_decision(
-        decision: GateDecision, api_key_dep=_api_key_dep
+        decision: GateDecision, api_key_dep=_write_dep
     ) -> ApiResponse:
         """Approve or reject a pending human gate request.
 
@@ -678,7 +703,11 @@ class AgentAPI:
         if not _FASTAPI_AVAILABLE:
             logger.warning("FastAPI/uvicorn not installed — REST API disabled. pip install fastapi uvicorn")
             return
-        self._app = create_api_app(self._agentic_ext)
+        try:
+            self._app = create_api_app(self._agentic_ext)
+        except ValueError as e:
+            logger.error("Agent REST API not started: %s", e)
+            return
         self._thread = threading.Thread(target=self._serve, name="AgentAPI", daemon=True)
         self._thread.start()
         logger.info("Agent REST API started: http://%s:%d", self._host, self._port)

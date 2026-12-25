@@ -38,10 +38,14 @@ class AgenticConfig:
     nl_interface_host: str = "localhost"
     nl_interface_port: int = 8765
 
+    # REST API + dashboard
+    api_host: str = "127.0.0.1"             # "0.0.0.0" to expose it; then set an API key
+    api_port: int = 8080
+
     # Security
     api_rate_limit_rps: float = 10.0
     api_rate_limit_burst: int = 30
-    api_allowed_origins: List[str] = field(default_factory=lambda: ["*"])
+    api_allowed_origins: List[str] = field(default_factory=list)  # cross-origin callers; the dashboard needs none
     api_key_required: bool = False
     api_key: Optional[str] = None
 
@@ -65,6 +69,10 @@ class AgenticConfig:
             self.oncall_pagerduty_routing_key = os.environ.get("PAGERDUTY_ROUTING_KEY", "")
         if not self.oncall_webhook_url:
             self.oncall_webhook_url = os.environ.get("ONCALL_WEBHOOK_URL", "")
+
+    def needs_key(self, host: str) -> bool:
+        """True if listening on `host` would expose agent actions without a key."""
+        return not self.api_key_required and host not in ("127.0.0.1", "localhost", "::1")
 
     @classmethod
     def from_dict(cls, d: dict) -> "AgenticConfig":

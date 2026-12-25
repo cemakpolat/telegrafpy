@@ -14,6 +14,11 @@ data:
     fast_model = "claude-haiku-4-5-20251001"
     # anthropic_api_key is injected from the Secret via env var ANTHROPIC_API_KEY
 
+    # Probes and Prometheus reach the API on the pod IP. Without an API key the
+    # /api/query and /api/gate endpoints stay disabled: set api_key_required = true
+    # and inject TELEGRAFPY_API_KEY from the Secret to approve gates over the API.
+    api_host = "0.0.0.0"
+
     human_gate_risk_level = "HIGH"
     gate_timeout_secs = 120
 
@@ -26,10 +31,11 @@ data:
     playbooks_dir = "/app/extensions/agentic/playbooks"
     audit_log_path = "/data/audit.jsonl"
 
-    [agentic.nl_interface]
-    enabled = true
-    host = "0.0.0.0"
-    port = 8765
+    # The chat WebSocket can approve gated actions, so on 0.0.0.0 it only starts
+    # once api_key_required = true and TELEGRAFPY_API_KEY are set.
+    nl_interface_enabled = true
+    nl_interface_host = "0.0.0.0"
+    nl_interface_port = 8765
 
   telegrafpy.toml: |
     [agent]

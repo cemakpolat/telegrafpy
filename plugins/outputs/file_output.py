@@ -1,6 +1,7 @@
 # plugins/outputs/file_output.py
 import json
 import os
+import re
 import logging
 import time
 import shutil
@@ -10,6 +11,20 @@ from typing import Optional, List
 from base import Metric, OutputPlugin
 
 logger = logging.getLogger(__name__)
+
+
+_SIZE_UNITS = {"": 1, "b": 1, "kb": 1024, "mb": 1024 ** 2, "gb": 1024 ** 3}
+_TIME_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+def _parse_quantity(value, units, what):
+    """Accept a number or a string such as "10MB" / "1h" (as the example configs use)."""
+    if value is None or isinstance(value, (int, float)):
+        return value
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]*)\s*", str(value))
+    if not match or match.group(2).lower() not in units:
+        raise ValueError(f"Invalid {what}: {value!r}")
+    return int(float(match.group(1)) * units[match.group(2).lower()])
 
 
 class FileOutputPlugin(OutputPlugin):
@@ -23,8 +38,10 @@ class FileOutputPlugin(OutputPlugin):
             raise ValueError("Required parameter 'file_path' or 'path' missing for FileOutputPlugin")
 
         # Handle additional file rotation parameters from config
-        self.rotation_interval = kwargs.get('rotation_interval')  # seconds
-        self.rotation_max_size = kwargs.get('rotation_max_size')  # bytes
+        self.rotation_interval = _parse_quantity(
+            kwargs.get('rotation_interval'), _TIME_UNITS, 'rotation_interval')  # seconds, or "1h"
+        self.rotation_max_size = _parse_quantity(
+            kwargs.get('rotation_max_size'), _SIZE_UNITS, 'rotation_max_size')  # bytes, or "10MB"
         self.rotation_max_archives = kwargs.get('rotation_max_archives', 3)
 
         # Field filtering parameters
@@ -54,16 +71,19 @@ class FileOutputPlugin(OutputPlugin):
                 continue
 
             # fielddrop filter (remove these fields)
+            # (on a copy: the same Metric object is handed to every output)
+            fields = metric.fields
             if self.fielddrop:
-                metric.fields = {k: v for k, v in metric.fields.items() if k not in self.fielddrop}
+                fields = {k: v for k, v in fields.items() if k not in self.fielddrop}
 
             # fieldpass filter (keep only these fields)
             if self.fieldpass:
-                metric.fields = {k: v for k, v in metric.fields.items() if k in self.fieldpass}
+                fields = {k: v for k, v in fields.items() if k in self.fieldpass}
 
             # Skip metrics with no fields after filtering
-            if metric.fields:
-                filtered.append(metric)
+            if fields:
+                filtered.append(metric if fields is metric.fields
+                                else Metric(metric.name, metric.tags, fields, metric.timestamp))
 
         return filtered
 
@@ -173,7 +193,7 @@ class FileOutputPlugin(OutputPlugin):
             # Write metrics to the file
             with open(self.file_path, "a") as f:
                 for metric in metrics_json:
-                    f.write(json.dumps(metric) + "\n")
+                    f.write(json.dumps(metric, default=str) + "\n")
 
             logger.debug(f"Successfully wrote {len(filtered_metrics)} metrics to {self.file_path}")
 

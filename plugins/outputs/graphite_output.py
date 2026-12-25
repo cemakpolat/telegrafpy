@@ -1,4 +1,5 @@
 # plugins/outputs/graphite_output.py
+import re
 import socket
 import logging
 import time
@@ -27,7 +28,12 @@ class GraphiteOutputPlugin(OutputPlugin):
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
         self.sock = None
-        self._connect()
+        try:
+            self._connect()
+        except Exception:
+            # Already logged. Graphite being down at startup must not disable the
+            # output for good: write() reconnects.
+            pass
 
     def _connect(self):
         """Establish connection to Graphite server"""
@@ -68,16 +74,19 @@ class GraphiteOutputPlugin(OutputPlugin):
                 continue
 
             # fielddrop filter (remove these fields)
+            # (on a copy: the same Metric object is handed to every output)
+            fields = metric.fields
             if self.fielddrop:
-                metric.fields = {k: v for k, v in metric.fields.items() if k not in self.fielddrop}
+                fields = {k: v for k, v in fields.items() if k not in self.fielddrop}
 
             # fieldpass filter (keep only these fields)
             if self.fieldpass:
-                metric.fields = {k: v for k, v in metric.fields.items() if k in self.fieldpass}
+                fields = {k: v for k, v in fields.items() if k in self.fieldpass}
 
             # Skip metrics with no fields after filtering
-            if metric.fields:
-                filtered.append(metric)
+            if fields:
+                filtered.append(metric if fields is metric.fields
+                                else Metric(metric.name, metric.tags, fields, metric.timestamp))
 
         return filtered
 
@@ -137,13 +146,17 @@ class GraphiteOutputPlugin(OutputPlugin):
                     # Skip non-numeric values
                     if not isinstance(field_value, (int, float)):
                         continue
+                    if isinstance(field_value, bool):
+                        field_value = int(field_value)  # "True" is not a Graphite value
 
                     field_name_sanitized = self._sanitize_metric_name(field_name)
                     full_metric_name = f"{metric_name}.{field_name_sanitized}"
 
                     # Add tags to metric name if present
                     if hasattr(metric, 'tags') and metric.tags:
-                        tag_str = ';'.join([f"{k}={v}" for k, v in metric.tags.items()])
+                        # whitespace or ';' inside a tag would break the line protocol
+                        tag_str = ';'.join(
+                            re.sub(r'[\s;]+', '_', f"{k}={v}") for k, v in metric.tags.items())
                         full_metric_name = f"{full_metric_name};{tag_str}"
 
                     message = f"{full_metric_name} {field_value} {timestamp}\n"

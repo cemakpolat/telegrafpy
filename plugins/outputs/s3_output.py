@@ -1,5 +1,6 @@
 # plugins/outputs/s3_output.py
 import boto3
+import gzip
 import json
 import logging
 import uuid
@@ -18,7 +19,21 @@ class S3OutputPlugin(OutputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 path_prefix: str = "metrics/",
+                 compression: Optional[str] = None,
+                 file_format: str = "jsonl",
+                 access_key: Optional[str] = None,
+                 secret_key: Optional[str] = None):
+        if compression not in (None, "", "none", "gzip"):
+            raise ValueError(f"s3 compression must be 'gzip' or 'none', got {compression!r}")
+        if file_format not in ("jsonl", "json"):
+            raise ValueError(f"s3 file_format must be 'jsonl' or 'json', got {file_format!r}")
+        if bool(access_key) != bool(secret_key):
+            raise ValueError("s3 access_key and secret_key must be given together")
+        self.path_prefix = path_prefix
+        self.gzip = compression == "gzip"
+        self.file_format = file_format
         self.bucket = bucket
         self.region = region
         self.batch_size = batch_size
@@ -29,7 +44,9 @@ class S3OutputPlugin(OutputPlugin):
         self.fieldpass = fieldpass
 
         try:
-            self.client = boto3.client("s3", region_name=region)
+            credentials = {"aws_access_key_id": access_key,
+                           "aws_secret_access_key": secret_key} if access_key else {}
+            self.client = boto3.client("s3", region_name=region, **credentials)
             # Validate bucket exists
             self.client.head_bucket(Bucket=bucket)
             logger.info(f"S3OutputPlugin initialized for bucket: {bucket}")
@@ -88,20 +105,34 @@ class S3OutputPlugin(OutputPlugin):
         if not metrics:
             return
 
-        timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        now = datetime.utcnow()
+        timestamp = now.strftime("%Y%m%d_%H%M%S")
         batch_id = str(uuid.uuid4())[:8]
-        key = f"metrics/{timestamp}_{batch_id}.jsonl"
+        # path_prefix may use Telegraf-style date placeholders, e.g. year={{.Year}}/
+        prefix = self.path_prefix
+        for placeholder, fmt in (("Year", "%Y"), ("Month", "%m"), ("Day", "%d"), ("Hour", "%H")):
+            prefix = prefix.replace("{{." + placeholder + "}}", now.strftime(fmt))
+        key = f"{prefix}{timestamp}_{batch_id}.{self.file_format}"
 
-        # Create JSONL format (one JSON object per line)
-        body = "\n".join([self._serialize_metric(m) for m in metrics])
+        lines = [self._serialize_metric(m) for m in metrics]
+        if self.file_format == "json":  # one JSON array per object
+            body = ("[" + ",".join(lines) + "]").encode('utf-8')
+            extra = {"ContentType": "application/json"}
+        else:  # jsonl: one JSON object per line
+            body = "\n".join(lines).encode('utf-8')
+            extra = {"ContentType": "application/jsonlines"}
+        if self.gzip:
+            body = gzip.compress(body)
+            key += ".gz"
+            extra["ContentEncoding"] = "gzip"
 
         for attempt in range(self.max_retries):
             try:
                 self.client.put_object(
                     Bucket=self.bucket,
                     Key=key,
-                    Body=body.encode('utf-8'),
-                    ContentType='application/jsonlines'
+                    Body=body,
+                    **extra
                 )
                 logger.info(f"Uploaded {len(metrics)} metrics to s3://{self.bucket}/{key}")
                 return

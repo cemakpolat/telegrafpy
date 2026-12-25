@@ -1,5 +1,6 @@
 # plugins/inputs/network_input.py
 import socket
+from fnmatch import fnmatch
 import psutil
 from typing import Optional, List
 from base import Metric, InputPlugin
@@ -9,21 +10,29 @@ class NetworkInputPlugin(InputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 interfaces: Optional[List[str]] = None):
+        self.interfaces = interfaces  # names or globs; unset = one aggregate metric
         self.namespace = namespace
         self.namedrop = namedrop
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
 
     def gather(self) -> list[Metric]:
-        # Collect network I/O metrics
-        net_io = psutil.net_io_counters()
+        host = socket.gethostname()
+        if self.interfaces:
+            counters = {
+                (("host", host), ("interface", nic)): io
+                for nic, io in psutil.net_io_counters(pernic=True).items()
+                if any(fnmatch(nic, pattern) for pattern in self.interfaces)
+            }
+        else:
+            counters = {(("host", host),): psutil.net_io_counters()}
 
-        # Create metrics
-        metrics = [
+        return [
             Metric(
                 name="network",
-                tags={"host": socket.gethostname()},
+                tags=dict(tags),
                 fields={
                     "bytes_sent": net_io.bytes_sent,
                     "bytes_recv": net_io.bytes_recv,
@@ -35,5 +44,5 @@ class NetworkInputPlugin(InputPlugin):
                     "dropout": net_io.dropout,
                 },
             )
+            for tags, net_io in counters.items()
         ]
-        return metrics

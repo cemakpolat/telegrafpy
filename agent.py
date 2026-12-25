@@ -13,6 +13,7 @@ import signal
 import sys
 import time
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 
@@ -200,6 +201,7 @@ class TelegrafPyV2:
         self.plugin_manager = PluginManager(enable_health_checks=False)
         registry = self.plugin_manager.registry
         registry.discover_plugins()
+        self._initialize_extensions()  # imports extension classes only
 
         for section, get_class, found in (
             ("inputs", registry.get_input_class, self.input_plugins),
@@ -207,16 +209,16 @@ class TelegrafPyV2:
             ("aggregators", registry.get_aggregator_class, self.aggregator_plugins),
             ("outputs", registry.get_output_class, self.output_plugins),
         ):
-            for plugin_type, plugin_config in self.config.get(section, {}).items():
+            for label, _, plugin_type, plugin_config in self._plugin_specs(section):
                 plugin_class = get_class(plugin_type)
                 if not plugin_class:
-                    errors.append(f"[{section}.{plugin_type}] unknown plugin type")
+                    errors.append(f"[{label}] unknown plugin type")
                     continue
                 try:
                     self.plugin_manager.bind_config(plugin_class, plugin_config)
                     found.append(plugin_class)  # counted in the summary only
                 except Exception as e:
-                    errors.append(f"[{section}.{plugin_type}] {e}")
+                    errors.append(f"[{label}] {e}")
 
         # Validate agentic config if enabled
         agentic_cfg = self.config.get('agentic', {})
@@ -276,9 +278,6 @@ class TelegrafPyV2:
             # Initialize Phase 2 extensions (optional)
             self._initialize_extensions()
 
-            # Initialize Phase 3 agentic extension (optional)
-            self._initialize_agentic()
-
             # Initialize plugins
             self._initialize_input_plugins()
             self._initialize_processor_plugins()
@@ -294,6 +293,9 @@ class TelegrafPyV2:
                 enable_circuit_breaker=output_config.get('circuit_breaker', True),
                 retry_attempts=output_config.get('retry_attempts', 3)
             )
+
+            # Agentic extension (optional); last, because it is handed the components above
+            self._initialize_agentic()
 
             logging.info("All components initialized successfully")
             return True
@@ -343,14 +345,49 @@ class TelegrafPyV2:
 
         setattr(plugin, method, wrapped)
 
+    def _plugin_specs(self, section: str):
+        """(config label, plugin name, plugin type, config) for every [<section>.*]
+        plugin ([[<section>.x]] gives one per table), then for every [extensions.<ext>.<section>.*] plugin of a loaded
+        extension. Extension classes are registered as "<ext>.<key>" so they are
+        created, filtered and health-checked exactly like built-in plugins."""
+        kind = section[:-1]
+        specs = []
+        taken = set()
+
+        def add(label, base_name, plugin_type, tables):
+            """One spec per table. Instances are named <base>_<alias>, else <base>,
+            <base>_2, <base>_3, ... in config order."""
+            many = isinstance(tables, list)
+            for i, table in enumerate(tables if many else [tables], 1):
+                table = dict(table)
+                alias = table.pop("alias", None)
+                name = f"{base_name}_{alias}" if alias else base_name
+                if name in taken:
+                    if alias:
+                        logging.warning(f"[{label}] alias '{alias}' is used twice, adding a number")
+                    n = 2
+                    while f"{name}_{n}" in taken:
+                        n += 1
+                    name = f"{name}_{n}"
+                taken.add(name)
+                specs.append((f"{label} #{i}" if many else label, name, plugin_type, table))
+
+        for plugin_type, tables in self.config.get(section, {}).items():
+            add(f"{section}.{plugin_type}", f"{kind}_{plugin_type}", plugin_type, tables)
+        if self.extension_manager and section in ("inputs", "processors"):
+            register = getattr(self.plugin_manager.registry, f"register_{kind}")
+            for ext, key, plugin_class, plugin_config in self.extension_manager.plugin_specs(section):
+                plugin_type = f"{ext}.{key}"
+                if plugin_class:
+                    register(plugin_type, plugin_class)
+                add(f"extensions.{ext}.{section}.{key}", f"{kind}_{ext}_{key}",
+                    plugin_type, plugin_config)
+        return specs
+
     def _initialize_input_plugins(self):
-        """Initialize input plugins from configuration"""
-        inputs_config = self.config.get('inputs', {})
-
-        for plugin_type, plugin_config in inputs_config.items():
+        """Initialize input plugins from configuration (core and extensions)"""
+        for _, plugin_name, plugin_type, plugin_config in self._plugin_specs('inputs'):
             try:
-                plugin_name = f"input_{plugin_type}"
-
                 # Create plugin using plugin manager
                 plugin = self.plugin_manager.create_input_plugin(
                     plugin_type, plugin_name, plugin_config
@@ -359,21 +396,17 @@ class TelegrafPyV2:
                 if plugin:
                     self._apply_common_config(plugin, plugin_config, "gather")
                     self.input_plugins.append(plugin)
-                    logging.info(f"Initialized input plugin: {plugin_type}")
+                    logging.info(f"Initialized input plugin: {plugin_name}")
                 else:
-                    logging.error(f"Failed to create input plugin: {plugin_type}")
+                    logging.error(f"Failed to create input plugin: {plugin_name}")
 
             except Exception as e:
-                logging.error(f"Error initializing input plugin {plugin_type}: {e}")
+                logging.error(f"Error initializing input plugin {plugin_name}: {e}")
 
     def _initialize_processor_plugins(self):
-        """Initialize processor plugins from configuration"""
-        processors_config = self.config.get('processors', {})
-
-        for plugin_type, plugin_config in processors_config.items():
+        """Initialize processor plugins from configuration (core and extensions)"""
+        for _, plugin_name, plugin_type, plugin_config in self._plugin_specs('processors'):
             try:
-                plugin_name = f"processor_{plugin_type}"
-
                 # Create plugin using plugin manager
                 plugin = self.plugin_manager.create_processor_plugin(
                     plugin_type, plugin_name, plugin_config
@@ -382,63 +415,17 @@ class TelegrafPyV2:
                 if plugin:
                     self._apply_common_config(plugin, plugin_config, "process")
                     self.processor_plugins.append(plugin)
-                    logging.info(f"Initialized processor plugin: {plugin_type}")
+                    logging.info(f"Initialized processor plugin: {plugin_name}")
                 else:
-                    logging.error(f"Failed to create processor plugin: {plugin_type}")
+                    logging.error(f"Failed to create processor plugin: {plugin_name}")
 
             except Exception as e:
-                logging.error(f"Error initializing processor plugin {plugin_type}: {e}")
-
-        # Phase 2 - Try to load extension processors
-        self._initialize_extension_processors()
-
-    def _initialize_extension_processors(self):
-        """Initialize extension processors (Phase 2, optional)"""
-        if not self.extension_manager:
-            return
-
-        try:
-            # Get extension processor configurations
-            extensions_config = self.config.get('extensions', {})
-
-            # Check for ML processors
-            ml_config = extensions_config.get('ml', {})
-            if ml_config and self.extension_manager.is_extension_enabled('ml'):
-                self._initialize_ml_processors(ml_config)
-
-        except Exception as e:
-            logging.error(f"Error initializing extension processors: {e}")
-
-    def _initialize_ml_processors(self, ml_config: Dict[str, Any]):
-        """Initialize ML processors from configuration"""
-        processors_config = ml_config.get('processors', {})
-
-        for processor_type, processor_config in processors_config.items():
-            try:
-                processor_name = f"ml_{processor_type}"
-
-                # Create extension processor
-                processor = self.extension_manager.create_extension_processor(
-                    processor_type, processor_name, processor_config
-                )
-
-                if processor:
-                    self.processor_plugins.append(processor)
-                    logging.info(f"Initialized ML processor: {processor_type}")
-                else:
-                    logging.error(f"Failed to create ML processor: {processor_type}")
-
-            except Exception as e:
-                logging.error(f"Error initializing ML processor {processor_type}: {e}")
+                logging.error(f"Error initializing processor plugin {plugin_name}: {e}")
 
     def _initialize_aggregator_plugins(self):
         """Initialize aggregator plugins from configuration"""
-        aggregators_config = self.config.get('aggregators', {})
-
-        for plugin_type, plugin_config in aggregators_config.items():
+        for _, plugin_name, plugin_type, plugin_config in self._plugin_specs('aggregators'):
             try:
-                plugin_name = f"aggregator_{plugin_type}"
-
                 # Create plugin using plugin manager
                 plugin = self.plugin_manager.create_aggregator_plugin(
                     plugin_type, plugin_name, plugin_config
@@ -447,21 +434,17 @@ class TelegrafPyV2:
                 if plugin:
                     self._apply_common_config(plugin, plugin_config, "process_metrics")
                     self.aggregator_plugins.append(plugin)
-                    logging.info(f"Initialized aggregator plugin: {plugin_type}")
+                    logging.info(f"Initialized aggregator plugin: {plugin_name}")
                 else:
-                    logging.error(f"Failed to create aggregator plugin: {plugin_type}")
+                    logging.error(f"Failed to create aggregator plugin: {plugin_name}")
 
             except Exception as e:
-                logging.error(f"Error initializing aggregator plugin {plugin_type}: {e}")
+                logging.error(f"Error initializing aggregator plugin {plugin_name}: {e}")
 
     def _initialize_output_plugins(self):
         """Initialize output plugins from configuration"""
-        outputs_config = self.config.get('outputs', {})
-
-        for plugin_type, plugin_config in outputs_config.items():
+        for _, plugin_name, plugin_type, plugin_config in self._plugin_specs('outputs'):
             try:
-                plugin_name = f"output_{plugin_type}"
-
                 # Create plugin using plugin manager
                 plugin = self.plugin_manager.create_output_plugin(
                     plugin_type, plugin_name, plugin_config
@@ -469,13 +452,14 @@ class TelegrafPyV2:
 
                 if plugin:
                     self._apply_common_config(plugin, plugin_config, "write")
+                    plugin.name = plugin_name  # keys its stats and circuit breaker
                     self.output_plugins.append(plugin)
-                    logging.info(f"Initialized output plugin: {plugin_type}")
+                    logging.info(f"Initialized output plugin: {plugin_name}")
                 else:
-                    logging.error(f"Failed to create output plugin: {plugin_type}")
+                    logging.error(f"Failed to create output plugin: {plugin_name}")
 
             except Exception as e:
-                logging.error(f"Error initializing output plugin {plugin_type}: {e}")
+                logging.error(f"Error initializing output plugin {plugin_name}: {e}")
 
     async def start(self):
         """Start the TelegrafPy agent"""
@@ -491,8 +475,17 @@ class TelegrafPyV2:
         self.running = True
         self.internal_metrics["start_time"] = time.time()
 
+        # Extension services that run next to the pipeline (web API)
+        if self.extension_manager:
+            self.extension_manager.start_services(self)
+
         # Start metric buffer with processing callback
         self.metric_buffer.start(self._process_metrics_batch)
+
+        # One thread per input: a slow or blocked gather() can only hold up itself,
+        # never another input or the shared default executor.
+        self._input_executor = ThreadPoolExecutor(
+            max_workers=max(1, len(self.input_plugins)), thread_name_prefix="input")
 
         # Start input plugins
         input_tasks = []
@@ -547,9 +540,9 @@ class TelegrafPyV2:
 
         while self.running:
             try:
-                # Run in thread pool to avoid blocking
+                # Run in the inputs' thread pool to avoid blocking the event loop
                 loop = asyncio.get_event_loop()
-                metrics = await loop.run_in_executor(None, plugin.gather)
+                metrics = await loop.run_in_executor(self._input_executor, plugin.gather)
                 await self._handle_input_metrics(metrics)
 
                 await asyncio.sleep(interval)
@@ -565,13 +558,18 @@ class TelegrafPyV2:
         if not metrics:
             return
 
-        # Add to buffer
-        for metric in metrics:
-            success = self.metric_buffer.put(metric)
-            if success:
-                self.internal_metrics["total_metrics_received"] += 1
-            else:
-                self.internal_metrics["errors"] += 1
+        def put_all():
+            return sum(1 for metric in metrics if self.metric_buffer.put(metric))
+
+        # With the "block" policy put() waits for space, which must not happen on
+        # the event loop (it would stall every other input and all outputs).
+        if self.metric_buffer.backpressure_policy is BackpressurePolicy.BLOCK:
+            accepted = await asyncio.to_thread(put_all)
+        else:
+            accepted = put_all()
+
+        self.internal_metrics["total_metrics_received"] += accepted
+        self.internal_metrics["errors"] += len(metrics) - accepted
 
 
     # def _process_metrics_batch(self, metrics: List[Metric]):
@@ -605,9 +603,14 @@ class TelegrafPyV2:
             # and the output of one processor becomes the input of the next.
             current_metrics_in_pipeline = metrics
             for processor in self.processor_plugins:
-                current_metrics_in_pipeline = processor.process(current_metrics_in_pipeline)
                 # A processor might filter, add, or modify metrics,
-                # so the list length might change.
+                # so the list length might change. One that raises is skipped for
+                # this batch: its failure must not cost the other plugins their data.
+                try:
+                    current_metrics_in_pipeline = processor.process(current_metrics_in_pipeline) or []
+                except Exception as e:
+                    logging.error(f"Processor {processor.__class__.__name__} failed, skipped for this batch: {e}")
+                    self.internal_metrics["errors"] += 1
 
             # 2. Apply Aggregator Plugins
             # Aggregators often buffer metrics internally and only produce aggregated
@@ -615,14 +618,29 @@ class TelegrafPyV2:
             # They also have a 'drop_original' flag.
             metrics_for_output_manager = []
             if self.aggregator_plugins:
+                original_ids = {id(m) for m in current_metrics_in_pipeline}
+                dropped = set()
                 for aggregator in self.aggregator_plugins:
                     # The aggregator's process_metrics method handles its internal buffering,
                     # checks if an aggregation window is complete, performs aggregation,
                     # and returns a list containing newly aggregated metrics and/or
                     # original metrics (if drop_original is False for that aggregator).
-                    aggregated_and_original_metrics = aggregator.process_metrics(current_metrics_in_pipeline)
-                    if aggregated_and_original_metrics:
-                        metrics_for_output_manager.extend(aggregated_and_original_metrics)
+                    try:
+                        aggregated_and_original_metrics = aggregator.process_metrics(current_metrics_in_pipeline)
+                    except Exception as e:
+                        logging.error(f"Aggregator {aggregator.__class__.__name__} failed on this batch: {e}")
+                        self.internal_metrics["errors"] += 1
+                        # It aggregated nothing, so it has no claim to drop the raw metrics
+                        aggregated_and_original_metrics = current_metrics_in_pipeline
+                    returned = {id(m) for m in aggregated_and_original_metrics or []}
+                    dropped |= original_ids - returned
+                    metrics_for_output_manager.extend(
+                        m for m in aggregated_and_original_metrics or [] if id(m) not in original_ids)
+                # An aggregator returns the originals it does not drop. As in Telegraf, one
+                # drop_original aggregator matching a metric is enough to drop it; every
+                # other original is emitted once, however many aggregators are configured.
+                metrics_for_output_manager.extend(
+                    m for m in current_metrics_in_pipeline if id(m) not in dropped)
             else:
                 # If no aggregators are configured, the metrics that passed through
                 # processors are directly sent to the output manager.
@@ -778,16 +796,27 @@ class TelegrafPyV2:
 
         # Stop components in reverse order
         if self.metric_buffer:
-            self.metric_buffer.stop(timeout=30.0)
+            # Off the event loop: stop() joins the flush thread, and the loop has to
+            # stay free to run the output writes that the final flush schedules.
+            await asyncio.to_thread(self.metric_buffer.stop, 30.0)
+
+        if getattr(self, "_input_executor", None):
+            self._input_executor.shutdown(wait=False, cancel_futures=True)
 
         if self.output_manager:
-            # Emit the aggregators' last partial window, then wait for in-flight writes
+            # Emit the last partial window of aggregators (and of windowed processors),
+            # then wait for in-flight writes
+            # ponytail: a processor's flushed metrics go straight to the outputs, not
+            # through later processors/aggregators; route them if that ever matters.
             final = []
-            for aggregator in self.aggregator_plugins:
+            for plugin in self.processor_plugins + self.aggregator_plugins:
+                flush = getattr(plugin, "flush", None)
+                if not flush:
+                    continue
                 try:
-                    final.extend(aggregator.flush() or [])
+                    final.extend(flush() or [])
                 except Exception as e:
-                    logging.error(f"Error flushing aggregator {aggregator.__class__.__name__}: {e}")
+                    logging.error(f"Error flushing {plugin.__class__.__name__}: {e}")
             if final:
                 await self._send_metrics_to_outputs(final)
             if self._pending_sends:

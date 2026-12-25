@@ -2,6 +2,7 @@
 from prometheus_client import start_http_server, Gauge, Counter, Summary, Histogram, CollectorRegistry
 import logging
 import re
+import time
 from typing import Optional, List, Dict
 from base import Metric, OutputPlugin
 
@@ -14,7 +15,12 @@ class PrometheusOutputPlugin(OutputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 path: Optional[str] = None,
+                 expiration_interval=None):
+        self.path = path
+        self.expiration_interval = self._parse_seconds(expiration_interval)
+        self._last_seen: Dict[tuple, float] = {}  # (metric_name, field_name, label values) -> monotonic time
         self.port = port
         self.listen_address = listen_address
         self.namespace = namespace
@@ -27,11 +33,55 @@ class PrometheusOutputPlugin(OutputPlugin):
         self.metrics: Dict[str, Dict] = {}  # {metric_name: {field_name: prometheus_metric}}
 
         try:
-            start_http_server(self.port, addr=self.listen_address, registry=self.registry)
+            self.httpd, _ = start_http_server(self.port, addr=self.listen_address, registry=self.registry)
+            if self.path:
+                self.httpd.set_app(self._only_path(self.httpd.get_app(), self.path))
             logger.info(f"Prometheus HTTP server started on {self.listen_address}:{self.port}")
         except Exception as e:
             logger.error(f"Failed to start Prometheus HTTP server: {e}")
             raise
+
+    @staticmethod
+    def _parse_seconds(value) -> float:
+        """Seconds as a number, or a string like "60s", "5m", "1h". None/0 disables."""
+        if not value:
+            return 0.0
+        if isinstance(value, (int, float)):
+            return float(value)
+        m = re.fullmatch(r'\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)?\s*', str(value))
+        if not m:
+            raise ValueError(f"prometheus expiration_interval: cannot parse {value!r}")
+        return float(m.group(1)) * {'ms': 0.001, 's': 1, 'm': 60, 'h': 3600, 'd': 86400}[m.group(2) or 's']
+
+    @staticmethod
+    def _only_path(app, path: str):
+        """Serve metrics on `path` only; prometheus_client alone answers on every path."""
+        def wrapper(environ, start_response):
+            if environ.get('PATH_INFO', '/').rstrip('/') != path.rstrip('/'):
+                start_response('404 Not Found', [('Content-Type', 'text/plain')])
+                return [b'Not Found\n']
+            return app(environ, start_response)
+        return wrapper
+
+    def _expire(self):
+        """Drop series not updated within expiration_interval."""
+        # ponytail: runs on write(), so stale series linger while the agent writes nothing at all;
+        # move to a scrape-time collector (with a lock) if that matters.
+        cutoff = time.monotonic() - self.expiration_interval
+        for key in [k for k, seen in self._last_seen.items() if seen < cutoff]:
+            metric_name, field_name, label_values = key
+            del self._last_seen[key]
+            prom_metric = self.metrics.get(metric_name, {}).get(field_name)
+            if prom_metric is None:
+                continue
+            try:
+                if label_values:
+                    prom_metric.remove(*label_values)
+                else:  # unlabelled metric has a single series: drop the metric itself
+                    self.registry.unregister(prom_metric)
+                    del self.metrics[metric_name][field_name]
+            except Exception as e:
+                logger.debug(f"Could not expire {metric_name}.{field_name}: {e}")
 
     def _sanitize_name(self, name: str) -> str:
         """Sanitize metric name for Prometheus (alphanumeric and underscores only)"""
@@ -122,6 +172,9 @@ class PrometheusOutputPlugin(OutputPlugin):
     def write(self, metrics: list[Metric]):
         """Write metrics to Prometheus"""
         try:
+            if self.expiration_interval:
+                self._expire()
+
             # Apply filters
             filtered_metrics = self._apply_filters(metrics)
 
@@ -135,10 +188,10 @@ class PrometheusOutputPlugin(OutputPlugin):
                     tag_keys = sorted(tags.keys()) if tags else []
 
                     # Determine metric type (check if metric name suggests a type)
+                    # Names containing "count"/"total" are exported as gauges: we receive
+                    # absolute values, and a prometheus Counter can only inc(), never set().
                     metric_type = 'gauge'
-                    if 'count' in metric.name.lower() or 'total' in metric.name.lower():
-                        metric_type = 'counter'
-                    elif 'histogram' in metric.name.lower():
+                    if 'histogram' in metric.name.lower():
                         metric_type = 'histogram'
                     elif 'summary' in metric.name.lower():
                         metric_type = 'summary'
@@ -184,6 +237,10 @@ class PrometheusOutputPlugin(OutputPlugin):
                                 else:  # gauge
                                     prom_metric.set(field_value)
 
+                            if self.expiration_interval:
+                                self._last_seen[(metric.name, field_name,
+                                                 tuple(str(tags[k]) for k in tag_keys))] = time.monotonic()
+
                         except Exception as e:
                             logger.error(f"Failed to set Prometheus metric value for {metric.name}.{field_name}: {e}")
 
@@ -195,4 +252,6 @@ class PrometheusOutputPlugin(OutputPlugin):
 
     def close(self):
         """Cleanup Prometheus resources"""
-        logger.info("Prometheus output plugin closed (HTTP server will continue running)")
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        logger.info("Prometheus output plugin closed")

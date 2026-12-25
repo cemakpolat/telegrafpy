@@ -17,7 +17,11 @@ class DockerInputPlugin(InputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 container_names: Optional[List[str]] = None,
+                 timeout: int = 60):
+        self.container_names = container_names or []  # exact names; empty = all
+        self.timeout = timeout  # seconds per Docker API call (docker SDK default is 60)
         self.gather_services = gather_services
         self.container_name_include = container_name_include or []
         self.container_name_exclude = container_name_exclude or []
@@ -29,9 +33,9 @@ class DockerInputPlugin(InputPlugin):
 
         try:
             if endpoint:
-                self.client = docker.DockerClient(base_url=endpoint)
+                self.client = docker.DockerClient(base_url=endpoint, timeout=timeout)
             else:
-                self.client = docker.from_env()
+                self.client = docker.from_env(timeout=timeout)
 
             # Test connection
             self.client.ping()
@@ -46,6 +50,9 @@ class DockerInputPlugin(InputPlugin):
     def _should_include_container(self, container) -> bool:
         """Check if container should be included based on filters"""
         name = container.name
+
+        if self.container_names and name not in self.container_names:
+            return False
 
         # Check name include filter
         if self.container_name_include:

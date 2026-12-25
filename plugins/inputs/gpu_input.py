@@ -84,7 +84,7 @@ class GPUInput(InputPlugin):
 
         try:
             # Query format: gpu_index, gpu_name, temperature, power draw, memory used/total, utilization
-            query_format = "index,name,temperature.gpu,power.draw,memory.used,memory.total,utilization.gpu,compute_apps"
+            query_format = "index,name,temperature.gpu,power.draw,memory.used,memory.total,utilization.gpu"
             cmd = ["nvidia-smi", "--query-gpu=" + query_format, "--format=csv,nounits,noheader"]
 
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
@@ -99,7 +99,7 @@ class GPUInput(InputPlugin):
 
                 try:
                     parts = [p.strip() for p in line.split(',')]
-                    if len(parts) < 8:
+                    if len(parts) < 7:
                         continue
 
                     gpu_index = parts[0]
@@ -115,7 +115,7 @@ class GPUInput(InputPlugin):
                     mem_used = self._parse_float(parts[4])
                     mem_total = self._parse_float(parts[5])
                     util = self._parse_float(parts[6])
-                    compute_apps = self._parse_int(parts[7]) if len(parts) > 7 else 0
+                    compute_apps = self._parse_int(parts[7]) if len(parts) > 7 else None
 
                     fields = {}
                     if temp is not None:

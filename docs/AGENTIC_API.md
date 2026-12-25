@@ -360,6 +360,11 @@ scrape_configs:
 
 Connect to `ws://localhost:8765` for a bidirectional natural-language channel.
 
+With `api_key_required = true`, send the key as an `X-API-Key` header
+(`wscat -H "X-API-Key: <key>" -c ws://localhost:8765`).  Web pages may connect
+only from origins in `api_allowed_origins`.  On a non-loopback
+`nl_interface_host` the server does not start without an API key.
+
 ### Client → Server messages
 
 All messages are JSON objects with a `type` field.
@@ -488,12 +493,16 @@ human_gate_risk_level = "HIGH"   # gate only HIGH-risk tools (default)
 |-------|-------|--------------|---------|
 | `READ` | 0 | Never | `get_pipeline_status`, `get_throughput_trend`, `list_plugins` |
 | `LOW` | 1 | If gate ≤ LOW | `get_metric_history`, `get_error_analysis` |
-| `MED` | 2 | If gate ≤ MED | `reconfigure_plugin`, `pause_plugin`, `silence_alert` |
-| `HIGH` | 3 | Always (default) | `disable_output`, `rollback_config`, `restart_plugin` |
+| `MED` | 2 | If gate ≤ MED | `pause_plugin`, `silence_alert` |
+| `HIGH` | 3 | Always (default) | `disable_output`, `rollback_config`, `reconfigure_plugin` |
 
-All tools with `dry_run=True` in their arguments execute in simulation mode
-regardless of risk level.  Set `dry_run_always = true` in config to force
-dry-run for all non-READ tools.
+`reconfigure_plugin` with `dry_run=true` only previews the change and is never
+gated.  Set `dry_run_always = true` in config and no non-READ tool is executed:
+the call is written to the audit log and reported back to the agent instead.
+
+The API listens on `api_host`:`api_port` (default `127.0.0.1:8080`).  When
+`api_host` is not a loopback address and no API key is required, `/api/query`
+and `/api/gate` answer 403.
 
 ---
 

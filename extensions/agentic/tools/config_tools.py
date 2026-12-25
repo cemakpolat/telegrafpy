@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import time
 from typing import Any, Dict, List, Optional
@@ -21,6 +22,7 @@ def build_config_tools(config_path: Optional[str] = None, backup_dir: str = "./d
             return {"success": False, "error": "No config file path configured"}
         os.makedirs(backup_dir, exist_ok=True)
         ts = int(time.time())
+        label = re.sub(r"[^A-Za-z0-9_-]", "", label)  # it becomes part of a filename
         suffix = f"_{label}" if label else ""
         dest = os.path.join(backup_dir, f"config_{ts}{suffix}.toml")
         shutil.copy2(config_path, dest)
@@ -40,6 +42,8 @@ def build_config_tools(config_path: Optional[str] = None, backup_dir: str = "./d
         """Restore a config backup. Requires a subsequent reload to take effect."""
         if not config_path:
             return {"success": False, "error": "No config file path configured"}
+        if os.path.basename(backup_filename) != backup_filename:
+            return {"success": False, "error": "backup_filename must be a file name from list_config_backups"}
         src = os.path.join(backup_dir, backup_filename)
         if not os.path.exists(src):
             return {"success": False, "error": f"Backup not found: {backup_filename}"}

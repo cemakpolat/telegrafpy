@@ -66,7 +66,7 @@ class KubernetesInput(InputPlugin):
             fielddrop: Optional field drop filter
             fieldpass: Optional field pass filter
         """
-        super().__init__(interval)
+        self.interval = interval
 
         self.kubeconfig_path = kubeconfig_path
         self.namespace = k8s_namespace  # Kubernetes namespace

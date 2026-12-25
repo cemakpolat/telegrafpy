@@ -7,6 +7,7 @@ import ssl
 import socket
 import logging
 import time
+import calendar
 import datetime
 from typing import List, Dict, Any, Optional, Tuple
 from urllib.parse import urlparse
@@ -61,7 +62,8 @@ class X509CertInput(InputPlugin):
             fielddrop: Optional field drop filter
             fieldpass: Optional field pass filter
         """
-        super().__init__(interval)
+        # InputPlugin has no __init__ of its own; the agent reads .interval
+        self.interval = interval
 
         self.sources = sources or []
         self.timeout = timeout
@@ -115,15 +117,22 @@ class X509CertInput(InputPlugin):
                     cert = ssock.getpeercert()
                     cert_der = ssock.getpeercert(binary_form=True)
 
-                    return {
+                    info = {
                         'source': url,
                         'hostname': hostname,
                         'port': port,
-                        'cert_dict': cert,
                         'cert_der': cert_der,
                         'cipher': ssock.cipher(),
                         'protocol': ssock.version()
                     }
+                    if cert:
+                        info['cert_dict'] = cert
+                    else:
+                        # Without chain verification Python returns no parsed
+                        # certificate, only the raw DER bytes
+                        from cryptography import x509
+                        info['cert_obj'] = x509.load_der_x509_certificate(cert_der)
+                    return info
 
         except Exception as e:
             logging.error(f"Error getting certificate from {url}: {e}")
@@ -132,9 +141,9 @@ class X509CertInput(InputPlugin):
     def _get_certificate_from_file(self, file_path: str) -> Optional[Dict[str, Any]]:
         """Get certificate information from file"""
         try:
-            import ssl
             from cryptography import x509
             from cryptography.hazmat.backends import default_backend
+            from cryptography.hazmat.primitives.serialization import Encoding
 
             with open(file_path, 'rb') as cert_file:
                 cert_data = cert_file.read()
@@ -151,7 +160,7 @@ class X509CertInput(InputPlugin):
                     'hostname': file_path,
                     'port': 0,
                     'cert_obj': cert,
-                    'cert_der': cert.public_bytes(x509.Encoding.DER)
+                    'cert_der': cert.public_bytes(Encoding.DER)
                 }
 
             except Exception as e:
@@ -199,17 +208,9 @@ class X509CertInput(InputPlugin):
                     san_list = [name[1] for name in cert['subjectAltName']]
                     info['san'] = san_list
 
-                # SSL-specific info
-                if cert_info.get('cipher'):
-                    info['cipher_suite'] = cert_info['cipher'][0] if cert_info['cipher'] else 'unknown'
-                    info['cipher_version'] = cert_info['cipher'][1] if len(cert_info['cipher']) > 1 else 'unknown'
-                    info['cipher_bits'] = cert_info['cipher'][2] if len(cert_info['cipher']) > 2 else 0
-
-                if cert_info.get('protocol'):
-                    info['tls_version'] = cert_info['protocol']
-
             elif 'cert_obj' in cert_info:
-                # From cryptography library (file-based)
+                # From cryptography library (file-based, or unverified URL)
+                from cryptography import x509
                 cert = cert_info['cert_obj']
 
                 info['subject'] = {attr.oid._name: attr.value for attr in cert.subject}
@@ -217,8 +218,12 @@ class X509CertInput(InputPlugin):
                 info['version'] = cert.version.value
                 info['serial_number'] = str(cert.serial_number)
 
-                info['not_before'] = cert.not_valid_before
-                info['not_after'] = cert.not_valid_after
+                # Naive UTC, like the dates parsed from an SSL socket
+                # (the *_utc properties exist from cryptography 42; older ones are already naive UTC)
+                info['not_before'] = getattr(cert, 'not_valid_before_utc', None) or cert.not_valid_before
+                info['not_after'] = getattr(cert, 'not_valid_after_utc', None) or cert.not_valid_after
+                info['not_before'] = info['not_before'].replace(tzinfo=None)
+                info['not_after'] = info['not_after'].replace(tzinfo=None)
 
                 # Subject Alternative Names
                 if self.include_san:
@@ -231,6 +236,15 @@ class X509CertInput(InputPlugin):
                     except x509.ExtensionNotFound:
                         pass
 
+            # SSL-specific info (URL sources)
+            if cert_info.get('cipher'):
+                info['cipher_suite'] = cert_info['cipher'][0] if cert_info['cipher'] else 'unknown'
+                info['cipher_version'] = cert_info['cipher'][1] if len(cert_info['cipher']) > 1 else 'unknown'
+                info['cipher_bits'] = cert_info['cipher'][2] if len(cert_info['cipher']) > 2 else 0
+
+            if cert_info.get('protocol'):
+                info['tls_version'] = cert_info['protocol']
+
         except Exception as e:
             logging.error(f"Error extracting certificate info: {e}")
 
@@ -239,7 +253,7 @@ class X509CertInput(InputPlugin):
     def _calculate_certificate_metrics(self, cert_info: Dict[str, Any]) -> Dict[str, Any]:
         """Calculate certificate metrics"""
         metrics = {}
-        current_time = datetime.datetime.now()
+        current_time = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
         try:
             not_after = cert_info.get('not_after')
@@ -252,7 +266,7 @@ class X509CertInput(InputPlugin):
                 # Days until expiration
                 days_until_expiry = (not_after - current_time).days
                 metrics['days_until_expiry'] = days_until_expiry
-                metrics['expiry_timestamp'] = int(not_after.timestamp())
+                metrics['expiry_timestamp'] = calendar.timegm(not_after.timetuple())
 
                 # Alert levels
                 metrics['is_expired'] = 1 if days_until_expiry < 0 else 0
@@ -264,7 +278,7 @@ class X509CertInput(InputPlugin):
                 if isinstance(not_before, str):
                     not_before = self._parse_certificate_date(not_before)
 
-                metrics['not_before_timestamp'] = int(not_before.timestamp())
+                metrics['not_before_timestamp'] = calendar.timegm(not_before.timetuple())
                 metrics['is_active'] = 1 if not_before <= current_time else 0
 
             # Certificate age

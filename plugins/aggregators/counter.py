@@ -4,6 +4,7 @@ Calculates rates, derivatives, and counter-based statistics
 """
 
 from typing import List, Dict, Any, Optional, Set, Tuple
+from filter import Filter
 from base import AggregatorPlugin, Metric, TimeWindow, AggregationOp
 import time
 from collections import defaultdict
@@ -68,11 +69,8 @@ class CounterAggregator(AggregatorPlugin):
 
     def should_process_metric(self, metric: Metric) -> bool:
         """Check if metric should be processed based on filters"""
-        if self.namepass and metric.name not in self.namepass:
-            return False
-        if self.namedrop and metric.name in self.namedrop:
-            return False
-        return True
+        # Glob patterns, same as the agent's own namepass/namedrop handling
+        return Filter(self.namepass, self.namedrop).filter_metric(metric)
 
     def should_process_field(self, field_name: str) -> bool:
         """Check if field should be processed based on filters"""
@@ -178,6 +176,12 @@ class CounterAggregator(AggregatorPlugin):
             # Sort by timestamp
             data_points.sort(key=lambda x: x[1])
 
+            # Start from the last point of the previous window, otherwise the
+            # increase across each window boundary is never counted
+            if series_key in self.previous_values:
+                data_points.insert(0, self.previous_values[series_key])
+            self.previous_values[series_key] = data_points[-1]
+
             # Calculate rates/deltas between consecutive points
             for i in range(1, len(data_points)):
                 current_value, current_time = data_points[i]
@@ -257,10 +261,10 @@ class CounterAggregator(AggregatorPlugin):
             if aggregated_fields:
                 # Add reset information
                 reset_info = {}
-                for field_name in group_data['fields']:
-                    for series_key in [self.create_series_key(metrics[0], field_name)]:
-                        if series_key in self.reset_counts:
-                            reset_info[f"{field_name}_resets"] = self.reset_counts[series_key]
+                for field_name, field_data in group_data['fields'].items():
+                    series_key = field_data[0][2]
+                    if series_key in self.reset_counts:
+                        reset_info[f"{field_name}_resets"] = self.reset_counts[series_key]
 
                 aggregated_fields.update(reset_info)
 

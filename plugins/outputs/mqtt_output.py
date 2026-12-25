@@ -28,7 +28,9 @@ class MQTTOutputPlugin(OutputPlugin):
         self.client.on_publish = self.on_publish
 
         try:
-            self.client.connect(self.broker, self.port, self.keepalive)
+            # connect_async + loop_start: the network loop connects and keeps
+            # retrying, so a broker that is down at startup is picked up later
+            self.client.connect_async(self.broker, self.port, self.keepalive)
             self.client.loop_start()
         except Exception as e:
             logging.error(f"Failed to connect to MQTT broker {self.broker}:{self.port}: {e}")

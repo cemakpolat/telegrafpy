@@ -118,23 +118,15 @@ class MetricBuffer:
         partition = self.partitions[partition_idx]
 
         try:
-            # Try to add to partition
-            if partition.full():
-                success = self._handle_backpressure(partition, metric)
-                if not success:
-                    self._update_stats(dropped=1)
-                    return False
-
-            partition.put(metric, block=False)
-            self._update_stats(received=1)
-            return True
-
+            partition.put_nowait(metric)
         except queue.Full:
-            # Handle full partition according to policy
-            success = self._handle_backpressure(partition, metric)
-            if not success:
+            # _handle_backpressure enqueues the metric itself when it returns True
+            if not self._handle_backpressure(partition, metric):
                 self._update_stats(dropped=1)
-            return success
+                return False
+
+        self._update_stats(received=1)
+        return True
 
     def _handle_backpressure(self, partition: queue.Queue, metric: Metric) -> bool:
         """Handle backpressure according to configured policy"""
@@ -148,6 +140,7 @@ class MetricBuffer:
                 # Remove oldest metric and add new one
                 partition.get_nowait()
                 partition.put(metric, block=False)
+                self._update_stats(dropped=1)  # the evicted one
                 logging.debug("Dropped oldest metric due to backpressure")
                 return True
             except (queue.Empty, queue.Full):
@@ -159,6 +152,7 @@ class MetricBuffer:
                 try:
                     partition.get_nowait()
                     partition.put(metric, block=False)
+                    self._update_stats(dropped=1)  # the evicted one
                     return True
                 except (queue.Empty, queue.Full):
                     pass
@@ -198,6 +192,10 @@ class MetricBuffer:
 
                     self._update_stats(processed=len(batch))
 
+                # A full batch means there is a backlog: keep draining, don't sleep
+                if len(batch) >= self.batch_size:
+                    continue
+
                 # Sleep for remaining flush interval
                 elapsed = time.time() - start_time
                 sleep_time = max(0, self.flush_interval - elapsed)
@@ -210,26 +208,18 @@ class MetricBuffer:
                 time.sleep(0.1)  # Brief pause on error
 
     def _collect_batch(self) -> List[Metric]:
-        """Collect a batch of metrics from all partitions"""
+        """Collect up to batch_size metrics: a fair share from every partition
+        first, then top up from whichever partitions still have metrics."""
         batch = []
-        metrics_per_partition = max(1, self.batch_size // self.num_partitions)
+        fair_share = max(1, self.batch_size // self.num_partitions)
 
-        for partition in self.partitions:
-            partition_metrics = []
-
-            # Collect up to metrics_per_partition from this partition
-            for _ in range(metrics_per_partition):
-                try:
-                    metric = partition.get_nowait()
-                    partition_metrics.append(metric)
-                except queue.Empty:
-                    break
-
-            batch.extend(partition_metrics)
-
-            # Stop if we have enough metrics
-            if len(batch) >= self.batch_size:
-                break
+        for limit in (fair_share, self.batch_size):
+            for partition in self.partitions:
+                for _ in range(min(limit, self.batch_size - len(batch))):
+                    try:
+                        batch.append(partition.get_nowait())
+                    except queue.Empty:
+                        break
 
         return batch
 

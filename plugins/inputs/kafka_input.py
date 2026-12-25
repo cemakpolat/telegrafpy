@@ -11,7 +11,11 @@ class KafkaInputPlugin(InputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 session_timeout_ms: int = 30000,
+                 heartbeat_interval_ms: int = 10000):
+        self.session_timeout_ms = session_timeout_ms
+        self.heartbeat_interval_ms = heartbeat_interval_ms
         self.bootstrap_servers = bootstrap_servers
         self.topic = topic
         self.group_id = group_id
@@ -33,8 +37,8 @@ class KafkaInputPlugin(InputPlugin):
                 value_deserializer=self._deserialize_value,
                 auto_offset_reset='latest',  # Start from latest messages
                 enable_auto_commit=True,
-                session_timeout_ms=30000,
-                heartbeat_interval_ms=10000
+                session_timeout_ms=self.session_timeout_ms,
+                heartbeat_interval_ms=self.heartbeat_interval_ms
             )
             logging.info(f"Kafka consumer initialized for topic: {self.topic}")
         except Exception as e:

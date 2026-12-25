@@ -4,6 +4,7 @@ Handles parallel, fault-tolerant metric output processing
 """
 
 import asyncio
+import copy
 import logging
 import time
 import threading
@@ -123,9 +124,14 @@ class AsyncOutputManager:
         self.output_stats: Dict[str, OutputStats] = {}
         self.circuit_breakers: Dict[str, CircuitBreaker] = {}
 
-        # Async coordination
-        self.semaphore = asyncio.Semaphore(max_concurrent_outputs)
-        self.executor = ThreadPoolExecutor(max_workers=max_concurrent_outputs)
+        # One single-thread executor per output: an output is never written from two
+        # threads at once, and a slow or hung output only ever occupies its own thread.
+        # (max_concurrent_outputs is accepted for config compatibility; concurrency is
+        # now one write per output.)
+        self._executors = [
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"output-{i}")
+            for i in range(len(outputs))
+        ]
 
         # Initialize stats and circuit breakers
         for i, output in enumerate(outputs):
@@ -157,7 +163,7 @@ class AsyncOutputManager:
 
             # Create async task for this output
             task = asyncio.create_task(
-                self._write_to_output(output, name, metrics)
+                self._write_to_output(output, name, metrics, self._executors[i])
             )
             tasks.append(task)
             output_names.append(name)
@@ -185,47 +191,47 @@ class AsyncOutputManager:
 
         return output_results
 
-    async def _write_to_output(self, output: OutputPlugin, name: str, metrics: List[Metric]) -> bool:
+    async def _write_to_output(self, output: OutputPlugin, name: str, metrics: List[Metric],
+                               executor: ThreadPoolExecutor) -> bool:
         """Write metrics to a single output with timeout and retry"""
-        async with self.semaphore:  # Limit concurrent outputs
+        for attempt in range(self.retry_attempts):
+            try:
+                start_time = time.time()
 
-            for attempt in range(self.retry_attempts):
-                try:
-                    start_time = time.time()
+                # Execute output write in thread pool
+                loop = asyncio.get_event_loop()
 
-                    # Execute output write in thread pool
-                    loop = asyncio.get_event_loop()
+                # The timeout includes time queued behind this output's earlier
+                # writes; a write that times out while still queued is cancelled.
+                success = await asyncio.wait_for(
+                    loop.run_in_executor(
+                        executor,
+                        self._safe_write,
+                        output,
+                        metrics
+                    ),
+                    timeout=self.output_timeout
+                )
 
-                    # Wrap sync write method to be async
-                    success = await asyncio.wait_for(
-                        loop.run_in_executor(
-                            self.executor,
-                            self._safe_write,
-                            output,
-                            metrics
-                        ),
-                        timeout=self.output_timeout
-                    )
+                write_time = time.time() - start_time
+                self._update_write_time(name, write_time)
 
-                    write_time = time.time() - start_time
-                    self._update_write_time(name, write_time)
+                if success:
+                    return True
+                else:
+                    logging.warning(f"Output {name} write returned False (attempt {attempt + 1})")
 
-                    if success:
-                        return True
-                    else:
-                        logging.warning(f"Output {name} write returned False (attempt {attempt + 1})")
+            except asyncio.TimeoutError:
+                logging.error(f"Output {name} timed out after {self.output_timeout}s (attempt {attempt + 1})")
 
-                except asyncio.TimeoutError:
-                    logging.error(f"Output {name} timed out after {self.output_timeout}s (attempt {attempt + 1})")
+            except Exception as e:
+                logging.error(f"Output {name} error (attempt {attempt + 1}): {e}")
 
-                except Exception as e:
-                    logging.error(f"Output {name} error (attempt {attempt + 1}): {e}")
+            # Wait before retry (except on last attempt)
+            if attempt < self.retry_attempts - 1:
+                await asyncio.sleep(self.retry_delay * (attempt + 1))  # Exponential backoff
 
-                # Wait before retry (except on last attempt)
-                if attempt < self.retry_attempts - 1:
-                    await asyncio.sleep(self.retry_delay * (attempt + 1))  # Exponential backoff
-
-            return False
+        return False
 
     def _safe_write(self, output: OutputPlugin, metrics: List[Metric]) -> bool:
         """Safely execute output write with exception handling"""
@@ -235,7 +241,9 @@ class AsyncOutputManager:
                 # This shouldn't happen in current thread pool execution
                 logging.warning(f"Output {output.__class__.__name__} has async_write but called in sync context")
 
-            output.write(metrics)
+            # Shallow copies: outputs run in parallel on the same batch, and several
+            # reassign metric.fields (fielddrop/fieldpass). That must not leak.
+            output.write([copy.copy(m) for m in metrics])
             return True
 
         except Exception as e:
@@ -342,7 +350,10 @@ class AsyncOutputManager:
         """Close the output manager and cleanup resources"""
         logging.info("Closing AsyncOutputManager...")
 
-        # Shutdown thread pool
-        self.executor.shutdown(wait=True)
+        # Callers await in-flight writes first; whatever is left is a hung write.
+        # ponytail: a write that never returns still delays interpreter exit (pool
+        # threads are joined at exit); outputs need their own socket timeouts.
+        for executor in self._executors:
+            executor.shutdown(wait=False, cancel_futures=True)
 
         logging.info("AsyncOutputManager closed")

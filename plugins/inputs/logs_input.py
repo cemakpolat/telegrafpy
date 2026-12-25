@@ -112,7 +112,8 @@ class LogsInput(InputPlugin):
             import subprocess
 
             # Build journalctl command
-            cmd = ["journalctl", "--output=short-precise", "--no-pager"]
+            # --show-cursor appends a "-- cursor: <cursor>" line we resume from next time
+            cmd = ["journalctl", "--output=short-precise", "--no-pager", "--show-cursor"]
 
             if self.journald_unit:
                 cmd.extend(["-u", self.journald_unit])
@@ -136,9 +137,10 @@ class LogsInput(InputPlugin):
                 if not line.strip():
                     continue
 
-                # Update cursor from journal output
-                if "SYSLOG_IDENTIFIER" in line or "MESSAGE" in line:
-                    self._cursor = line
+                # Remember where we stopped so the next gather only sees new entries
+                if line.startswith("-- cursor: "):
+                    self._cursor = line[len("-- cursor: "):].strip()
+                    continue
 
                 severity = self._parse_severity(line)
                 app_name = self._extract_app_name(line)
@@ -184,6 +186,10 @@ class LogsInput(InputPlugin):
             if not os.path.exists(self.syslog_path):
                 logger.warning(f"Syslog file not found: {self.syslog_path}")
                 return metrics
+
+            # File was rotated/truncated: start again from the top
+            if os.path.getsize(self.syslog_path) < self._syslog_position:
+                self._syslog_position = 0
 
             with open(self.syslog_path, 'r') as f:
                 # Seek to last position

@@ -1,0 +1,110 @@
+# TelegrafPy local plugins example
+# Runs without any external service: every plugin here works on the local machine.
+#   python agent.py -c config/local_plugins_example.toml
+
+[global]
+debug = false
+log_level = "INFO"
+interval = 5
+
+[buffer]
+max_size = 10000
+batch_size = 100
+flush_interval = 1.0
+
+# ====================
+# INPUT PLUGINS
+# ====================
+
+# Per-process CPU / memory (matches by substring of the process name)
+[inputs.process]
+interval = 5
+processes = ["python", "Python"]
+include_children = false
+
+# Counts ERROR / WARN / INFO lines appended to a log file
+[inputs.logs]
+interval = 5
+log_source = "syslog"
+syslog_path = "/var/log/system.log"   # Linux: /var/log/syslog
+
+# Disk usage of the root filesystem
+[inputs.disk]
+interval = 5
+mount_points = ["/"]
+
+# ====================
+# PROCESSOR PLUGINS
+# ====================
+
+# Build a text field from tags and fields
+[processors.template]
+namepass = ["process_metrics"]
+
+[processors.template.transforms]
+summary = "{{.process_name | lower}} pid={{.pid}} threads={{.num_threads}}"
+
+# Pull a value back out of that text with a capture group
+[processors.regex]
+namepass = ["process_metrics"]
+
+[[processors.regex.patterns]]
+source_field = "summary"
+regex = 'threads=(\d+)'
+dest_field = "threads_text"
+
+# Unit conversion: disk bytes -> gigabytes
+[processors.conversion]
+namepass = ["disk"]
+
+[[processors.conversion.conversions]]
+field = "total"
+from_unit = "b"
+to_unit = "gb"
+
+[[processors.conversion.conversions]]
+field = "free"
+from_unit = "b"
+to_unit = "gb"
+
+# Resolve the host tag to an IP address (adds host_ip_result)
+[processors.enrichment]
+namepass = ["disk"]
+enrichment_source = "dns"
+lookup_field = "host"
+output_field = "host_ip"
+
+# ====================
+# AGGREGATOR PLUGINS
+# ====================
+# Only one aggregator keeps the original metrics, otherwise they are written twice.
+
+[aggregators.percentile]
+period = 5
+drop_original = false
+percentiles = [50, 95]
+window_size_secs = 30
+fieldpass = ["memory_mb", "cpu_percent"]
+
+[aggregators.movingaverage]
+period = 5
+method = "simple"
+window_size_secs = 30
+fieldpass = ["cpu_percent"]
+
+[aggregators.rate]
+period = 5
+method = "rate_per_sec"
+fieldpass = ["used"]
+
+# ====================
+# OUTPUT PLUGINS
+# ====================
+
+[outputs.console]
+format = "json"
+
+[outputs.file]
+path = "local_plugins_metrics.jsonl"
+rotation_max_size = "10MB"
+rotation_max_archives = 3

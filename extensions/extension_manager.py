@@ -28,6 +28,10 @@ class ExtensionManager:
         self.available_extensions = {}
         self.loaded_extensions = {}
         self.extension_processors = {}
+        # {extension: {"inputs" | "processors": {type_name: class}}} — what the agent
+        # may build from [extensions.<extension>.inputs.*] / [.processors.*]
+        self.extension_plugins: Dict[str, Dict[str, Dict[str, type]]] = {}
+        self.web_server = None
 
         # Check what extensions are available
         self._discover_extensions()
@@ -167,6 +171,9 @@ class ExtensionManager:
             # Register ML processors
             self.extension_processors['anomaly_detection'] = AnomalyDetectionProcessor
 
+            self.extension_plugins['ml'] = {
+                'processors': {'anomaly_detection': AnomalyDetectionProcessor}}
+
             self.loaded_extensions['ml'] = {
                 'processors': ['anomaly_detection'],
                 'status': 'loaded'
@@ -193,6 +200,12 @@ class ExtensionManager:
             self.extension_processors['windowed_aggregation'] = WindowedAggregationProcessor
             self.extension_processors['realtime_aggregator'] = RealTimeAggregator
             self.extension_processors['sliding_window_analyzer'] = SlidingWindowAnalyzer
+
+            self.extension_plugins['streaming'] = {'processors': {
+                'windowed_aggregation': WindowedAggregationProcessor,
+                'realtime_aggregator': RealTimeAggregator,
+                'sliding_window_analyzer': SlidingWindowAnalyzer,
+            }}
 
             self.loaded_extensions['streaming'] = {
                 'processors': ['windowed_aggregation', 'realtime_aggregator', 'sliding_window_analyzer'],
@@ -251,6 +264,7 @@ class ExtensionManager:
                 self.extension_processors['cloudwatch_input'] = CloudWatchInput
                 available_providers.append('aws')
                 available_inputs.append('cloudwatch')
+                self.extension_plugins['cloud'] = {'inputs': {'cloudwatch': CloudWatchInput}}
 
             # Future: Azure and GCP components would be loaded here
 
@@ -289,6 +303,24 @@ class ExtensionManager:
             logging.error(f"Agentic extension loading failed: {e}")
             raise
 
+    def plugin_specs(self, section: str) -> List[tuple]:
+        """Plugins configured under [extensions.<ext>.<section>.<key>] for every
+        loaded extension, as (extension, key, class_or_None, config).
+
+        The class is looked up by the config's `processor_type`/`type` key, falling
+        back to the section key. Used for both 'inputs' and 'processors'."""
+        specs = []
+        for ext in self.loaded_extensions:
+            ext_config = self.extensions_config.get(ext, {})
+            if not isinstance(ext_config, dict):
+                continue
+            classes = self.extension_plugins.get(ext, {}).get(section, {})
+            for key, config in (ext_config.get(section) or {}).items():
+                config = dict(config)
+                type_name = config.pop('processor_type', None) or config.pop('type', None) or key
+                specs.append((ext, key, classes.get(type_name), config))
+        return specs
+
     def create_extension_processor(self, processor_type: str, name: str, config: Dict[str, Any]) -> Optional[Processor]:
         """Create an extension processor if available"""
         if processor_type not in self.extension_processors:
@@ -301,6 +333,27 @@ class ExtensionManager:
         except Exception as e:
             logging.error(f"Failed to create extension processor '{processor_type}': {e}")
             return None
+
+    def start_services(self, agent) -> None:
+        """Start extension services that run next to the pipeline (the web API)."""
+        if 'web' not in self.loaded_extensions or self.web_server:
+            return
+        try:
+            web_config = self.extensions_config.get('web', {})
+            server_class = self.extension_processors['web_api_server']
+            server = server_class(
+                port=web_config.get('port', 8080),
+                host=web_config.get('host', '0.0.0.0'),
+                enable_cors=web_config.get('enable_cors', True),
+                api_key=web_config.get('api_key'),
+                max_connections=web_config.get('max_connections'),
+                security=web_config.get('security'),
+                telegraf_instance=agent,
+            )
+            if server.start_server_background():
+                self.web_server = server
+        except Exception as e:
+            logging.error(f"Web API server failed to start: {e}")
 
     def is_extension_enabled(self, ext_name: str) -> bool:
         """Check if an extension is enabled and loaded"""
@@ -320,12 +373,16 @@ class ExtensionManager:
 
     def shutdown_extensions(self):
         """Shutdown all loaded extensions"""
-        for ext_name in self.loaded_extensions:
+        if self.web_server:
             try:
-                # Extension-specific shutdown logic can be added here
-                logging.info(f"Shutting down extension: {ext_name}")
+                self.web_server.stop_server()
             except Exception as e:
-                logging.error(f"Error shutting down extension '{ext_name}': {e}")
+                logging.error(f"Error stopping Web API server: {e}")
+            self.web_server = None
+
+        for ext_name in self.loaded_extensions:
+            logging.info(f"Shutting down extension: {ext_name}")
 
         self.loaded_extensions.clear()
         self.extension_processors.clear()
+        self.extension_plugins.clear()

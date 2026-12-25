@@ -138,17 +138,25 @@ class AgenticExtension:
 
         # ── REST API + Dashboard ───────────────────────────────────────────────
         from extensions.agentic.communication.api import AgentAPI
-        self.api = AgentAPI(self, host="0.0.0.0", port=8080)
+        self.api = AgentAPI(self, host=self.config.api_host, port=self.config.api_port)
 
         # ── NL Interface (optional) ────────────────────────────────────────────
         self.nl_interface = None
-        if self.config.nl_interface_enabled:
+        if self.config.nl_interface_enabled and (
+            self.config.needs_key(self.config.nl_interface_host)
+            or (self.config.api_key_required and not self.config.api_key)
+        ):
+            logger.error("NL WebSocket not started: it can approve gated actions. "
+                         "Set api_key_required = true and api_key, or bind it to localhost")
+        elif self.config.nl_interface_enabled:
             from extensions.agentic.communication.nl_interface import NLInterface
             self.nl_interface = NLInterface(
                 host=self.config.nl_interface_host,
                 port=self.config.nl_interface_port,
                 query_handler=self.orchestrator.handle_query,
                 event_bus=self.event_bus,
+                api_key=self.config.api_key if self.config.api_key_required else None,
+                allowed_origins=self.config.api_allowed_origins,
             )
 
     # ── Lifecycle ──────────────────────────────────────────────────────────────
@@ -185,7 +193,9 @@ class AgenticExtension:
             self._oncall = None
 
         logger.info(
-            "AgenticExtension started. Dashboard: http://0.0.0.0:8080 | NL WebSocket: ws://%s:%d",
+            "AgenticExtension started. Dashboard: http://%s:%d | NL WebSocket: ws://%s:%d",
+            self.config.api_host,
+            self.config.api_port,
             self.config.nl_interface_host,
             self.config.nl_interface_port,
         )
@@ -216,7 +226,7 @@ class AgenticExtension:
             "episodic_memory": self.episodic_memory.stats(),
             "playbooks_loaded": len(self.playbook_store.get_all()),
             "nl_interface": {
-                "enabled": self.config.nl_interface_enabled,
+                "enabled": self.nl_interface is not None,
                 "url": f"ws://{self.config.nl_interface_host}:{self.config.nl_interface_port}",
             },
         }

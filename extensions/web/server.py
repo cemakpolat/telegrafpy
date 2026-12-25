@@ -1,19 +1,18 @@
 """
 Web API Server for TelegrafPy
-Provides REST API for monitoring and management
+Read-only REST API for monitoring a running agent
 """
 
-import asyncio
+import hmac
 import logging
 import threading
 import time
-from typing import Dict, Any, Optional
-from contextlib import asynccontextmanager
+from typing import Any, Dict, Optional
 
 try:
-    import fastapi
-    from fastapi import FastAPI, HTTPException, BackgroundTasks
+    from fastapi import FastAPI
     from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.responses import JSONResponse
     import uvicorn
     WEB_DEPENDENCIES_AVAILABLE = True
 except ImportError:
@@ -22,14 +21,14 @@ except ImportError:
 
 class WebAPIServer:
     """
-    Web API server for TelegrafPy management and monitoring
+    Web API server for TelegrafPy monitoring
 
-    Provides REST endpoints for:
-    - Health monitoring
-    - Metrics access
-    - Configuration management
-    - Plugin status
-    - Extension management
+    GET /health, /health/detailed   liveness + component health (never needs a key)
+    GET /status                     TelegrafPyV2.get_status()   (alias /api/metrics/status)
+    GET /plugins                    configured plugins + state  (alias /api/plugins/status)
+    GET /metrics                    internal counters, Prometheus text format
+    GET /api/extensions/status      extension status
+    GET /api/config/summary         config section and plugin names
     """
 
     def __init__(self,
@@ -37,7 +36,9 @@ class WebAPIServer:
                  host: str = "0.0.0.0",
                  enable_cors: bool = True,
                  api_key: Optional[str] = None,
-                 telegraf_instance=None):
+                 telegraf_instance=None,
+                 max_connections: Optional[int] = None,
+                 security: Optional[Dict[str, Any]] = None):
         """
         Initialize Web API Server
 
@@ -45,324 +46,147 @@ class WebAPIServer:
             port: Server port
             host: Server host
             enable_cors: Enable CORS middleware
-            api_key: Optional API key for authentication
+            api_key: API key; sent as `Authorization: Bearer <key>` or `X-API-Key: <key>`
             telegraf_instance: Reference to main TelegrafPy instance
+            max_connections: Maximum concurrent connections (503 beyond that)
+            security: [extensions.web.security] table:
+                require_api_key (default: true when api_key is set),
+                allowed_origins (CORS, default any),
+                rate_limiting + max_requests_per_minute (per client address)
         """
         if not WEB_DEPENDENCIES_AVAILABLE:
             raise ImportError("Web dependencies not available. Install: pip install fastapi uvicorn")
 
+        security = security or {}
         self.port = port
         self.host = host
         self.enable_cors = enable_cors
         self.api_key = api_key
         self.telegraf_instance = telegraf_instance
+        self.max_connections = max_connections
+        self.require_api_key = security.get("require_api_key", bool(api_key))
+        self.allowed_origins = security.get("allowed_origins") or ["*"]
+        self.max_requests_per_minute = (
+            security.get("max_requests_per_minute", 1000) if security.get("rate_limiting") else None)
+
+        if self.require_api_key and not api_key:
+            raise ValueError("web: require_api_key is set but no api_key is configured")
 
         # Server state
+        self._server: Optional["uvicorn.Server"] = None
         self._server_thread: Optional[threading.Thread] = None
-        self._server_task: Optional[asyncio.Task] = None
-        self._running = False
-        self._startup_time = time.time()
+        self._rate_window: Dict[str, list] = {}  # client -> [window start, request count]
 
         # Create FastAPI app
         self.app = self._create_app()
 
         logging.info(f"Web API server initialized on {host}:{port}")
 
-    def _create_app(self) -> FastAPI:
+    def _create_app(self) -> "FastAPI":
         """Create and configure FastAPI application"""
-
-        @asynccontextmanager
-        async def lifespan(app: FastAPI):
-            # Startup
-            logging.info("Web API server starting up")
-            yield
-            # Shutdown
-            logging.info("Web API server shutting down")
+        from .routes import health, metrics, config
 
         app = FastAPI(
             title="TelegrafPy API",
-            description="REST API for TelegrafPy monitoring and management",
+            description="REST API for TelegrafPy monitoring",
             version="2.0.0",
-            lifespan=lifespan
         )
+        app.state.agent = self.telegraf_instance
 
-        # Add CORS middleware if enabled
+        @app.middleware("http")
+        async def guard(request, call_next):
+            if self._rate_limited(request.client.host if request.client else "unknown"):
+                return JSONResponse({"detail": "Rate limit exceeded"}, status_code=429)
+            if self.require_api_key and not request.url.path.startswith("/health"):
+                if not self._key_matches(request.headers):
+                    return JSONResponse({"detail": "Invalid or missing API key"}, status_code=401,
+                                        headers={"WWW-Authenticate": "Bearer"})
+            return await call_next(request)
+
+        # Added last so it wraps the guard: CORS preflight requests carry no key
         if self.enable_cors:
             app.add_middleware(
                 CORSMiddleware,
-                allow_origins=["*"],
-                allow_credentials=True,
-                allow_methods=["*"],
-                allow_headers=["*"],
+                allow_origins=self.allowed_origins,
+                allow_methods=["GET"],
+                allow_headers=["Authorization", "X-API-Key"],
             )
 
-        # Add authentication middleware if API key is set
-        if self.api_key:
-            @app.middleware("http")
-            async def auth_middleware(request, call_next):
-                if request.url.path.startswith("/api/"):
-                    auth_header = request.headers.get("Authorization")
-                    if not auth_header or auth_header != f"Bearer {self.api_key}":
-                        raise HTTPException(status_code=401, detail="Invalid API key")
-
-                response = await call_next(request)
-                return response
-
-        # Register routes
-        self._register_routes(app)
+        for module in (health, metrics, config):
+            app.include_router(module.router)
 
         return app
 
-    def _register_routes(self, app: FastAPI):
-        """Register API routes"""
+    def _key_matches(self, headers) -> bool:
+        authorization = headers.get("Authorization", "")
+        supplied = authorization[7:] if authorization.startswith("Bearer ") else headers.get("X-API-Key", "")
+        return hmac.compare_digest(supplied.encode(), self.api_key.encode())
 
-        # Health endpoints
-        @app.get("/health")
-        async def health_check():
-            """Basic health check"""
-            return {
-                "status": "healthy",
-                "uptime_seconds": time.time() - self._startup_time,
-                "timestamp": time.time()
-            }
+    def _rate_limited(self, client: str) -> bool:
+        # ponytail: fixed one-minute window per client address, in memory; put a
+        # reverse proxy in front if smoother limiting or a shared limit is needed.
+        if not self.max_requests_per_minute:
+            return False
+        now = time.monotonic()
+        if len(self._rate_window) > 10000:  # bound memory under address churn
+            self._rate_window.clear()
+        window = self._rate_window.setdefault(client, [now, 0])
+        if now - window[0] >= 60:
+            window[:] = [now, 0]
+        window[1] += 1
+        return window[1] > self.max_requests_per_minute
 
-        @app.get("/health/detailed")
-        async def detailed_health():
-            """Detailed health information"""
-            health_data = {
-                "status": "healthy",
-                "uptime_seconds": time.time() - self._startup_time,
-                "timestamp": time.time(),
-                "server": {
-                    "host": self.host,
-                    "port": self.port,
-                    "running": self._running
-                }
-            }
+    def start_server_background(self, startup_timeout: float = 5.0) -> bool:
+        """Serve from a daemon thread; returns True once the socket is listening."""
+        if self.is_running():
+            logging.warning("Web API server already running in background")
+            return True
 
-            if self.telegraf_instance:
-                try:
-                    # Get TelegrafPy status
-                    telegraf_status = self._get_telegraf_status()
-                    health_data["telegraf"] = telegraf_status
-                except Exception as e:
-                    health_data["telegraf"] = {"error": str(e)}
-
-            return health_data
-
-        # Metrics endpoints
-        @app.get("/api/metrics/status")
-        async def metrics_status():
-            """Get metrics processing status"""
-            if not self.telegraf_instance:
-                raise HTTPException(status_code=503, detail="TelegrafPy instance not available")
-
-            try:
-                return self._get_metrics_status()
-            except Exception as e:
-                raise HTTPException(status_code=500, detail=str(e))
-
-        @app.get("/api/metrics/recent")
-        async def recent_metrics(limit: int = 100):
-            """Get recent metrics (if buffered)"""
-            if not self.telegraf_instance:
-                raise HTTPException(status_code=503, detail="TelegrafPy instance not available")
-
-            try:
-                return self._get_recent_metrics(limit)
-            except Exception as e:
-                raise HTTPException(status_code=500, detail=str(e))
-
-        # Plugin endpoints
-        @app.get("/api/plugins/status")
-        async def plugins_status():
-            """Get plugin status information"""
-            if not self.telegraf_instance:
-                raise HTTPException(status_code=503, detail="TelegrafPy instance not available")
-
-            try:
-                return self._get_plugins_status()
-            except Exception as e:
-                raise HTTPException(status_code=500, detail=str(e))
-
-        @app.post("/api/plugins/{plugin_name}/restart")
-        async def restart_plugin(plugin_name: str):
-            """Restart a specific plugin"""
-            if not self.telegraf_instance:
-                raise HTTPException(status_code=503, detail="TelegrafPy instance not available")
-
-            try:
-                result = self._restart_plugin(plugin_name)
-                return {"status": "success", "plugin": plugin_name, "result": result}
-            except Exception as e:
-                raise HTTPException(status_code=500, detail=str(e))
-
-        # Extension endpoints
-        @app.get("/api/extensions/status")
-        async def extensions_status():
-            """Get extension status"""
-            if not self.telegraf_instance:
-                raise HTTPException(status_code=503, detail="TelegrafPy instance not available")
-
-            try:
-                return self._get_extensions_status()
-            except Exception as e:
-                raise HTTPException(status_code=500, detail=str(e))
-
-        # Configuration endpoints
-        @app.get("/api/config/summary")
-        async def config_summary():
-            """Get configuration summary"""
-            if not self.telegraf_instance:
-                raise HTTPException(status_code=503, detail="TelegrafPy instance not available")
-
-            try:
-                return self._get_config_summary()
-            except Exception as e:
-                raise HTTPException(status_code=500, detail=str(e))
-
-        @app.post("/api/config/reload")
-        async def reload_config():
-            """Reload configuration"""
-            if not self.telegraf_instance:
-                raise HTTPException(status_code=503, detail="TelegrafPy instance not available")
-
-            try:
-                result = self._reload_config()
-                return {"status": "success", "result": result}
-            except Exception as e:
-                raise HTTPException(status_code=500, detail=str(e))
-
-    def _get_telegraf_status(self) -> Dict[str, Any]:
-        """Get TelegrafPy instance status"""
-        if not self.telegraf_instance:
-            return {"error": "Instance not available"}
-
-        try:
-            status = {
-                "running": getattr(self.telegraf_instance, '_running', False),
-                "start_time": getattr(self.telegraf_instance, '_start_time', None),
-                "buffer_size": 0,
-                "total_metrics_processed": 0
-            }
-
-            # Get buffer status if available
-            if hasattr(self.telegraf_instance, 'buffer_manager'):
-                buffer_stats = self.telegraf_instance.buffer_manager.get_statistics()
-                status["buffer_size"] = buffer_stats.get("current_size", 0)
-                status["total_metrics_processed"] = buffer_stats.get("total_processed", 0)
-
-            return status
-
-        except Exception as e:
-            return {"error": str(e)}
-
-    def _get_metrics_status(self) -> Dict[str, Any]:
-        """Get metrics processing status"""
-        return {
-            "message": "Metrics status endpoint - implementation depends on TelegrafPy instance structure"
-        }
-
-    def _get_recent_metrics(self, limit: int) -> Dict[str, Any]:
-        """Get recent metrics"""
-        return {
-            "message": f"Recent {limit} metrics - implementation depends on buffer access"
-        }
-
-    def _get_plugins_status(self) -> Dict[str, Any]:
-        """Get plugin status"""
-        status = {
-            "inputs": {},
-            "processors": {},
-            "aggregators": {},
-            "outputs": {}
-        }
-
-        if hasattr(self.telegraf_instance, 'plugin_manager'):
-            try:
-                plugin_stats = self.telegraf_instance.plugin_manager.get_statistics()
-                status.update(plugin_stats)
-            except Exception as e:
-                status["error"] = str(e)
-
-        return status
-
-    def _get_extensions_status(self) -> Dict[str, Any]:
-        """Get extension status"""
-        if hasattr(self.telegraf_instance, 'extension_manager'):
-            try:
-                return self.telegraf_instance.extension_manager.get_extension_status()
-            except Exception as e:
-                return {"error": str(e)}
-
-        return {"extensions": "not available"}
-
-    def _get_config_summary(self) -> Dict[str, Any]:
-        """Get configuration summary"""
-        return {
-            "message": "Configuration summary - implementation depends on config access"
-        }
-
-    def _restart_plugin(self, plugin_name: str) -> str:
-        """Restart a plugin"""
-        return f"Plugin {plugin_name} restart requested"
-
-    def _reload_config(self) -> str:
-        """Reload configuration"""
-        return "Configuration reload requested"
-
-    async def start_server(self):
-        """Start the web API server"""
-        if self._running:
-            logging.warning("Web API server already running")
-            return
-
-        self._running = True
-
-        config = uvicorn.Config(
+        # uvicorn only installs signal handlers on the main thread, so in this
+        # thread it leaves the agent's SIGINT/SIGTERM handling alone.
+        self._server = uvicorn.Server(uvicorn.Config(
             self.app,
             host=self.host,
             port=self.port,
-            log_level="info"
-        )
-
-        server = uvicorn.Server(config)
-
-        try:
-            logging.info(f"Starting Web API server on {self.host}:{self.port}")
-            await server.serve()
-        except Exception as e:
-            logging.error(f"Web API server error: {e}")
-            self._running = False
-            raise
-
-    def start_server_background(self):
-        """Start server in background thread"""
-        if self._server_thread and self._server_thread.is_alive():
-            logging.warning("Web API server already running in background")
-            return
+            limit_concurrency=self.max_connections,
+            log_level="warning",
+        ))
 
         def run_server():
             try:
-                asyncio.run(self.start_server())
-            except Exception as e:
-                logging.error(f"Background web server error: {e}")
+                self._server.run()
+            except BaseException as e:  # uvicorn exits via SystemExit when it cannot bind
+                logging.error(f"Web API server on {self.host}:{self.port} stopped: {e!r}")
 
-        self._server_thread = threading.Thread(target=run_server, daemon=True)
+        self._server_thread = threading.Thread(target=run_server, name="web-api", daemon=True)
         self._server_thread.start()
 
-        logging.info("Web API server started in background")
+        deadline = time.monotonic() + startup_timeout
+        while time.monotonic() < deadline and self._server_thread.is_alive():
+            if self._server.started:
+                logging.info(f"Web API server listening on http://{self.host}:{self.port}")
+                return True
+            time.sleep(0.02)
 
-    def stop_server(self):
-        """Stop the web API server"""
-        self._running = False
+        logging.error(f"Web API server failed to start on {self.host}:{self.port} "
+                      f"(is the port already in use?)")
+        self.stop_server()
+        return False
 
-        if self._server_thread:
-            logging.info("Stopping Web API server")
-            # Server will stop when the event loop completes
+    def stop_server(self, timeout: float = 5.0):
+        """Stop the web API server and wait for its thread to finish"""
+        if self._server:
+            self._server.should_exit = True
+        if self._server_thread and self._server_thread.is_alive():
+            self._server_thread.join(timeout)
+            if self._server_thread.is_alive():
+                logging.warning("Web API server did not stop in time")
+            else:
+                logging.info("Web API server stopped")
+        self._server = None
+        self._server_thread = None
 
     def is_running(self) -> bool:
         """Check if server is running"""
-        return self._running and (
-            self._server_thread is None or self._server_thread.is_alive()
-        )
+        return bool(self._server and self._server.started
+                    and self._server_thread and self._server_thread.is_alive())

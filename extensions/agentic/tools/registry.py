@@ -100,6 +100,20 @@ class ToolRegistry:
             for t in tools
         ]
 
+    def validate(self, name: str, args: Dict[str, Any]) -> Optional[str]:
+        """Why a call must be rejected (unknown tool, or arguments that do not match
+        the tool's input schema), or None if it may run."""
+        tool = self._tools.get(name)
+        if tool is None:
+            return f"Unknown tool: {name}"
+        missing = [a for a in tool.input_schema.get("required", []) if a not in args]
+        if missing:
+            return f"Tool '{name}' requires parameter(s): {', '.join(missing)}"
+        unexpected = [a for a in args if a not in tool.input_schema.get("properties", {})]
+        if unexpected:
+            return f"Tool '{name}' has unexpected parameter(s): {', '.join(unexpected)}"
+        return None
+
     # ── Execution ──────────────────────────────────────────────────────────────
 
     def execute(self, name: str, args: Dict[str, Any]) -> ToolResult:

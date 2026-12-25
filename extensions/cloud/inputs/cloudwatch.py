@@ -38,6 +38,8 @@ class CloudWatchInput(CloudInput):
                  delay: int = 300,
                  auto_discover_resources: bool = False,
                  resource_types: List[str] = None,
+                 timeout: float = 30.0,
+                 retry_attempts: int = 3,
                  **kwargs):
         """
         Initialize CloudWatch input plugin
@@ -54,6 +56,9 @@ class CloudWatchInput(CloudInput):
             delay: Delay before collecting metrics (to ensure data availability)
             auto_discover_resources: Automatically discover AWS resources
             resource_types: Resource types to discover (if auto_discover is True)
+            timeout: Provider request timeout (seconds)
+            retry_attempts: Provider retry attempts
+            **kwargs: agent-level keys (interval, namepass, ...), applied by the agent
         """
         if not AWS_AVAILABLE:
             raise ImportError("AWS dependencies not available. Install: pip install boto3")
@@ -65,7 +70,8 @@ class CloudWatchInput(CloudInput):
             secret_access_key=secret_access_key,
             session_token=session_token,
             profile_name=profile_name,
-            **kwargs
+            timeout=timeout,
+            retry_attempts=retry_attempts,
         )
 
         # Default metrics configuration
@@ -90,7 +96,6 @@ class CloudWatchInput(CloudInput):
             cloud_provider=aws_provider,
             metrics_config=metrics_config,
             collection_interval=collection_interval,
-            **kwargs
         )
 
         self.period = period

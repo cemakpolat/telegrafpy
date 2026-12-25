@@ -24,6 +24,11 @@ class KafkaOutputPlugin(OutputPlugin):
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
 
+        # kafka-python expects 0, 1 or 'all'; a TOML string such as "1" (and this
+        # plugin's own default) must become an int or the produce request cannot be encoded
+        if isinstance(acks, str) and acks.lstrip('-').isdigit():
+            acks = int(acks)
+
         try:
             self.producer = KafkaProducer(
                 bootstrap_servers=self.bootstrap_servers,

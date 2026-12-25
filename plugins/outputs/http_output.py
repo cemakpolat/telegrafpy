@@ -16,7 +16,7 @@ class HTTPOutputPlugin(OutputPlugin):
         self.url = url
         self.timeout = timeout
         self.retries = retries
-        self.auth = auth
+        self.auth = tuple(auth) if auth else None
         self.verify_ssl = verify_ssl
         self.batch_size = batch_size
         self.namespace = namespace
@@ -36,7 +36,7 @@ class HTTPOutputPlugin(OutputPlugin):
         self.session = requests.Session()
         self.session.headers.update(self.headers)
         if auth:
-            self.session.auth = auth
+            self.session.auth = self.auth
 
         # Test connection
         try:

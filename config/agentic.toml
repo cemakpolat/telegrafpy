@@ -32,8 +32,13 @@ semantic_memory_enabled = false     # requires: pip install chromadb
 
 # Safety
 max_react_steps = 12                # prevent runaway LLM loops
-dry_run_always = false              # if true: never auto-execute MED/HIGH actions
+dry_run_always = false              # if true: non-READ tools are logged, never executed
 audit_log_path = "./data/agent_audit.jsonl"
+
+# REST API + dashboard
+api_host = "127.0.0.1"              # "0.0.0.0" exposes it; /api/query and /api/gate then need a key
+api_port = 8080
+api_key_required = false            # key from api_key or env TELEGRAFPY_API_KEY, sent as X-API-Key
 
 # Natural Language WebSocket interface
 nl_interface_enabled = true

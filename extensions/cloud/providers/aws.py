@@ -6,7 +6,7 @@ Provides AWS-specific cloud service integrations
 import logging
 import time
 from typing import List, Dict, Any, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from ..base import CloudProvider, CloudMetric, MetricAggregationType, CloudProviderType
 
@@ -149,7 +149,8 @@ class AWSCloudProvider(CloudProvider):
                 MetricAggregationType.MINIMUM: 'Minimum',
                 MetricAggregationType.MAXIMUM: 'Maximum',
                 MetricAggregationType.SUM: 'Sum',
-                MetricAggregationType.COUNT: 'SampleCount'
+                MetricAggregationType.COUNT: 'SampleCount',
+                MetricAggregationType.SAMPLE_COUNT: 'SampleCount',
             }
             statistic = stat_map.get(aggregation, 'Average')
 
@@ -158,8 +159,8 @@ class AWSCloudProvider(CloudProvider):
                 Namespace=namespace,
                 MetricName=metric_name,
                 Dimensions=cw_dimensions,
-                StartTime=datetime.fromtimestamp(start_time),
-                EndTime=datetime.fromtimestamp(end_time),
+                StartTime=datetime.fromtimestamp(start_time, tz=timezone.utc),
+                EndTime=datetime.fromtimestamp(end_time, tz=timezone.utc),
                 Period=period,
                 Statistics=[statistic]
             )
@@ -208,16 +209,21 @@ class AWSCloudProvider(CloudProvider):
             logging.error(f"Error listing AWS resources: {e}")
             return []
 
+    @staticmethod
+    def _pages(client, operation: str, key: str):
+        """Yield the items under `key` from every page of a list operation"""
+        for page in client.get_paginator(operation).paginate():
+            yield from page[key]
+
     def _list_ec2_instances(self) -> List[Dict[str, Any]]:
         """List EC2 instances"""
         if not self._ec2:
             return []
 
         try:
-            response = self._ec2.describe_instances()
             instances = []
 
-            for reservation in response['Reservations']:
+            for reservation in self._pages(self._ec2, 'describe_instances', 'Reservations'):
                 for instance in reservation['Instances']:
                     instances.append({
                         'resource_id': instance['InstanceId'],
@@ -240,17 +246,16 @@ class AWSCloudProvider(CloudProvider):
             return []
 
         try:
-            response = self._rds.describe_db_instances()
             instances = []
 
-            for instance in response['DBInstances']:
+            for instance in self._pages(self._rds, 'describe_db_instances', 'DBInstances'):
                 instances.append({
                     'resource_id': instance['DBInstanceIdentifier'],
                     'resource_type': 'rds',
                     'state': instance['DBInstanceStatus'],
                     'engine': instance['Engine'],
                     'instance_class': instance['DBInstanceClass'],
-                    'availability_zone': instance['AvailabilityZone'],
+                    'availability_zone': instance.get('AvailabilityZone'),  # absent while creating
                     'tags': {}  # Would need separate API call to get tags
                 })
 
@@ -266,15 +271,14 @@ class AWSCloudProvider(CloudProvider):
             return []
 
         try:
-            response = self._lambda.list_functions()
             functions = []
 
-            for function in response['Functions']:
+            for function in self._pages(self._lambda, 'list_functions', 'Functions'):
                 functions.append({
                     'resource_id': function['FunctionName'],
                     'resource_type': 'lambda',
-                    'state': function['State'],
-                    'runtime': function['Runtime'],
+                    'state': function.get('State'),  # ListFunctions does not return it
+                    'runtime': function.get('Runtime'),  # absent for container images
                     'memory_size': function['MemorySize'],
                     'timeout': function['Timeout'],
                     'tags': {}  # Would need separate API call to get tags

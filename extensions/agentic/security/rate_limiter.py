@@ -91,10 +91,8 @@ class RateLimitMiddleware:
 
     @staticmethod
     def _get_client_ip(scope: dict) -> str:
-        headers = dict(scope.get("headers", []))
-        forwarded = headers.get(b"x-forwarded-for", b"").decode("latin-1")
-        if forwarded:
-            return forwarded.split(",")[0].strip()
+        # ponytail: the socket peer, not X-Forwarded-For (any client can forge that);
+        # behind a reverse proxy all clients share one bucket, so rate-limit there.
         client = scope.get("client")
         return client[0] if client else "unknown"
 

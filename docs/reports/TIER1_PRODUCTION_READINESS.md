@@ -37,7 +37,11 @@ Validates configuration **without starting** the pipeline:
 
 ## 2. ✅ LLM Output Validation (Safe Remediations Whitelist)
 
-**Status**: Implemented
+**Status**: Implemented, then replaced. `safe_remediations.py` was removed because its
+argument names did not match the real tools. `ToolRegistry.validate()` now checks each
+call against the tool's own input schema, each agent may call only the tools it was
+offered, and `reconfigure_plugin` is HIGH risk (human gate; `dry_run=true` previews are
+not gated). The rest of this section describes the original design.
 
 **Files created**:
 - `extensions/agentic/agents/safe_remediations.py`: Whitelist of validated remediation actions
@@ -257,9 +261,8 @@ This ensures **zero data loss** even if telegrafpy crashes mid-flight.
 
 ## Security Notes
 
-- The whitelist (`safe_remediations.py`) is **hardcoded**, not configurable by users
-- Tools outside the whitelist are **rejected immediately**, not logged to files that users can edit
-- HIGH-risk tools require `dry_run=true` as a **required parameter**, enforced at validation time
+- Tools an agent was not offered, and arguments outside a tool's schema, are **rejected**
+- HIGH-risk tools wait for human approval; with `dry_run_always` nothing non-READ is executed
 - Audit log still records all rejected calls (with the error reason)
 
 ---

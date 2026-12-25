@@ -21,12 +21,13 @@ class WebSocketInputPlugin(InputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 max_message_size: Optional[int] = None):  # config alias of max_size
         self.uri = uri
         self.timeout = timeout
         self.ping_interval = ping_interval
         self.ping_timeout = ping_timeout
-        self.max_size = max_size
+        self.max_size = max_size if max_message_size is None else max_message_size
         self.auth_token = auth_token
         self.headers = headers or {}
         self.namespace = namespace

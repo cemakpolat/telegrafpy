@@ -5,6 +5,7 @@ Creates histogram distributions from numeric metrics
 
 import math
 from typing import List, Dict, Any, Optional, Set, Tuple
+from filter import Filter
 from base import AggregatorPlugin, Metric, TimeWindow, AggregationOp
 import time
 from collections import defaultdict
@@ -74,11 +75,8 @@ class HistogramAggregator(AggregatorPlugin):
 
     def should_process_metric(self, metric: Metric) -> bool:
         """Check if metric should be processed based on filters"""
-        if self.namepass and metric.name not in self.namepass:
-            return False
-        if self.namedrop and metric.name in self.namedrop:
-            return False
-        return True
+        # Glob patterns, same as the agent's own namepass/namedrop handling
+        return Filter(self.namepass, self.namedrop).filter_metric(metric)
 
     def should_process_field(self, field_name: str) -> bool:
         """Check if field should be processed based on filters"""
@@ -200,14 +198,8 @@ class HistogramAggregator(AggregatorPlugin):
                     if not self.cumulative:
                         break  # Non-cumulative: only count in first matching bucket
 
-        # For cumulative histograms, ensure counts are monotonically increasing
-        if self.cumulative and len(buckets) > 1:
-            sorted_buckets = sorted(buckets)
-            cumulative_count = 0
-            for bucket in sorted_buckets:
-                bucket_key = f"le_{bucket}"
-                cumulative_count += bucket_counts[bucket_key]
-                bucket_counts[bucket_key] = cumulative_count
+        # (cumulative mode needs nothing more: the loop above already counted each
+        # value in every bucket it is <= to)
 
         return bucket_counts
 
@@ -255,7 +247,9 @@ class HistogramAggregator(AggregatorPlugin):
                     continue
 
                 # Get buckets for this field
-                buckets = self.get_buckets_for_field(field_name, field_values)
+                # Buckets are cached per metric+field: two metrics sharing a field
+                # name (e.g. "value") have unrelated value ranges
+                buckets = self.get_buckets_for_field(f"{group_data['name']}.{field_name}", field_values)
 
                 # Create histogram
                 histogram = self.create_histogram(field_values, buckets)

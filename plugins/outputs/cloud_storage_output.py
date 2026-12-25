@@ -5,6 +5,7 @@ import io
 import gzip
 import logging
 import os
+import uuid
 from datetime import datetime
 from typing import Optional, List
 from base import Metric, OutputPlugin
@@ -73,6 +74,9 @@ class CloudStorageOutput(OutputPlugin):
         self.fieldpass = fieldpass
         self.metric_buffer = []
         self.file_counter = 0
+        # Part of every object name: the counter restarts at 0 with the agent, and
+        # without this a restart would overwrite the objects already uploaded that day
+        self._run_id = uuid.uuid4().hex[:8]
 
         # Validate inputs
         if self.format not in ["json", "csv"]:
@@ -140,16 +144,19 @@ class CloudStorageOutput(OutputPlugin):
                 continue
 
             # fielddrop filter (remove these fields)
+            # (on a copy: the same Metric object is handed to every output)
+            fields = metric.fields
             if self.fielddrop:
-                metric.fields = {k: v for k, v in metric.fields.items() if k not in self.fielddrop}
+                fields = {k: v for k, v in fields.items() if k not in self.fielddrop}
 
             # fieldpass filter (keep only these fields)
             if self.fieldpass:
-                metric.fields = {k: v for k, v in metric.fields.items() if k in self.fieldpass}
+                fields = {k: v for k, v in fields.items() if k in self.fieldpass}
 
             # Skip metrics with no fields after filtering
-            if metric.fields:
-                filtered.append(metric)
+            if fields:
+                filtered.append(metric if fields is metric.fields
+                                else Metric(metric.name, metric.tags, fields, metric.timestamp))
 
         return filtered
 
@@ -163,7 +170,7 @@ class CloudStorageOutput(OutputPlugin):
                 "fields": metric.fields,
                 "timestamp": metric.timestamp
             }
-            lines.append(json.dumps(obj))
+            lines.append(json.dumps(obj, default=str))
 
         data = "\n".join(lines).encode('utf-8')
 
@@ -221,7 +228,7 @@ class CloudStorageOutput(OutputPlugin):
 
             # Generate S3 key
             date_str = datetime.utcnow().strftime("%Y-%m-%d")
-            key = f"{self.prefix}/{date_str}/metrics-{self.file_counter}.{ext}"
+            key = f"{self.prefix}/{date_str}/metrics-{self._run_id}-{self.file_counter}.{ext}"
             self.file_counter += 1
 
             # Upload to S3
@@ -258,7 +265,7 @@ class CloudStorageOutput(OutputPlugin):
 
             # Generate blob name
             date_str = datetime.utcnow().strftime("%Y-%m-%d")
-            blob_name = f"{self.prefix}/{date_str}/metrics-{self.file_counter}.{ext}"
+            blob_name = f"{self.prefix}/{date_str}/metrics-{self._run_id}-{self.file_counter}.{ext}"
             self.file_counter += 1
 
             # Upload to Azure
@@ -291,7 +298,7 @@ class CloudStorageOutput(OutputPlugin):
 
             # Generate GCS path
             date_str = datetime.utcnow().strftime("%Y-%m-%d")
-            blob_path = f"{self.prefix}/{date_str}/metrics-{self.file_counter}.{ext}"
+            blob_path = f"{self.prefix}/{date_str}/metrics-{self._run_id}-{self.file_counter}.{ext}"
             self.file_counter += 1
 
             # Upload to GCS
@@ -349,14 +356,13 @@ class CloudStorageOutput(OutputPlugin):
                 batch = self.metric_buffer[:self.batch_size]
                 self.metric_buffer = self.metric_buffer[self.batch_size:]
 
-                try:
-                    written = self._write_batch(batch)
-                    total_written += written
-                except Exception as e:
-                    logger.error(f"Failed to write batch: {e}")
-                    # Put failed metrics back in buffer
-                    self.metric_buffer = batch + self.metric_buffer
+                written = self._write_batch(batch)
+                if not written:
+                    # Upload failed (already logged): put the batch back for the next write().
+                    # ponytail: at most 10 batches are held during an outage (oldest dropped first)
+                    self.metric_buffer = (batch + self.metric_buffer)[-self.batch_size * 10:]
                     break
+                total_written += written
 
             return total_written
 

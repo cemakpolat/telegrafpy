@@ -80,45 +80,49 @@ class SyslogInputPlugin(InputPlugin):
             return []
 
         metrics = []
+        # ponytail: one gather drains up to max_messages datagrams; a dedicated
+        # receiver thread is the upgrade if the kernel buffer still overflows.
+        max_messages = 10000
         try:
-            # Receive data with timeout
-            data, addr = self.sock.recvfrom(self.buffer_size)
+            while len(metrics) < max_messages:
+                # Receive data with timeout
+                data, addr = self.sock.recvfrom(self.buffer_size)
 
-            try:
-                message = data.decode("utf-8")
-            except UnicodeDecodeError:
-                message = data.decode("utf-8", errors='replace')
-                logging.warning(f"Non-UTF8 syslog message from {addr[0]}")
+                try:
+                    message = data.decode("utf-8")
+                except UnicodeDecodeError:
+                    message = data.decode("utf-8", errors='replace')
+                    logging.warning(f"Non-UTF8 syslog message from {addr[0]}")
 
-            # Parse syslog message
-            parsed = self._parse_syslog_message(message, addr[0])
+                # Parse syslog message
+                parsed = self._parse_syslog_message(message, addr[0])
 
-            # Create metric with comprehensive tags
-            tags = {
-                "source": addr[0],
-                "source_port": str(addr[1])
-            }
+                # Create metric with comprehensive tags
+                tags = {
+                    "source": addr[0],
+                    "source_port": str(addr[1])
+                }
 
-            if "hostname" in parsed:
-                tags["hostname"] = parsed["hostname"]
-            if "facility" in parsed:
-                tags["facility"] = str(parsed["facility"])
-            if "severity" in parsed:
-                tags["severity"] = str(parsed["severity"])
+                if "hostname" in parsed:
+                    tags["hostname"] = parsed["hostname"]
+                if "facility" in parsed:
+                    tags["facility"] = str(parsed["facility"])
+                if "severity" in parsed:
+                    tags["severity"] = str(parsed["severity"])
 
-            metric = Metric(
-                name="syslog",
-                tags=tags,
-                fields=parsed
-            )
-            metrics.append(metric)
+                metrics.append(Metric(
+                    name="syslog",
+                    tags=tags,
+                    fields=parsed
+                ))
 
         except socket.timeout:
-            # Timeout is normal, just return empty list
+            # Timeout is normal: nothing (more) to read
             pass
         except Exception as e:
             logging.error(f"Error receiving syslog message: {e}")
             # Try to reinitialize socket on error
+            self.sock.close()
             self._initialize_socket()
 
         return metrics

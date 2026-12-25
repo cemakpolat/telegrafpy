@@ -80,8 +80,11 @@ class ConfigValidator:
             return
 
         for plugin_name, plugin_config in section.items():
-            if not isinstance(plugin_config, dict):
-                errors.append(f"Plugin '{plugin_name}' in '{section_type}' must have a dictionary configuration")
+            # [inputs.x] is one table; [[inputs.x]] is a list of tables (several instances)
+            instances = plugin_config if isinstance(plugin_config, list) else [plugin_config]
+            if not instances or not all(isinstance(c, dict) for c in instances):
+                errors.append(f"Plugin '{plugin_name}' in '{section_type}' must be a table "
+                              f"([{section_type}.{plugin_name}]) or an array of tables ([[{section_type}.{plugin_name}]])")
 
 
 class ConfigFileWatcher(FileSystemEventHandler):
@@ -110,7 +113,10 @@ class ConfigFileWatcher(FileSystemEventHandler):
 
         # Trigger config reload
         logging.info(f"Configuration file changed: {file_path}")
-        asyncio.create_task(self.config_manager.handle_file_change(file_path))
+        # This runs on the watchdog thread; hand the reload to the agent's event loop
+        loop = self.config_manager.loop
+        if loop and not loop.is_closed():
+            asyncio.run_coroutine_threadsafe(self.config_manager.handle_file_change(file_path), loop)
 
 
 class ConfigManager:
@@ -136,6 +142,7 @@ class ConfigManager:
 
         # File watching
         self.observer: Optional[Observer] = None
+        self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.file_watcher: Optional[ConfigFileWatcher] = None
 
         # Change handlers
@@ -212,6 +219,13 @@ class ConfigManager:
             return
 
         try:
+            # The loop reloads run on (watchdog calls back on its own thread)
+            try:
+                self.loop = asyncio.get_running_loop()
+            except RuntimeError:
+                self.loop = None
+                logging.warning("No running event loop: config file changes will not be reloaded")
+
             # Setup file watcher
             self.file_watcher = ConfigFileWatcher(self)
             self.observer = Observer()

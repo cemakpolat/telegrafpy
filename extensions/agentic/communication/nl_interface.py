@@ -1,11 +1,12 @@
 """WebSocket-based natural language interface for human ↔ agent conversation."""
 
 import asyncio
+import hmac
 import json
 import logging
 import threading
 import uuid
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -40,10 +41,22 @@ class NLInterface:
         port: int,
         query_handler: Callable[[str, str], str],
         event_bus,
+        api_key: Optional[str] = None,
+        allowed_origins: Optional[List[str]] = None,
     ):
+        """
+        api_key:         when set, clients must send it as an X-API-Key header.
+        allowed_origins: web origins that may connect ("*" for any). Browsers do not
+                         apply CORS to WebSockets, so without this check any web page
+                         could approve gates on a localhost server. Clients that send
+                         no Origin header (CLI tools) are not affected.
+        """
         self._host = host
         self._port = port
         self._query_handler = query_handler
+        self._api_key = api_key
+        origins = allowed_origins or []
+        self._origins = None if "*" in origins else [None, *origins]
         self._event_bus = event_bus
         self._clients: Dict[str, Any] = {}  # conn_id → websocket
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -78,11 +91,21 @@ class NLInterface:
         self._loop.run_until_complete(self._serve())
 
     async def _serve(self) -> None:
-        async with websockets.serve(self._handle_client, self._host, self._port) as server:
+        async with websockets.serve(
+            self._handle_client, self._host, self._port, origins=self._origins
+        ) as server:
             self._server = server
             await asyncio.Future()  # run forever
 
     async def _handle_client(self, websocket, path: str = "/") -> None:
+        if self._api_key:
+            # websockets >= 14 has .request.headers, older versions .request_headers
+            request = getattr(websocket, "request", None)
+            headers = request.headers if request else websocket.request_headers
+            if not hmac.compare_digest(headers.get("X-API-Key", "").encode(), self._api_key.encode()):
+                await websocket.close(1008, "Invalid or missing X-API-Key header")
+                return
+
         conn_id = str(uuid.uuid4())[:8]
         self._clients[conn_id] = websocket
         logger.info("NL client connected: %s", conn_id)

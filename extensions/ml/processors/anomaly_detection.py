@@ -19,6 +19,7 @@ except ImportError:
 if ML_AVAILABLE:
     from ..base import MLModel, MLProcessor
     from base import Metric
+    from filter import Filter
 else:
     class MLModel: pass
     class MLProcessor: pass
@@ -257,9 +258,15 @@ class AnomalyDetectionProcessor(MLProcessor):
             n_estimators=max(50, int(100 * sensitivity))
         )
 
+        if model_path:
+            # ponytail: models live in memory and are retrained after a restart;
+            # persist per-series models here if warm-up time becomes a problem.
+            logging.warning("Anomaly detection: model_path is not used "
+                            "(model persistence is not implemented)")
+
         super().__init__(
             model=model,
-            model_path=model_path,
+            model_path=None,
             training_enabled=training_enabled,
             training_window=min_training_samples * 2,
             update_interval=update_interval,
@@ -278,6 +285,15 @@ class AnomalyDetectionProcessor(MLProcessor):
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
 
+        # Same glob semantics as the agent's namepass/namedrop
+        self._name_filter = Filter(namepass, namedrop)
+
+        # One model per (metric name, numeric field names): metrics of different
+        # shapes cannot share a feature space.
+        # ponytail: series are not split by tags (all CPUs share one model); key on
+        # selected tags too if per-host/per-core baselines are needed.
+        self._series: Dict[tuple, Dict[str, Any]] = {}
+
         # Anomaly tracking
         self.anomaly_count = 0
         self.total_processed = 0
@@ -285,8 +301,78 @@ class AnomalyDetectionProcessor(MLProcessor):
 
         logging.info(f"Anomaly detection processor initialized (contamination={contamination})")
 
-    def process_prediction(self, metric: Metric, prediction: Tuple[np.ndarray, np.ndarray], confidence: float = None) -> Metric:
+    def should_process_metric(self, metric: Metric) -> bool:
+        return self._name_filter.filter_metric(metric)
+
+    def _features(self, metric: Metric) -> Tuple[tuple, List[float]]:
+        """(field names, values) of the numeric fields used as features"""
+        names, values = [], []
+        for field_name in (self.feature_fields or sorted(metric.fields)):
+            value = metric.fields.get(field_name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            names.append(field_name)
+            values.append(float(value))
+        return tuple(names), values
+
+    def process(self, metrics: List[Metric]) -> List[Metric]:
+        """Score each metric against the model of its series and learn from it.
+
+        A series is scored once its model has seen `min_training_samples` samples;
+        until then metrics pass through unchanged. The model is refitted on the
+        most recent samples every `update_interval` seconds."""
+        processed_metrics = []
+
+        for metric in metrics:
+            try:
+                names, values = self._features(metric) if self.should_process_metric(metric) else ((), [])
+                if not values:
+                    processed_metrics.append(metric)
+                    continue
+
+                series = self._series.setdefault((metric.name, names), {
+                    'model': None, 'samples': [], 'trained_at': 0.0})
+                model = series['model']
+
+                if model is not None:
+                    prediction = model.predict(np.array([values]))
+                    self.prediction_count += 1
+                    processed_metrics.append(self.process_prediction(metric, prediction, model=model))
+                else:
+                    # Warm-up: same tag keys as scored metrics, so outputs with a fixed
+                    # label set per metric (Prometheus) keep accepting the series
+                    metric.tags = {**metric.tags, 'anomaly_severity': 'none', 'anomaly_type': 'statistical'}
+                    processed_metrics.append(metric)
+                self.processed_count += 1
+
+                if not self.training_enabled:
+                    continue
+                samples = series['samples']
+                samples.append(values)
+                del samples[:-self.training_window]
+
+                due = model is None or (time.time() - series['trained_at']) >= self.update_interval
+                if due and len(samples) >= self.min_training_samples:
+                    candidate = AnomalyDetectionModel(
+                        name=f"anomaly_{metric.name}",
+                        contamination=self.contamination,
+                        n_estimators=self.model.n_estimators,
+                    ).fit(np.array(samples))
+                    series['trained_at'] = time.time()
+                    if candidate.is_trained():
+                        series['model'] = candidate
+                        self.training_count += len(samples)
+
+            except Exception as e:
+                logging.error(f"Error processing metric with anomaly detection: {e}")
+                processed_metrics.append(metric)  # Pass through on error
+
+        return processed_metrics
+
+    def process_prediction(self, metric: Metric, prediction: Tuple[np.ndarray, np.ndarray],
+                           confidence: float = None, model=None) -> Metric:
         """Process anomaly detection prediction"""
+        model = model or self.model
         try:
             predictions, scores = prediction
 
@@ -307,7 +393,9 @@ class AnomalyDetectionProcessor(MLProcessor):
                 updated_fields['anomaly_score'] = float(anomaly_score)
                 updated_fields['anomaly_threshold'] = self.alert_threshold
 
-            # Classify anomaly severity
+            # Classify anomaly severity (both tags are always present, see process())
+            updated_tags['anomaly_severity'] = 'none'
+            updated_tags['anomaly_type'] = 'statistical'
             if is_anomaly:
                 if anomaly_score < self.alert_threshold:
                     updated_tags['anomaly_severity'] = 'critical'
@@ -316,7 +404,6 @@ class AnomalyDetectionProcessor(MLProcessor):
                 else:
                     updated_tags['anomaly_severity'] = 'minor'
 
-                updated_tags['anomaly_type'] = 'statistical'
                 self.anomaly_count += 1
 
                 # Track recent anomalies
@@ -331,8 +418,8 @@ class AnomalyDetectionProcessor(MLProcessor):
                     self.recent_anomalies.pop(0)
 
             # Add statistical context if enabled
-            if self.include_context and hasattr(self.model, 'feature_stats'):
-                stats = self.model.feature_stats
+            if self.include_context and hasattr(model, 'feature_stats'):
+                stats = model.feature_stats
                 if stats:
                     updated_fields['anomaly_context_samples'] = stats.get('n_samples', 0)
 
@@ -391,7 +478,9 @@ class AnomalyDetectionProcessor(MLProcessor):
             'recent_anomalies_count': len(self.recent_anomalies),
             'contamination_setting': self.contamination,
             'sensitivity_setting': self.sensitivity,
-            'alert_threshold': self.alert_threshold
+            'alert_threshold': self.alert_threshold,
+            'series': len(self._series),
+            'model_trained': any(v['model'] is not None for v in self._series.values()),
         }
 
         # Merge with base ML processor stats

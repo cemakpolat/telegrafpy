@@ -16,7 +16,9 @@ class SlackOutputPlugin(OutputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 channel: Optional[str] = None,
+                 username: Optional[str] = None):
         if not webhook_url or not webhook_url.startswith('https://hooks.slack.com/'):
             raise ValueError("Invalid Slack webhook URL")
 
@@ -28,6 +30,8 @@ class SlackOutputPlugin(OutputPlugin):
         self.namedrop = namedrop
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
+        self.channel = channel
+        self.username = username
         self.last_send_time = 0
         self.metric_buffer = []
         self.session = requests.Session()
@@ -76,7 +80,12 @@ class SlackOutputPlugin(OutputPlugin):
         if len(metrics) > 20:
             lines.append(f"\n_... and {len(metrics) - 20} more metrics_")
 
-        return {"text": "\n".join(lines)}
+        message = {"text": "\n".join(lines)}
+        if self.channel:
+            message["channel"] = self.channel
+        if self.username:
+            message["username"] = self.username
+        return message
 
     def _send_with_retry(self, message: dict) -> bool:
         """Send message to Slack with retry logic and rate limiting"""

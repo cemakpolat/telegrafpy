@@ -5,6 +5,7 @@ Advanced windowing with tumbling, sliding, and session windows
 
 import time
 from typing import List, Dict, Any, Optional, Tuple
+from filter import Filter
 from base import AggregatorPlugin, Metric, TimeWindow
 
 
@@ -83,11 +84,8 @@ class WindowingAggregator(AggregatorPlugin):
 
     def should_process_metric(self, metric: Metric) -> bool:
         """Check if metric should be processed based on filters"""
-        if self.namepass and metric.name not in self.namepass:
-            return False
-        if self.namedrop and metric.name in self.namedrop:
-            return False
-        return True
+        # Glob patterns, same as the agent's own namepass/namedrop handling
+        return Filter(self.namepass, self.namedrop).filter_metric(metric)
 
     def should_process_field(self, field_name: str) -> bool:
         """Check if field should be processed based on filters"""
@@ -160,15 +158,17 @@ class WindowingAggregator(AggregatorPlugin):
             if not numeric_fields:
                 continue
 
-            window_id = self.get_tumbling_window_id(metric.timestamp)
+            # One window per time slot *and* series (name + tags)
+            metric_key = f"{metric.name}:{':'.join(f'{k}={v}' for k, v in sorted(metric.tags.items()))}"
+            window_id = (self.get_tumbling_window_id(metric.timestamp), metric_key)
 
             # Initialize window if needed
             if window_id not in self.windows:
-                window_start = int(window_id.split('_')[1])
+                window_start = int(window_id[0].split('_')[1])
                 self.windows[window_id] = {
                     'start': window_start,
                     'end': window_start + self.window_size_secs,
-                    'metric_key': f"{metric.name}:{':'.join(f'{k}={v}' for k, v in sorted(metric.tags.items()))}",
+                    'metric_key': metric_key,
                     'tags': metric.tags.copy(),
                     'name': metric.name,
                     'values': {}
@@ -183,7 +183,7 @@ class WindowingAggregator(AggregatorPlugin):
         # Emit closed windows
         current_window_id = self.get_tumbling_window_id(current_time)
         for window_id in list(self.windows.keys()):
-            if window_id != current_window_id:
+            if window_id[0] != current_window_id:
                 window = self.windows[window_id]
                 metric = self._create_aggregated_metric(
                     window['name'],
@@ -212,13 +212,15 @@ class WindowingAggregator(AggregatorPlugin):
 
             window_ids = self.get_sliding_window_ids(metric.timestamp)
 
+            metric_key = f"{metric.name}:{':'.join(f'{k}={v}' for k, v in sorted(metric.tags.items()))}"
             for window_id in window_ids:
+                window_id = (window_id, metric_key)
                 if window_id not in self.windows:
-                    window_start = int(window_id.split('_')[1])
+                    window_start = int(window_id[0].split('_')[1])
                     self.windows[window_id] = {
                         'start': window_start,
                         'end': window_start + self.window_size_secs,
-                        'metric_key': f"{metric.name}:{':'.join(f'{k}={v}' for k, v in sorted(metric.tags.items()))}",
+                        'metric_key': metric_key,
                         'tags': metric.tags.copy(),
                         'name': metric.name,
                         'values': {}
@@ -279,7 +281,7 @@ class WindowingAggregator(AggregatorPlugin):
                     # Start new session
                     self.session_state[metric_key] = {
                         'last_time': metric.timestamp,
-                        'values': numeric_fields,
+                        'values': {k: [v] for k, v in numeric_fields.items()},
                         'tags': metric.tags.copy(),
                         'name': metric.name
                     }
@@ -326,6 +328,19 @@ class WindowingAggregator(AggregatorPlugin):
             )
 
         return None
+
+    def flush(self) -> List[Metric]:
+        """Emit everything, including windows/sessions that are still open (shutdown)."""
+        results = super().flush()
+        for window in self.windows.values():
+            results.append(self._create_aggregated_metric(
+                window['name'], window['tags'], window['values'], window['end']))
+        for session in self.session_state.values():
+            results.append(self._create_aggregated_metric(
+                session['name'], session['tags'], session['values'], session['last_time']))
+        self.windows.clear()
+        self.session_state.clear()
+        return [m for m in results if m]
 
     def aggregate(self, metrics: List[Metric], window: TimeWindow) -> List[Metric]:
         """Aggregate metrics using the configured windowing strategy"""

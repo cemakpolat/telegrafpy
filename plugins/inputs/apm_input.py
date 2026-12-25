@@ -197,6 +197,15 @@ class APMInput(InputPlugin):
             self._metrics_queue.clear()
             return metrics
 
+    def initialize(self, config: Optional[Dict[str, Any]] = None) -> None:
+        """Lifecycle hook (PluginLifecycle.initialize_plugin): start listening."""
+        if not self.start_server():
+            raise RuntimeError(f"APM listener could not start on {self.listen_addr}:{self.listen_port}")
+
+    def close(self) -> None:
+        """Lifecycle hook (PluginManager stop): stop listening."""
+        self.stop_server()
+
     def start_server(self) -> bool:
         """Start the HTTP listener server."""
         try:
@@ -282,5 +291,6 @@ class APMInput(InputPlugin):
         """Stop the HTTP listener server."""
         if self._server:
             self._server.shutdown()
+            self._server.server_close()
             self._server = None
             logger.info("APM listener stopped")

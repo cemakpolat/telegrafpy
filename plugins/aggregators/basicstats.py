@@ -5,6 +5,7 @@ Calculates min, max, mean, median, standard deviation, and count for numeric met
 
 import statistics
 from typing import List, Dict, Any, Optional, Set
+from filter import Filter
 from base import AggregatorPlugin, Metric, TimeWindow, AggregationOp
 import time
 
@@ -67,15 +68,8 @@ class BasicStatsAggregator(AggregatorPlugin):
     def should_process_metric(self, metric: Metric) -> bool:
         """Check if metric should be processed based on filters"""
 
-        # Check namepass filter
-        if self.namepass and metric.name not in self.namepass:
-            return False
-
-        # Check namedrop filter
-        if self.namedrop and metric.name in self.namedrop:
-            return False
-
-        return True
+        # Glob patterns, same as the agent's own namepass/namedrop handling
+        return Filter(self.namepass, self.namedrop).filter_metric(metric)
 
     def should_process_field(self, field_name: str) -> bool:
         """Check if field should be processed based on filters"""

@@ -14,31 +14,65 @@ class CPUInputPlugin(InputPlugin):
     def __init__(self, interval: int = 5, namepass=None, namedrop=None, tagpass=None, tagdrop=None,
                  namespace: Optional[str] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 percpu: bool = False, totalcpu: bool = True,
+                 collect_cpu_time: bool = True, report_active: bool = False):
         self.interval = interval
+        self.percpu = percpu
+        self.totalcpu = totalcpu
+        self.collect_cpu_time = collect_cpu_time
+        self.report_active = report_active
+        self._last = self._snapshot()  # baseline, so gather() never has to block
         self.filter = Filter(namepass, namedrop, tagpass, tagdrop)
         self.namespace = namespace
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
 
+    def _snapshot(self) -> dict:
+        """Raw time counters keyed by the Telegraf cpu tag value."""
+        snap = {}
+        if self.totalcpu:
+            snap["cpu-total"] = psutil.cpu_times()
+        if self.percpu:
+            for i, times in enumerate(psutil.cpu_times(percpu=True)):
+                snap[f"cpu{i}"] = times
+        return snap
+
+    @staticmethod
+    def _total(times) -> float:
+        # Linux counts guest time inside user/nice already (same correction psutil makes)
+        return sum(times) - getattr(times, "guest", 0) - getattr(times, "guest_nice", 0)
+
     def gather(self) -> list[Metric]:
-        cpu_percent = psutil.cpu_percent(interval=1)
-        cpu_count = psutil.cpu_count(logical=True)
-        cpu_times = psutil.cpu_times()
+        # Usage is the delta since the previous gather (or the constructor), computed
+        # here instead of psutil.cpu_percent(): that one blocks or keeps per-thread state.
+        now = self._snapshot()
+        last, self._last = self._last, now
+        host = socket.gethostname()
 
-        metric = Metric(
-            name="cpu",
-            tags={"host": socket.gethostname()},
-            fields={
-                "usage_percent": cpu_percent,
-                "cpu_count": cpu_count,
-                "user_time": cpu_times.user,
-                "system_time": cpu_times.system,
-                "idle_time": cpu_times.idle,
-            },
-        )
+        metrics = []
+        for cpu, times in now.items():
+            prev = last.get(cpu, times)
+            total = self._total(times) - self._total(prev)
+            idle = times.idle - prev.idle
+            iowait = getattr(times, "iowait", 0) - getattr(prev, "iowait", 0)
 
-        # Apply the filter
-        if self.filter.filter_metric(metric):
-            return [metric]
-        return []
+            def pct(busy):
+                return round(min(100.0, max(0.0, 100.0 * busy / total)), 1) if total > 0 else 0.0
+
+            fields = {"usage_percent": pct(total - idle - iowait)}
+            if cpu == "cpu-total":
+                fields["cpu_count"] = psutil.cpu_count(logical=True)
+            if self.collect_cpu_time:
+                fields["user_time"] = times.user
+                fields["system_time"] = times.system
+                fields["idle_time"] = times.idle
+                if self.report_active:
+                    fields["active_time"] = self._total(times) - times.idle
+            if self.report_active:
+                fields["usage_active"] = pct(total - idle)
+
+            metric = Metric(name="cpu", tags={"host": host, "cpu": cpu}, fields=fields)
+            if self.filter.filter_metric(metric):
+                metrics.append(metric)
+        return metrics

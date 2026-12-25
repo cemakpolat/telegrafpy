@@ -1,3 +1,4 @@
+from filter import Filter
 from base import Metric, Processor
 from typing import Optional, List, Dict, Any
 import logging
@@ -68,11 +69,8 @@ class RegexProcessor(Processor):
 
     def _apply_filter(self, metric: Metric) -> bool:
         """Check if metric matches namepass/namedrop filters."""
-        if self.namepass and metric.name not in self.namepass:
-            return False
-        if self.namedrop and metric.name in self.namedrop:
-            return False
-        return True
+        # Glob patterns, same as the agent's own namepass/namedrop handling
+        return Filter(self.namepass, self.namedrop).filter_metric(metric)
 
     def process(self, metrics: List[Metric]) -> List[Metric]:
         """

@@ -5,10 +5,12 @@ Provides real-time aggregations over time windows
 
 import asyncio
 import logging
+import time
 from typing import List, Dict, Any, Optional
 from collections import defaultdict
 
 from base import Metric
+from filter import Filter
 from ..base import StreamProcessor, StreamWindow, WindowType
 
 
@@ -44,7 +46,20 @@ class WindowedAggregationProcessor(StreamProcessor):
             fielddrop: Optional field drop filter
             fieldpass: Optional field pass filter
         """
-        super().__init__(**kwargs)
+        # Agent-level keys the base class does not take; the agent applies them
+        for agent_key in ('interval', 'tagpass', 'tagdrop'):
+            kwargs.pop(agent_key, None)
+
+        # Config files give the window type as a string ("tumbling", "sliding")
+        if isinstance(kwargs.get('window_type'), str):
+            kwargs['window_type'] = WindowType(kwargs['window_type'].lower())
+        if kwargs.get('window_type') is WindowType.SESSION:
+            raise ValueError("session windows are not implemented; use 'tumbling' or 'sliding'")
+
+        super().__init__(namedrop=namedrop, **kwargs)
+
+        # Same glob semantics as the agent's namepass/namedrop
+        self._name_filter = Filter(kwargs.get('namepass'), namedrop)
 
         self.aggregation_functions = set(aggregation_functions or ['mean', 'count', 'min', 'max'])
         self.group_by_tags = set(group_by_tags or [])
@@ -118,8 +133,40 @@ class WindowedAggregationProcessor(StreamProcessor):
 
         return aggregations
 
+    def should_process_metric(self, metric: Metric) -> bool:
+        return self._name_filter.filter_metric(metric)
+
+    def process(self, metrics: List[Metric]) -> List[Metric]:
+        """Window the metrics, pass them through, and append the aggregates of every
+        window that has closed since the last batch."""
+        # ponytail: windows are closed when a batch arrives (plus flush() on shutdown),
+        # not by the base class's async loop, which discards its results; add a timer
+        # if an idle pipeline must still emit on time.
+        return super().process(metrics) + self._emit_closed_windows(time.time())
+
+    def flush(self) -> List[Metric]:
+        """Aggregate every open window now (called by the agent on shutdown)."""
+        if self.window_type is WindowType.SLIDING and self.active_windows:
+            # Overlapping windows hold the same metrics; emit only the one due next
+            oldest = min(self.active_windows.values(), key=lambda w: w.end_time)
+            self.active_windows = {oldest.window_id: oldest}
+        return self._emit_closed_windows(float('inf'))
+
+    def _emit_closed_windows(self, now: float) -> List[Metric]:
+        emitted = []
+        for window_id in [wid for wid, w in self.active_windows.items() if w.is_complete(now)]:
+            window = self.active_windows.pop(window_id)
+            emitted.extend(self.aggregate_window(window))
+            self.processed_windows += 1
+            self.processed_metrics += len(window.metrics)
+        return emitted
+
     async def process_window(self, window: StreamWindow) -> List[Metric]:
         """Process completed window and generate aggregated metrics"""
+        return self.aggregate_window(window)
+
+    def aggregate_window(self, window: StreamWindow) -> List[Metric]:
+        """Aggregated metrics for one window"""
         if not window.metrics:
             return []
 

@@ -1,3 +1,4 @@
+from filter import Filter
 from base import Metric, Processor
 from typing import Optional, List, Dict, Any
 import logging
@@ -43,11 +44,8 @@ class TemplateProcessor(Processor):
 
     def _apply_filter(self, metric: Metric) -> bool:
         """Check if metric matches namepass/namedrop filters."""
-        if self.namepass and metric.name not in self.namepass:
-            return False
-        if self.namedrop and metric.name in self.namedrop:
-            return False
-        return True
+        # Glob patterns, same as the agent's own namepass/namedrop handling
+        return Filter(self.namepass, self.namedrop).filter_metric(metric)
 
     def _try_go_template(self, template: str, context: Dict[str, Any]) -> Optional[str]:
         """
@@ -93,9 +91,6 @@ class TemplateProcessor(Processor):
 
                 return str(value)
 
-            # Replace field references
-            result = regex_module.sub(r'\{\{([^}]+)\}\}', replace_field, result)
-
             # Handle {{if .field}}...{{end}} blocks
             def replace_conditionals(text):
                 pattern = r'\{\{if\s+(\.[^\}]+)\}\}(.*?)\{\{end\}\}'
@@ -103,7 +98,7 @@ class TemplateProcessor(Processor):
                 offset = 0
 
                 for match in matches:
-                    field_name = match.group(1).lstrip('.')
+                    field_name = match.group(1).strip().lstrip('.')
                     block_content = match.group(2)
 
                     if context.get(field_name):
@@ -118,7 +113,12 @@ class TemplateProcessor(Processor):
 
                 return text
 
+            # Conditionals first: the field pattern below would otherwise swallow
+            # {{if ...}} and {{end}} as (empty) field references
             result = replace_conditionals(result)
+
+            # Replace field references
+            result = regex_module.sub(r'\{\{([^}]+)\}\}', replace_field, result)
             return result
 
         except Exception as e:

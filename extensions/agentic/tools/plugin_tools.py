@@ -22,7 +22,8 @@ def build_plugin_tools(pipeline, plugin_manager) -> List[ToolDefinition]:
         unsupported = []
 
         for key, value in params.items():
-            if hasattr(instance, key):
+            # Plain config attributes only: no private state, no methods
+            if not key.startswith("_") and hasattr(instance, key) and not callable(getattr(instance, key)):
                 diff[key] = {"old": getattr(instance, key), "new": value}
             else:
                 unsupported.append(key)
@@ -95,7 +96,7 @@ def build_plugin_tools(pipeline, plugin_manager) -> List[ToolDefinition]:
                 },
                 "required": ["name", "params"],
             },
-            risk_level=RiskLevel.LOW,
+            risk_level=RiskLevel.HIGH,  # can change any setting; dry_run=true previews are ungated
             handler=reconfigure_plugin,
             category="plugins",
         ),

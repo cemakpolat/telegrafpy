@@ -8,7 +8,7 @@ TelegrafPy is a comprehensive, modular metrics collection platform inspired by T
 ## 🚀 Quick Start
 
 ### Prerequisites
-- Python 3.9+
+- Python 3.10+
 - Docker & Docker Compose (optional)
 - AWS credentials (for the cloud extension)
 
@@ -161,6 +161,21 @@ pip install -r requirements.txt
 2. **Run with Configuration**
 ```bash
 python agent.py --config config/production.toml
+```
+
+### Several instances of one plugin
+
+Use an array of tables (double brackets). `alias` is optional and names the instance in logs, stats and `/plugins`:
+
+```toml
+[[outputs.file]]
+alias = "cpu"
+path = "cpu.jsonl"
+namepass = ["cpu"]
+
+[[outputs.file]]
+alias = "everything"
+path = "all.jsonl"
 ```
 
 ### Docker Deployment

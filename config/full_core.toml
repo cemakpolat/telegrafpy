@@ -188,7 +188,7 @@ if 'x509_cert' in metric.name:
 # ====================
 
 # System metrics statistical analysis
-[aggregators.basicstats]
+[[aggregators.basicstats]]
 period = 300  # 5 minute aggregation
 drop_original = false
 stats = ["min", "max", "mean", "median", "stddev", "count"]
@@ -212,8 +212,9 @@ calculate_delta = true
 namepass = ["kubernetes_node", "kubernetes_pod"]
 fieldpass = ["cpu_requests_cores", "memory_requests_bytes", "containers_total"]
 
-# Certificate status aggregation
-[aggregators.basicstats.cert_status]
+# Certificate status aggregation (a second basicstats instance)
+[[aggregators.basicstats]]
+alias = "cert_status"
 period = 3600  # 1 hour aggregation
 drop_original = false
 stats = ["min", "max", "mean", "count"]

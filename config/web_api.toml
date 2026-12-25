@@ -76,9 +76,8 @@ key = "environment"
 value = "web_api_demo"
 namepass = ["cpu", "ram", "network", "system"]
 
-[processors.add_tag.datacenter]
-key = "datacenter"
-value = "web-enabled-dc"
+[processors.add_tag.tags]
+datacenter = "web-enabled-dc"
 
 # Basic aggregation for demonstration
 [aggregators.basicstats]

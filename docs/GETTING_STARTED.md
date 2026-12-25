@@ -15,7 +15,7 @@ This guide will help you get TelegrafPy up and running quickly, from basic syste
 ## System Requirements
 
 ### Minimum Requirements
-- **Python**: 3.8 or higher
+- **Python**: 3.10 or higher
 - **Memory**: 512MB RAM
 - **Disk**: 100MB free space
 - **OS**: Linux, macOS, Windows (Linux recommended)

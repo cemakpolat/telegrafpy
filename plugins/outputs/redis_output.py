@@ -19,11 +19,14 @@ class RedisOutputPlugin(OutputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 key_prefix: str = "metrics:",
+                 expiration: Optional[int] = None):  # alias for ttl
         self.host = host
         self.port = port
         self.db = db
-        self.ttl = ttl
+        self.ttl = ttl if expiration is None else expiration
+        self.key_prefix = key_prefix
         self.use_streams = use_streams
         self.stream_maxlen = stream_maxlen
         self.namespace = namespace
@@ -95,7 +98,7 @@ class RedisOutputPlugin(OutputPlugin):
     def _write_to_stream(self, metric: Metric):
         """Write metric to Redis Stream"""
         try:
-            stream_key = f"metrics:stream:{metric.name}"
+            stream_key = f"{self.key_prefix}stream:{metric.name}"
             metric_data = {
                 "name": metric.name,
                 "tags": json.dumps(metric.tags if hasattr(metric, 'tags') else {}),
@@ -125,7 +128,7 @@ class RedisOutputPlugin(OutputPlugin):
         try:
             # Use timestamp in key to make it unique
             timestamp = int(time.time() * 1000)  # milliseconds
-            key = f"metrics:{metric.name}:{timestamp}"
+            key = f"{self.key_prefix}{metric.name}:{timestamp}"
 
             metric_json = self._serialize_metric(metric)
 

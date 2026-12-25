@@ -65,7 +65,7 @@ class ObservabilityOutput(OutputPlugin):
         elif self.platform == "splunk":
             self.api_host = api_host or "https://localhost:8088"
         elif self.platform == "newrelic":
-            self.api_host = api_host or "https://api.newrelic.com"
+            self.api_host = api_host or "https://metric-api.newrelic.com"
 
         # Test connectivity
         try:
@@ -100,15 +100,7 @@ class ObservabilityOutput(OutputPlugin):
                 if response.status_code != 200:
                     raise Exception(f"Splunk HEC returned {response.status_code}")
 
-            elif self.platform == "newrelic":
-                # Test New Relic connection
-                response = requests.get(
-                    f"{self.api_host}/v1/accounts",
-                    headers={"API-Key": self.api_key},
-                    timeout=self.timeout_secs
-                )
-                if response.status_code != 200:
-                    raise Exception(f"New Relic returned {response.status_code}")
+            # (New Relic's Metric API has no validation endpoint: the first write tells)
 
         except requests.Timeout:
             raise Exception(f"Connection to {self.platform} timed out")
@@ -128,16 +120,19 @@ class ObservabilityOutput(OutputPlugin):
                 continue
 
             # fielddrop filter (remove these fields)
+            # (on a copy: the same Metric object is handed to every output)
+            fields = metric.fields
             if self.fielddrop:
-                metric.fields = {k: v for k, v in metric.fields.items() if k not in self.fielddrop}
+                fields = {k: v for k, v in fields.items() if k not in self.fielddrop}
 
             # fieldpass filter (keep only these fields)
             if self.fieldpass:
-                metric.fields = {k: v for k, v in metric.fields.items() if k in self.fieldpass}
+                fields = {k: v for k, v in fields.items() if k in self.fieldpass}
 
             # Skip metrics with no fields after filtering
-            if metric.fields:
-                filtered.append(metric)
+            if fields:
+                filtered.append(metric if fields is metric.fields
+                                else Metric(metric.name, metric.tags, fields, metric.timestamp))
 
         return filtered
 
@@ -190,8 +185,11 @@ class ObservabilityOutput(OutputPlugin):
                 return len(series)
             else:
                 logger.error(f"Datadog returned {response.status_code}: {response.text}")
-                return 0
+                return None if response.status_code >= 500 else 0
 
+        except requests.RequestException as e:
+            logger.error(f"Error writing to Datadog: {e}")
+            return None
         except Exception as e:
             logger.error(f"Error writing to Datadog: {e}")
             return 0
@@ -239,7 +237,7 @@ class ObservabilityOutput(OutputPlugin):
             # Post to Splunk HEC
             response = requests.post(
                 f"{self.api_host}/services/collector",
-                json={"event": events},
+                data="\n".join(json.dumps(event) for event in events),
                 headers={"Authorization": f"Splunk {self.api_key}"},
                 verify=False,  # Splunk often uses self-signed certs
                 timeout=self.timeout_secs
@@ -250,8 +248,11 @@ class ObservabilityOutput(OutputPlugin):
                 return metric_count
             else:
                 logger.error(f"Splunk returned {response.status_code}: {response.text}")
-                return 0
+                return None if response.status_code >= 500 else 0
 
+        except requests.RequestException as e:
+            logger.error(f"Error writing to Splunk: {e}")
+            return None
         except Exception as e:
             logger.error(f"Error writing to Splunk: {e}")
             return 0
@@ -299,9 +300,9 @@ class ObservabilityOutput(OutputPlugin):
 
             # Post to New Relic
             response = requests.post(
-                f"{self.api_host}/v1/metrics",
-                json=metrics_data,
-                headers={"API-Key": self.api_key},
+                f"{self.api_host}/metric/v1",
+                json=[metrics_data],
+                headers={"Api-Key": self.api_key},
                 timeout=self.timeout_secs
             )
 
@@ -310,14 +311,17 @@ class ObservabilityOutput(OutputPlugin):
                 return len(metrics_data["metrics"])
             else:
                 logger.error(f"New Relic returned {response.status_code}: {response.text}")
-                return 0
+                return None if response.status_code >= 500 else 0
 
+        except requests.RequestException as e:
+            logger.error(f"Error writing to New Relic: {e}")
+            return None
         except Exception as e:
             logger.error(f"Error writing to New Relic: {e}")
             return 0
 
-    def _write_batch(self, metrics: List[Metric]) -> int:
-        """Dispatch batch write to appropriate platform."""
+    def _write_batch(self, metrics: List[Metric]) -> Optional[int]:
+        """Dispatch batch write to appropriate platform (None = failed, send again)."""
         if self.platform == "datadog":
             return self._write_datadog(metrics)
         elif self.platform == "splunk":
@@ -326,9 +330,41 @@ class ObservabilityOutput(OutputPlugin):
             return self._write_newrelic(metrics)
         return 0
 
+    def _flush_buffer(self) -> int:
+        """Send everything that is buffered, batch_size metrics per request."""
+        total_written = 0
+
+        while self.metric_buffer:
+            batch = self.metric_buffer[:self.batch_size]
+
+            written = None
+            wait_time = 1.0
+            for attempt in range(max(1, self.max_retries)):
+                written = self._write_batch(batch)
+                if written is not None:
+                    break
+                if attempt < self.max_retries - 1:
+                    logger.warning(f"Write attempt {attempt + 1} failed, retrying in {wait_time}s...")
+                    time.sleep(wait_time)
+                    wait_time *= 2
+
+            if written is None:
+                # Still failing: keep the metrics for the next write().
+                # ponytail: at most 10 batches are held during an outage (oldest
+                # dropped first); a disk-backed queue is the upgrade.
+                logger.error(f"Failed to write batch after {self.max_retries} attempts, will retry on next write")
+                del self.metric_buffer[:-self.batch_size * 10]
+                break
+
+            del self.metric_buffer[:len(batch)]
+            total_written += written
+
+        return total_written
+
     def write(self, metrics: List[Metric]) -> int:
         """
-        Write metrics to observability platform with batching and retry logic.
+        Write metrics to observability. Everything is sent right away, in requests of
+        at most batch_size metrics; a batch that fails stays buffered for the next call.
 
         Args:
             metrics: List of metrics to write
@@ -336,10 +372,6 @@ class ObservabilityOutput(OutputPlugin):
         Returns:
             Number of metrics written
         """
-        if not self.connected:
-            logger.warning(f"{self.platform} not connected, skipping metrics")
-            return 0
-
         if not metrics:
             return 0
 
@@ -350,39 +382,11 @@ class ObservabilityOutput(OutputPlugin):
             if not filtered_metrics:
                 return 0
 
-            # Add to buffer
             self.metric_buffer.extend(filtered_metrics)
-
-            total_written = 0
-
-            # Write batches with retry logic
-            while len(self.metric_buffer) >= self.batch_size:
-                batch = self.metric_buffer[:self.batch_size]
-                self.metric_buffer = self.metric_buffer[self.batch_size:]
-
-                for attempt in range(self.max_retries):
-                    try:
-                        written = self._write_batch(batch)
-                        if written > 0:
-                            total_written += written
-                        break
-                    except Exception as e:
-                        if attempt < self.max_retries - 1:
-                            wait_time = 2 ** attempt  # Exponential backoff
-                            logger.warning(f"Write attempt {attempt + 1} failed: {e}, retrying in {wait_time}s...")
-                            time.sleep(wait_time)
-                        else:
-                            logger.error(f"Failed to write batch after {self.max_retries} attempts")
-                            # Put failed metrics back in buffer
-                            self.metric_buffer = batch + self.metric_buffer
-                            self.connected = False
-                            break
-
-            return total_written
+            return self._flush_buffer()
 
         except Exception as e:
             logger.error(f"Error in observability write: {e}")
-            self.connected = False
             return 0
 
     def close(self):

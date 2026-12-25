@@ -9,7 +9,11 @@ class Http_apiInputPlugin(InputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 method: str = "GET"):
+        self.method = method.lower()
+        if self.method not in ("get", "post", "put", "patch", "delete", "head"):
+            raise ValueError(f"Unsupported HTTP method: {method}")
         self.url = url
         self.interval = interval
         self.timeout = timeout
@@ -23,8 +27,8 @@ class Http_apiInputPlugin(InputPlugin):
 
     def gather(self) -> list[Metric]:
         try:
-            # Make an HTTP GET request to the API with proper configuration
-            response = requests.get(
+            # requests.get / requests.post / ... chosen by the configured method
+            response = getattr(requests, self.method)(
                 self.url,
                 timeout=self.timeout,
                 headers=self.headers,

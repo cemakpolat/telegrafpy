@@ -166,7 +166,12 @@ class DatabaseInput(InputPlugin):
 
         conn = None
         try:
-            conn = self._pool.getconn()
+            # psycopg2 pools hand out connections with getconn()/putconn(),
+            # mysql.connector pools with get_connection()/conn.close()
+            if self.db_type == "postgresql":
+                conn = self._pool.getconn()
+            else:
+                conn = self._pool.get_connection()
             cursor = conn.cursor()
 
             # Set timeout
@@ -219,7 +224,13 @@ class DatabaseInput(InputPlugin):
         finally:
             if conn:
                 try:
-                    self._pool.putconn(conn)
+                    # End the transaction: a failed query would otherwise leave the
+                    # pooled connection unusable ("current transaction is aborted")
+                    conn.rollback()
+                    if self.db_type == "postgresql":
+                        self._pool.putconn(conn)
+                    else:
+                        conn.close()
                 except Exception as e:
                     logger.debug(f"Error returning connection to pool: {e}")
 
@@ -228,6 +239,9 @@ class DatabaseInput(InputPlugin):
     def gather(self) -> List[Metric]:
         """Gather database metrics."""
         with self._lock:
+            if not self._pool:
+                # Database was unreachable earlier (e.g. at startup): try again
+                self._initialize_pool()
             if not self._pool:
                 return []
 

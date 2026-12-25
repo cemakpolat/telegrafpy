@@ -6,6 +6,7 @@ Computes percentiles (p50, p95, p99) for numeric metrics using reservoir samplin
 import statistics
 import time
 from typing import List, Dict, Any, Optional
+from filter import Filter
 from base import AggregatorPlugin, Metric, TimeWindow
 
 
@@ -89,11 +90,8 @@ class PercentileAggregator(AggregatorPlugin):
 
     def should_process_metric(self, metric: Metric) -> bool:
         """Check if metric should be processed based on filters"""
-        if self.namepass and metric.name not in self.namepass:
-            return False
-        if self.namedrop and metric.name in self.namedrop:
-            return False
-        return True
+        # Glob patterns, same as the agent's own namepass/namedrop handling
+        return Filter(self.namepass, self.namedrop).filter_metric(metric)
 
     def should_process_field(self, field_name: str) -> bool:
         """Check if field should be processed based on filters"""

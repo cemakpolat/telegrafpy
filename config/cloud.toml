@@ -132,9 +132,8 @@ key = "environment"
 value = "cloud_demo"
 namepass = ["cpu", "ram", "network", "cloud_*"]
 
-[processors.add_tag.source]
-key = "data_source"
-value = "hybrid_local_cloud"
+[processors.add_tag.tags]
+data_source = "hybrid_local_cloud"
 
 # Basic aggregation for cloud metrics
 [aggregators.basicstats]
@@ -156,19 +155,20 @@ rotation_interval = "2h"
 rotation_max_size = "100MB"
 rotation_max_archives = 12
 
-[outputs.influxdb]
+[[outputs.influxdb]]
 host = "localhost"
 port = 8086
 database = "telegrafpy_cloud"
 timeout = 15
 
-# Separate InfluxDB for aggregated cloud metrics
-[outputs.influxdb.aggregated]
+# Separate InfluxDB database for aggregated cloud metrics (a second instance)
+[[outputs.influxdb]]
+alias = "aggregated"
 host = "localhost"
 port = 8086
 database = "telegrafpy_cloud_agg"
 timeout = 15
-namepass = ["*_stats"]              # Aggregated metrics
+namepass = ["*_basicstats"]         # Aggregated metrics
 
 # Prometheus output optimized for cloud metrics
 [outputs.prometheus]

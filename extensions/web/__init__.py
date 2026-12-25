@@ -1,5 +1,5 @@
 # Web API Extension for TelegrafPy
-# Optional REST API for management and monitoring
+# Optional REST API for monitoring
 
 import logging
 

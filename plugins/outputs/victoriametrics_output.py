@@ -82,16 +82,19 @@ class VictoriaMetricsOutput(OutputPlugin):
                 continue
 
             # fielddrop filter (remove these fields)
+            # (on a copy: the same Metric object is handed to every output)
+            fields = metric.fields
             if self.fielddrop:
-                metric.fields = {k: v for k, v in metric.fields.items() if k not in self.fielddrop}
+                fields = {k: v for k, v in fields.items() if k not in self.fielddrop}
 
             # fieldpass filter (keep only these fields)
             if self.fieldpass:
-                metric.fields = {k: v for k, v in metric.fields.items() if k in self.fieldpass}
+                fields = {k: v for k, v in fields.items() if k in self.fieldpass}
 
             # Skip metrics with no fields after filtering
-            if metric.fields:
-                filtered.append(metric)
+            if fields:
+                filtered.append(metric if fields is metric.fields
+                                else Metric(metric.name, metric.tags, fields, metric.timestamp))
 
         return filtered
 
@@ -114,7 +117,10 @@ class VictoriaMetricsOutput(OutputPlugin):
 
         # Format tags
         if metric.tags:
-            tag_pairs = [f'{k}="{v}"' for k, v in sorted(metric.tags.items())]
+            # Label values are quoted: escape backslash, quote and newline
+            def escape(value):
+                return str(value).replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
+            tag_pairs = [f'{k}="{escape(v)}"' for k, v in sorted(metric.tags.items())]
             tags_str = "{" + ",".join(tag_pairs) + "}"
         else:
             tags_str = ""
@@ -132,7 +138,8 @@ class VictoriaMetricsOutput(OutputPlugin):
             metrics: List of metrics to write
 
         Returns:
-            Number of metrics successfully written
+            Number of values written, or None if the request failed and the
+            batch should be sent again (server error, timeout, connection error)
         """
         if not metrics:
             return 0
@@ -185,29 +192,62 @@ class VictoriaMetricsOutput(OutputPlugin):
 
             if response.status_code in [200, 204]:
                 logger.debug(f"Wrote {metric_count} metrics to VictoriaMetrics")
+                self.connected = True
                 return metric_count
             elif response.status_code >= 500:
                 # Server error, should retry
                 logger.warning(f"VictoriaMetrics server error {response.status_code}: {response.text}")
-                return 0
+                return None
             else:
                 logger.error(f"VictoriaMetrics returned {response.status_code}: {response.text}")
                 return 0
 
         except requests.Timeout:
             logger.error(f"VictoriaMetrics request timeout after {self.timeout_secs}s")
-            return 0
+            return None
         except requests.ConnectionError as e:
             logger.error(f"VictoriaMetrics connection error: {e}")
             self.connected = False
-            return 0
+            return None
         except Exception as e:
             logger.error(f"Error writing batch to VictoriaMetrics: {e}")
             return 0
 
+    def _flush_buffer(self) -> int:
+        """Send everything that is buffered, batch_size metrics per request."""
+        total_written = 0
+
+        while self.metric_buffer:
+            batch = self.metric_buffer[:self.batch_size]
+
+            written = None
+            wait_time = 1.0
+            for attempt in range(max(1, self.max_retries)):
+                written = self._write_batch(batch)
+                if written is not None:
+                    break
+                if attempt < self.max_retries - 1:
+                    logger.warning(f"Write attempt {attempt + 1} failed, retrying in {wait_time}s...")
+                    time.sleep(wait_time)
+                    wait_time *= self.backoff_factor
+
+            if written is None:
+                # Still failing: keep the metrics for the next write().
+                # ponytail: at most 10 batches are held during an outage (oldest
+                # dropped first); a disk-backed queue is the upgrade.
+                logger.error(f"Failed to write batch after {self.max_retries} attempts, will retry on next write")
+                del self.metric_buffer[:-self.batch_size * 10]
+                break
+
+            del self.metric_buffer[:len(batch)]
+            total_written += written
+
+        return total_written
+
     def write(self, metrics: List[Metric]) -> int:
         """
-        Write metrics to VictoriaMetrics with batching and retry logic.
+        Write metrics to VictoriaMetrics. Everything is sent right away, in requests of
+        at most batch_size metrics; a batch that fails stays buffered for the next call.
 
         Args:
             metrics: List of metrics to write
@@ -215,10 +255,6 @@ class VictoriaMetricsOutput(OutputPlugin):
         Returns:
             Number of metrics written
         """
-        if not self.connected:
-            logger.warning("VictoriaMetrics not connected, skipping metrics")
-            return 0
-
         if not metrics:
             return 0
 
@@ -229,40 +265,11 @@ class VictoriaMetricsOutput(OutputPlugin):
             if not filtered_metrics:
                 return 0
 
-            # Add to buffer
             self.metric_buffer.extend(filtered_metrics)
-
-            total_written = 0
-
-            # Write batches with exponential backoff retry logic
-            while len(self.metric_buffer) >= self.batch_size:
-                batch = self.metric_buffer[:self.batch_size]
-                self.metric_buffer = self.metric_buffer[self.batch_size:]
-
-                wait_time = 1.0
-                for attempt in range(self.max_retries):
-                    try:
-                        written = self._write_batch(batch)
-                        if written > 0:
-                            total_written += written
-                        break
-                    except Exception as e:
-                        if attempt < self.max_retries - 1:
-                            logger.warning(f"Write attempt {attempt + 1} failed: {e}, retrying in {wait_time}s...")
-                            time.sleep(wait_time)
-                            wait_time *= self.backoff_factor
-                        else:
-                            logger.error(f"Failed to write batch after {self.max_retries} attempts")
-                            # Put failed metrics back in buffer for next attempt
-                            self.metric_buffer = batch + self.metric_buffer
-                            self.connected = False
-                            break
-
-            return total_written
+            return self._flush_buffer()
 
         except Exception as e:
             logger.error(f"Error in VictoriaMetrics write: {e}")
-            self.connected = False
             return 0
 
     def close(self):
