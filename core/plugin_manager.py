@@ -231,7 +231,8 @@ class PluginRegistry:
 
 
 # Config keys every plugin may carry; the agent applies them (see agent._apply_common_config)
-AGENT_KEYS = {"interval", "namepass", "namedrop", "tagpass", "tagdrop", "process_timeout"}
+AGENT_KEYS = {"interval", "namepass", "namedrop", "tagpass", "tagdrop", "namespace", "fieldpass", "fielddrop",
+              "process_timeout"}
 
 
 class PluginManager:
@@ -531,7 +532,10 @@ class PluginManager:
             valid_params.update(extra)
         else:
             # AGENT_KEYS are applied by the agent itself (agent), not the plugin
-            unknown = sorted(set(extra) - AGENT_KEYS)
+            unknown = set(extra) - AGENT_KEYS
+            if issubclass(plugin_class, AggregatorPlugin):
+                unknown |= set(extra) & {"fieldpass", "fielddrop"}  # aggregators apply these themselves
+            unknown = sorted(unknown)
             if unknown:
                 logging.warning(f"{plugin_class.__name__}: ignoring unknown config keys: {', '.join(unknown)}")
 

@@ -3,6 +3,7 @@ import redis
 import logging
 from typing import Optional, List
 from base import read_result, Metric, InputPlugin
+from plugins.tls import redis_tls
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +17,13 @@ class RedisInputPlugin(InputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 username: Optional[str] = None,
+                 tls: bool = False,
+                 tls_ca_cert: Optional[str] = None,
+                 tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None,
+                 tls_insecure: bool = False):
         self.host = host
         self.port = port
         self.db = db
@@ -33,10 +40,12 @@ class RedisInputPlugin(InputPlugin):
                 host=host,
                 port=port,
                 db=db,
+                username=username,
                 password=password,
                 decode_responses=True,
                 socket_timeout=5,
-                socket_connect_timeout=5
+                socket_connect_timeout=5,
+                **redis_tls(tls, tls_ca_cert, tls_cert, tls_key, tls_insecure)
             )
             # Test connection
             self.client.ping()

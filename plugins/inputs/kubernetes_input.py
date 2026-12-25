@@ -24,6 +24,8 @@ class KubernetesInput(InputPlugin):
     - Custom resource monitoring
     """
 
+    own_settings = ("namespace",)  # the cluster's namespace, not the filter on metric names
+
     def __init__(self,
                  interval: int = 60,
                  kubeconfig_path: Optional[str] = None,

@@ -393,8 +393,8 @@ class TelegrafPyV2:
             plugin.flush = limited(plugin.flush)
 
     def _apply_common_config(self, plugin, plugin_config: Dict[str, Any], method: str):
-        """Apply interval and namepass/namedrop/tagpass/tagdrop for any plugin,
-        whether or not its constructor knows about them."""
+        """Apply interval and the filters (namepass, namedrop, tagpass, tagdrop, namespace,
+        fieldpass, fielddrop) for any plugin, whether or not it knows about them."""
         if method == "gather":
             if "interval" in plugin_config:
                 plugin.interval = plugin_config["interval"]
@@ -404,35 +404,68 @@ class TelegrafPyV2:
         if method == "process" and plugin_config.get("process_timeout"):
             self._limit_process_time(plugin, plugin_config["process_timeout"])
 
-        keys = ("namepass", "namedrop", "tagpass", "tagdrop")
-        if not any(plugin_config.get(k) for k in keys):
+        def setting(key):
+            return None if key in getattr(plugin, "own_settings", ()) else plugin_config.get(key)
+
+        names = [setting(k) for k in ("namepass", "namedrop", "tagpass", "tagdrop")]
+        namespace = setting("namespace")
+        # Aggregators only ignore these fields, the original metrics must keep them
+        fieldpass, fielddrop = (None, None) if method == "process_metrics" else (
+            setting("fieldpass"), setting("fielddrop"))
+        if not (any(names) or namespace or fieldpass or fielddrop):
             return
-        keep = Filter(*(plugin_config.get(k) for k in keys)).filter_metric
+        matches = Filter(*names).filter_metric
         original = getattr(plugin, method)
 
+        def keep(metric):
+            return matches(metric) and (not namespace or metric.name.startswith(namespace))
+
+        def select(metrics):
+            """The matching metrics, with only the wanted fields"""
+            selected = [m for m in metrics if keep(m)]
+            if fieldpass or fielddrop:
+                # Copies: if a processor fails, the batch goes on without its changes
+                selected = [Metric(m.name, m.tags, fields, m.timestamp) for m in selected if (fields := {
+                    k: v for k, v in m.fields.items()
+                    if (not fieldpass or k in fieldpass) and k not in (fielddrop or ())})]
+            return selected
+
         if method == "gather":
-            # Inputs: drop non-matching metrics after gathering
+            # Inputs: drop the rest after gathering, also from a read that failed partly
+            def select_partial(error):
+                if getattr(error, "metrics", None):
+                    error.metrics = select(error.metrics)
+
             if asyncio.iscoroutinefunction(original):
                 @functools.wraps(original)
                 async def wrapped():
-                    return [m for m in (await original() or []) if keep(m)]
+                    try:
+                        metrics = await original()
+                    except Exception as e:
+                        select_partial(e)
+                        raise
+                    return None if metrics is None else select(metrics)
             else:
                 @functools.wraps(original)
                 def wrapped():
-                    return [m for m in (original() or []) if keep(m)]
+                    try:
+                        metrics = original()
+                    except Exception as e:
+                        select_partial(e)
+                        raise
+                    return None if metrics is None else select(metrics)
         elif method == "write":
-            # Outputs: only write matching metrics
+            # Outputs: only write what matches
             @functools.wraps(original)
             def wrapped(metrics):
-                selected = [m for m in metrics if keep(m)]
+                selected = select(metrics)
                 return original(selected) if selected else None
         else:
             # Processors/aggregators: non-matching metrics pass through untouched
             @functools.wraps(original)
             def wrapped(metrics):
-                selected = [m for m in metrics if keep(m)]
                 rest = [m for m in metrics if not keep(m)]
-                return (original(selected) or []) + rest
+                return (original(select(metrics)) or []) + rest
 
         setattr(plugin, method, wrapped)
 
@@ -714,19 +747,21 @@ class TelegrafPyV2:
         return any(info.instance is plugin and getattr(info, "state", None) is PluginState.PAUSED
                    for info in (manager.get_all_plugins().values() if manager else ()))
 
+    def failing_plugins(self) -> List[str]:
+        """Plugins that could not be created or whose last 3 calls all failed"""
+        return [name for name, spec in list(self._loaded.items())
+                if not spec.plugin or self._failures.get(name, 0) >= 3]
+
     async def _supervisor(self):
         """[plugin_manager] auto_restart_failed: every health_check_interval, restart
-        plugins that could not be created or whose last 3 calls all failed, at most
-        max_restart_attempts times until they work again."""
+        the failing plugins, at most max_restart_attempts times until they work again."""
         while self.running:
             settings = self.config.get("plugin_manager", {})
             await asyncio.sleep(settings.get("health_check_interval", 30.0))
             if not settings.get("auto_restart_failed", False):
                 continue
             limit = settings.get("max_restart_attempts", 3)
-            for name, spec in list(self._loaded.items()):
-                if spec.plugin and self._failures.get(name, 0) < 3:
-                    continue
+            for name in self.failing_plugins():
                 attempt = self._restarts.get(name, 0) + 1
                 if attempt > limit:
                     continue
@@ -797,6 +832,8 @@ class TelegrafPyV2:
         """Add to a plugin's own counters: metrics gathered (inputs), received
         (processors, aggregators) or written (outputs), and failures. A call that failed
         only partly counts as an error, but not towards an automatic restart."""
+        if error is not None:
+            self.internal_metrics["errors"] += 1
         manager = getattr(self, "plugin_manager", None)
         # By instance: only outputs carry their configured name
         for name, info in manager.get_all_plugins().items() if manager else ():
@@ -909,7 +946,6 @@ class TelegrafPyV2:
                     self._record_plugin(processor, received)
                 except Exception as e:
                     logging.error(f"Processor {processor.__class__.__name__} failed, skipped for this batch: {e}")
-                    self.internal_metrics["errors"] += 1
                     self._record_plugin(processor, error=e)
 
             # Remember current values for the agentic tools. Here, so that processors have
@@ -940,7 +976,6 @@ class TelegrafPyV2:
                         self._record_plugin(aggregator, len(current_metrics_in_pipeline))
                     except Exception as e:
                         logging.error(f"Aggregator {aggregator.__class__.__name__} failed on this batch: {e}")
-                        self.internal_metrics["errors"] += 1
                         self._record_plugin(aggregator, error=e)
                         # It aggregated nothing, so it has no claim to drop the raw metrics
                         aggregated_and_original_metrics = current_metrics_in_pipeline

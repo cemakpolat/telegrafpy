@@ -17,23 +17,24 @@ def component_health(agent) -> dict:
     if agent.output_manager:
         outputs = agent.output_manager.get_performance_metrics()
         components["outputs"] = {
-            # no outputs configured is a valid setup; all outputs down is not
-            "healthy": outputs["total_outputs"] == 0 or outputs["healthy_outputs"] > 0,
+            "healthy": outputs["failed_outputs"] == 0,
             "healthy_outputs": outputs["healthy_outputs"],
             "total_outputs": outputs["total_outputs"],
         }
     if agent.plugin_manager:
         plugins = agent.plugin_manager.get_performance_metrics()
-        components["plugins"] = {"healthy": plugins["error_plugins"] == 0,
+        failing = len(agent.failing_plugins())  # their names need the API key: see /plugins
+        components["plugins"] = {"healthy": failing == 0,
                                  "running": plugins["running_plugins"],
-                                 "error": plugins["error_plugins"]}
+                                 "error": failing}
     return components
 
 
 @router.get("/health")
 @router.get("/health/detailed")
 def health(request: Request):
-    """Always 200 while the process serves requests; `status` says how well."""
+    """Always 200 while the process serves requests; `status` says how well. A server that
+    is down must not make Docker or Kubernetes restart the agent."""
     agent = request.app.state.agent
     components = component_health(agent) if agent else {}
     healthy = bool(components) and all(c["healthy"] for c in components.values())

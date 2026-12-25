@@ -6,6 +6,7 @@ import time
 from datetime import datetime
 from typing import Optional, List
 from base import Metric, OutputPlugin, WriteError
+from plugins.tls import redis_tls
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +22,13 @@ class RedisOutputPlugin(OutputPlugin):
                  fielddrop: Optional[List[str]] = None,
                  fieldpass: Optional[List[str]] = None,
                  key_prefix: str = "metrics:",
-                 expiration: Optional[int] = None):  # alias for ttl
+                 expiration: Optional[int] = None,  # alias for ttl
+                 username: Optional[str] = None,
+                 tls: bool = False,
+                 tls_ca_cert: Optional[str] = None,
+                 tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None,
+                 tls_insecure: bool = False):
         self.host = host
         self.port = port
         self.db = db
@@ -39,10 +46,12 @@ class RedisOutputPlugin(OutputPlugin):
             host=host,
             port=port,
             db=db,
+            username=username,
             password=password,
             decode_responses=False,
             socket_timeout=5,
-            socket_connect_timeout=5
+            socket_connect_timeout=5,
+            **redis_tls(tls, tls_ca_cert, tls_cert, tls_key, tls_insecure)
         )
         try:
             self.client.ping()

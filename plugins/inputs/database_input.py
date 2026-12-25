@@ -128,14 +128,14 @@ class DatabaseInput(InputPlugin):
         """Parse MySQL connection string."""
         import re
 
-        # Format: user:password@host:port/database
+        # Format: [mysql://]user:password@host:port/database
         match = re.match(
-            r'(?:([^:@]+)(?::([^@]*))?@)?([^:/]+)(?::(\d+))?(?:/(.+))?',
+            r'(?:\w+://)?(?:([^:@]+)(?::([^@]*))?@)?([^:/]+)(?::(\d+))?(?:/(.+))?',
             conn_str
         )
 
         if not match:
-            raise ValueError(f"Invalid MySQL connection string: {conn_str}")
+            raise ValueError("Invalid MySQL connection string, expected user:password@host:port/database")
 
         user, password, host, port, database = match.groups()
 

@@ -26,14 +26,29 @@ def prometheus_text(agent) -> str:
          counters["total_metrics_processed"]),
         ("telegrafpy_metrics_sent_total", "counter", "Metrics written to at least one output",
          counters["total_metrics_sent"]),
-        ("telegrafpy_errors_total", "counter", "Pipeline errors", counters["errors"]),
+        ("telegrafpy_errors_total", "counter", "Failed plugin calls, dropped metrics and other pipeline errors", counters["errors"]),
         ("telegrafpy_buffer_utilization_ratio", "gauge", "Fill level of the metric buffer (0-1)",
          agent.metric_buffer.get_performance_metrics()["buffer_utilization"] if agent.metric_buffer else 0),
         ("telegrafpy_uptime_seconds", "gauge", "Seconds since the agent started",
          time.time() - started if started else 0),
     ]
-    return "".join(f"# HELP {name} {help_text}\n# TYPE {name} {kind}\n{name} {value}\n"
+    text = "".join(f"# HELP {name} {help_text}\n# TYPE {name} {kind}\n{name} {value}\n"
                    for name, kind, help_text, value in samples)
+
+    plugins = agent.plugin_manager.get_all_plugins() if agent.plugin_manager else {}
+    outputs = agent.output_manager.get_performance_metrics()["output_details"] if agent.output_manager else {}
+    for name, kind, help_text, label, values in (
+            ("telegrafpy_plugin_errors_total", "counter", "Failed calls per plugin", "plugin",
+             {plugin: info.error_count for plugin, info in plugins.items()}),
+            ("telegrafpy_output_metrics_waiting", "gauge", "Undelivered metrics that will be sent again", "output",
+             {output: details["metrics_waiting"] for output, details in outputs.items()}),
+            ("telegrafpy_output_metrics_dropped_total", "counter", "Undelivered metrics given up", "output",
+             {output: details["metrics_dropped"] for output, details in outputs.items()})):
+        text += f"# HELP {name} {help_text}\n# TYPE {name} {kind}\n"
+        for key, value in values.items():
+            key = key.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+            text += f'{name}{{{label}="{key}"}} {value}\n'
+    return text
 
 
 @router.get("/metrics", response_class=PlainTextResponse)

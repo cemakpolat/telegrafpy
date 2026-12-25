@@ -36,7 +36,12 @@ class TimescaleDBOutput(OutputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 tls: bool = False,
+                 tls_ca_cert: Optional[str] = None,
+                 tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None,
+                 tls_insecure: bool = False):
         """
         Initialize TimescaleDB output plugin.
 
@@ -54,6 +59,8 @@ class TimescaleDBOutput(OutputPlugin):
             namedrop: List of metric names to exclude
             fielddrop: List of field names to exclude
             fieldpass: List of field names to include (whitelist)
+            tls, tls_ca_cert, tls_cert, tls_key, tls_insecure: see plugins/tls.py. Without
+                them the connection is encrypted if the server offers it, but not verified
         """
         if not _PSYCOPG2_AVAILABLE:
             raise ImportError(
@@ -74,6 +81,12 @@ class TimescaleDBOutput(OutputPlugin):
         self.pool_size = pool_size
         self.pool = None
         self.connected = False
+        self.tls_options = {}
+        if tls or tls_ca_cert or tls_cert or tls_key:
+            self.tls_options = {
+                "sslmode": "require" if tls_insecure else "verify-full", "sslcert": tls_cert, "sslkey": tls_key,
+                # "system" is only allowed for verified connections; with a CA file "require" verifies too
+                "sslrootcert": None if tls_insecure else tls_ca_cert or "system"}
 
         try:
             self._connect()
@@ -91,7 +104,8 @@ class TimescaleDBOutput(OutputPlugin):
             database=self.database,
             user=self.user,
             password=self.password,
-            connect_timeout=5
+            connect_timeout=5,
+            **self.tls_options
         )
         logger.info(f"TimescaleDB connection pool created for {self.user}@{self.host}:{self.port}/{self.database}")
         self.pool = pool

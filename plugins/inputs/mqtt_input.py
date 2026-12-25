@@ -2,9 +2,9 @@ import paho.mqtt.client as mqtt
 import json
 import threading
 import logging
-import ssl
 from typing import Optional, List
 from base import Metric, InputPlugin, ReadError
+from plugins.tls import tls_context
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,8 @@ class MQTTInputPlugin(InputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 tls: bool = False):
         self.broker = broker
         self.port = port
         self.topic = topic
@@ -61,25 +62,9 @@ class MQTTInputPlugin(InputPlugin):
             logger.info("MQTT authentication configured")
 
         # Set up TLS/SSL if provided
-        if self.tls_ca_cert or self.tls_cert or self.tls_key:
-            try:
-                tls_context = ssl.create_default_context()
-
-                if self.tls_ca_cert:
-                    tls_context.load_verify_locations(cafile=self.tls_ca_cert)
-
-                if self.tls_cert and self.tls_key:
-                    tls_context.load_cert_chain(certfile=self.tls_cert, keyfile=self.tls_key)
-
-                if self.tls_insecure:
-                    tls_context.check_hostname = False
-                    tls_context.verify_mode = ssl.CERT_NONE
-
-                self.client.tls_set_context(tls_context)
-                logger.info("MQTT TLS/SSL configured")
-            except Exception as e:
-                logger.error(f"Failed to configure MQTT TLS: {e}")
-                raise
+        context = tls_context(tls, tls_ca_cert, tls_cert, tls_key, tls_insecure)
+        if context:
+            self.client.tls_set_context(context)
 
         # Connect to broker
         try:

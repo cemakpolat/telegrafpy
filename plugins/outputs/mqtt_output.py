@@ -3,13 +3,21 @@ import json
 import logging
 from typing import Optional, List
 from base import Metric, OutputPlugin, WriteError
+from plugins.tls import tls_context
 
 class MQTTOutputPlugin(OutputPlugin):
     def __init__(self, broker: str, port: int, topic: str, qos: int = 0, keepalive: int = 60,
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 username: Optional[str] = None,
+                 password: Optional[str] = None,
+                 tls: bool = False,
+                 tls_ca_cert: Optional[str] = None,
+                 tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None,
+                 tls_insecure: bool = False):
         self.broker = broker
         self.port = port
         self.topic = topic
@@ -26,6 +34,11 @@ class MQTTOutputPlugin(OutputPlugin):
         self.client.on_connect = self.on_connect
         self.client.on_disconnect = self.on_disconnect
         self.client.on_publish = self.on_publish
+        if username:
+            self.client.username_pw_set(username, password)
+        context = tls_context(tls, tls_ca_cert, tls_cert, tls_key, tls_insecure)
+        if context:
+            self.client.tls_set_context(context)
 
         try:
             # connect_async + loop_start: the network loop connects and keeps

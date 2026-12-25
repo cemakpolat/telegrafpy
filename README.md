@@ -178,6 +178,42 @@ alias = "everything"
 path = "all.jsonl"
 ```
 
+### Filters
+Every plugin takes these settings:
+
+| Setting | Effect |
+|---------|--------|
+| `namepass`, `namedrop` | keep or drop metrics by name; patterns such as `"kubernetes_*"` work |
+| `tagpass`, `tagdrop` | keep or drop metrics by tag value |
+| `namespace` | keep only metrics whose name starts with this text (for `inputs.kubernetes`: the cluster namespace to read) |
+| `fieldpass`, `fielddrop` | keep or remove fields, by exact name; a metric without fields left is dropped |
+
+```toml
+[inputs.ram]
+fieldpass = ["used", "available"]
+```
+
+A processor passes on metrics that do not match unchanged. Its `fieldpass` and `fielddrop` remove the fields for good, for all plugins after it. An aggregator only leaves them out of its calculation.
+
+### Login and encryption
+The MQTT, Redis, TimescaleDB and VictoriaMetrics plugins take the same settings:
+
+```toml
+[outputs.mqtt]
+broker = "broker.example.com"
+port = 8883
+topic = "metrics"
+username = "agent"
+password = "${secret:env:MQTT_PASSWORD}"
+tls = true                    # trust the system's certificate authorities
+# tls_ca_cert = "ca.pem"      # also trust your own; turns tls on
+# tls_cert = "client.pem"     # client certificate
+# tls_key = "client.key"
+# tls_insecure = true         # do not check the server's certificate, for tests only
+```
+
+TimescaleDB calls the login name `user`. VictoriaMetrics also takes `bearer_token`, and uses encryption when its `url` starts with `https://`.
+
 ### Time limit for a processor
 
 Processors run one after another, so one that hangs stops the pipeline. Set `process_timeout` (seconds, off by default) on any processor, including extension processors, to skip it when it takes too long:
@@ -460,9 +496,10 @@ graph LR
 - Circuit breaker status
 
 ### Health Endpoints
-- Plugin health: Individual plugin status
-- Buffer health: Queue depth and throughput
-- System health: Overall agent status
+With the web extension:
+- `/health`: `"status"` is `degraded` when a plugin failed three times in a row or could not start. It always answers with HTTP 200, so that a server that is down does not make Docker or Kubernetes restart the agent
+- `/plugins`: state, error count and last error of each plugin
+- `/metrics`: the agent's counters for Prometheus, including errors per plugin and undelivered metrics per output
 
 ### Grafana Dashboard
 `docker-compose --profile monitoring up -d` starts Grafana on http://localhost:3000

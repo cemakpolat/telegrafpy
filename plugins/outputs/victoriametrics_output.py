@@ -27,7 +27,14 @@ class VictoriaMetricsOutput(OutputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 username: Optional[str] = None,
+                 password: Optional[str] = None,
+                 bearer_token: Optional[str] = None,
+                 tls_ca_cert: Optional[str] = None,
+                 tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None,
+                 tls_insecure: bool = False):
         """
         Initialize VictoriaMetrics output plugin.
 
@@ -41,6 +48,9 @@ class VictoriaMetricsOutput(OutputPlugin):
             namedrop: List of metric names to exclude
             fielddrop: List of field names to exclude
             fieldpass: List of field names to include (whitelist)
+            username, password: Basic authentication
+            bearer_token: Token authentication, instead of username and password
+            tls_ca_cert, tls_cert, tls_key, tls_insecure: For https URLs, see plugins/tls.py
         """
         self.url = url.rstrip('/')
         self.timeout_secs = timeout_secs
@@ -52,11 +62,19 @@ class VictoriaMetricsOutput(OutputPlugin):
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
 
+        self.auth_headers = {"Authorization": f"Bearer {bearer_token}"} if bearer_token else {}
+        self.request_options = {
+            "auth": (username, password or "") if username and not bearer_token else None,
+            "verify": False if tls_insecure else tls_ca_cert or True,
+            "cert": (tls_cert, tls_key) if tls_cert and tls_key else tls_cert}
+
         # Verify connectivity
         try:
             response = requests.get(
                 f"{self.url}/api/v1/status/tsdb",
-                timeout=timeout_secs
+                headers=self.auth_headers,
+                timeout=timeout_secs,
+                **self.request_options
             )
             if response.status_code == 200:
                 logger.info(f"VictoriaMetrics output initialized: {self.url}")
@@ -171,7 +189,7 @@ class VictoriaMetricsOutput(OutputPlugin):
             body = "\n".join(lines)
 
             # Add snappy compression if available
-            headers = {"Content-Type": "text/plain"}
+            headers = {"Content-Type": "text/plain", **self.auth_headers}
             data = body.encode('utf-8')
 
             if SNAPPY_AVAILABLE:
@@ -186,7 +204,8 @@ class VictoriaMetricsOutput(OutputPlugin):
                 f"{self.url}/api/v1/import/prometheus",
                 data=data,
                 headers=headers,
-                timeout=self.timeout_secs
+                timeout=self.timeout_secs,
+                **self.request_options
             )
 
             if response.status_code in [200, 204]:
