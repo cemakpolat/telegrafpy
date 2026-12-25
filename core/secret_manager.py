@@ -8,11 +8,60 @@ import logging
 import json
 import base64
 import hashlib
+import re
+import time
 from typing import Dict, Any, Optional, Union, List
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-import subprocess
+
+
+REFERENCE = re.compile(r"\$\{secret:([^:}]+):([^}]+)\}")
+
+
+def unresolved(config: Any) -> List[str]:
+    """The references to secrets that are left in a configuration, because they were not found"""
+    return sorted(set(re.findall(r"\$\{secret:[^}]*\}?", repr(config))))
+
+
+def _cipher(password: str, salt: bytes):
+    from cryptography.fernet import Fernet
+    key = hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, maxmem=2**26, dklen=32)
+    return Fernet(base64.urlsafe_b64encode(key))
+
+
+def encrypt(text: str, password: str) -> str:
+    salt = os.urandom(16)
+    return f"telegrafpy1:{salt.hex()}:{_cipher(password, salt).encrypt(text.encode()).decode()}\n"
+
+
+def decrypt(text: str, password: str) -> str:
+    from cryptography.fernet import InvalidToken
+    version, _, rest = text.strip().partition(":")
+    salt, _, token = rest.partition(":")
+    if version != "telegrafpy1":
+        raise ValueError("it is not encrypted, or by an older version: create it again with --encrypt-secrets")
+    try:
+        return _cipher(password, bytes.fromhex(salt)).decrypt(token.encode()).decode()
+    except InvalidToken:
+        raise ValueError("wrong encryption_key, or the file is damaged") from None
+
+
+def encrypt_file(source: str, target: str):
+    """Encrypt a JSON file with secrets, for [secrets.file]"""
+    text = Path(source).read_text(encoding="utf-8")
+    if not isinstance(json.loads(text), dict):
+        raise ValueError(f"{source} must contain a JSON object, such as {{\"db_password\": \"...\"}}")
+    password = os.environ.get("TELEGRAFPY_SECRET_KEY")
+    if not password:
+        import getpass
+        password = getpass.getpass("Encryption key: ")
+        if not password or getpass.getpass("Again: ") != password:
+            raise ValueError("the keys are empty or differ")
+    # Only for its owner, and never over an existing file
+    with open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+        f.write(encrypt(text, password))
+    print(f"Written: {target}. Now delete {source}.")
 
 
 @dataclass
@@ -57,7 +106,7 @@ class EnvironmentSecretBackend(SecretBackend):
 
 
 class FileSecretBackend(SecretBackend):
-    """File-based secret backend with basic encryption"""
+    """Secrets in a JSON file, which may be encrypted (see encrypt_file)"""
 
     def __init__(self, config: Dict[str, Any]):
         self.secrets_file = Path(config.get('file_path', '/etc/telegrafpy/secrets.json'))
@@ -73,41 +122,13 @@ class FileSecretBackend(SecretBackend):
                     content = f.read()
 
                     if self.encryption_key:
-                        content = self._decrypt(content)
+                        content = decrypt(content, self.encryption_key)
 
                     self._secrets_cache = json.loads(content)
                     logging.info(f"Loaded {len(self._secrets_cache)} secrets from file")
         except Exception as e:
             logging.error(f"Failed to load secrets file: {e}")
             self._secrets_cache = {}
-
-    def _encrypt(self, data: str) -> str:
-        """Basic encryption (use proper encryption in production)"""
-        if not self.encryption_key:
-            return data
-
-        # Simple XOR encryption for demo (use proper encryption like Fernet in production)
-        key_bytes = hashlib.sha256(self.encryption_key.encode()).digest()
-        encrypted = []
-        for i, char in enumerate(data):
-            encrypted.append(chr(ord(char) ^ key_bytes[i % len(key_bytes)]))
-        return base64.b64encode(''.join(encrypted).encode()).decode()
-
-    def _decrypt(self, encrypted_data: str) -> str:
-        """Basic decryption"""
-        if not self.encryption_key:
-            return encrypted_data
-
-        try:
-            decoded = base64.b64decode(encrypted_data.encode()).decode()
-            key_bytes = hashlib.sha256(self.encryption_key.encode()).digest()
-            decrypted = []
-            for i, char in enumerate(decoded):
-                decrypted.append(chr(ord(char) ^ key_bytes[i % len(key_bytes)]))
-            return ''.join(decrypted)
-        except Exception as e:
-            logging.error(f"Failed to decrypt data: {e}")
-            return encrypted_data
 
     def get_secret(self, secret_ref: str) -> Optional[str]:
         """Get secret from file"""
@@ -266,12 +287,16 @@ class SecretManager:
         # Initialize configured backends
         for config in configs:
             try:
+                if missing := unresolved(config.config):
+                    raise ValueError(f"secret not found: {', '.join(missing)}")
                 if config.backend == 'vault':
                     self.backends['vault'] = HashiCorpVaultBackend(config.config)
                 elif config.backend == 'aws_secrets':
                     self.backends['aws'] = AWSSecretsManagerBackend(config.config)
                 elif config.backend == 'file':
                     self.backends['file'] = FileSecretBackend(config.config)
+                elif config.backend != 'env':
+                    raise ValueError("unknown, use file, vault or aws_secrets")
 
                 logging.info(f"Initialized secret backend: {config.backend}")
             except Exception as e:
@@ -286,55 +311,39 @@ class SecretManager:
         Resolve a secret reference
 
         Args:
-            secret_ref: Secret reference in format ${secret:backend:reference}
-                       or just the reference for backward compatibility
+            secret_ref: Any text; every ${secret:backend:reference} in it is replaced
 
         Returns:
-            The resolved secret value or the original reference if not found
+            The text with the secrets; a reference that was not found stays in it
         """
-        # Check if it's a secret reference
-        if not secret_ref.startswith('${secret:'):
-            return secret_ref
+        return REFERENCE.sub(lambda m: self._find(m[1], m[2]) or m[0], secret_ref)
 
-        # Remove ${secret: prefix and } suffix
-        if not secret_ref.endswith('}'):
-            return secret_ref
-
-        secret_spec = secret_ref[9:-1]  # Remove ${secret: and }
-
-        # Parse backend and reference
-        parts = secret_spec.split(':', 2)
-        if len(parts) < 2:
-            logging.error(f"Invalid secret reference format: {secret_ref}")
-            return secret_ref
-
-        backend_name = parts[0]
-        reference = ':'.join(parts[1:])
+    def _find(self, backend_name: str, reference: str) -> Optional[str]:
+        """One secret, from the cache or its backend; None if there is no such secret"""
+        secret_ref = f"${{secret:{backend_name}:{reference}}}"
 
         # Check cache first
         cache_key = f"{backend_name}:{reference}"
         if cache_key in self.secret_cache:
             # Check if cache is still valid (simplified TTL)
-            import time
             if time.time() - self.cache_timestamps.get(cache_key, 0) < 300:  # 5 minute TTL
                 return self.secret_cache[cache_key]
 
         # Get secret from backend
         if backend_name not in self.backends:
             logging.error(f"Unknown secret backend: {backend_name}")
-            return secret_ref
+            return None
 
         backend = self.backends[backend_name]
         if not backend.is_available():
             logging.error(f"Secret backend {backend_name} is not available")
-            return secret_ref
+            return None
 
         try:
             secret_value = backend.get_secret(reference)
 
             if secret_value:
                 # Cache the secret
-                import time
                 self.secret_cache[cache_key] = secret_value
                 self.cache_timestamps[cache_key] = time.time()
 
@@ -342,11 +351,11 @@ class SecretManager:
                 return secret_value
             else:
                 logging.warning(f"Secret not found: {secret_ref}")
-                return secret_ref
+                return None
 
         except Exception as e:
             logging.error(f"Error resolving secret {secret_ref}: {e}")
-            return secret_ref
+            return None
 
     def resolve_config_secrets(self, config: Dict[str, Any]) -> Dict[str, Any]:
         """

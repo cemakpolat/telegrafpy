@@ -15,6 +15,7 @@ from enum import Enum
 from pathlib import Path
 
 from base import InputPlugin, OutputPlugin, Processor, AggregatorPlugin, Metric
+from core.secret_manager import unresolved
 from .plugin_registry import PluginRegistry as InstanceRegistry, get_global_registry
 from .plugin_lifecycle import PluginLifecycle, PluginState as LifecycleState, get_global_lifecycle
 from .plugin_health_monitor import PluginHealthMonitor, get_global_health_monitor
@@ -501,6 +502,8 @@ class PluginManager:
     def bind_config(self, plugin_class: Type, config: Dict[str, Any], strict: bool = False) -> Dict[str, Any]:
         """Map config onto the constructor's parameters without instantiating.
         Raises ValueError if a required parameter is missing, with strict also if one is unknown."""
+        if missing := unresolved(config):  # else the reference itself would be sent as the password
+            raise ValueError(f"secret not found: {', '.join(missing)}")
         if issubclass(plugin_class, InputPlugin) and "interval" in config:
             interval = config["interval"]
             if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not interval > 0:

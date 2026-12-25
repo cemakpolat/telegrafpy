@@ -1,12 +1,14 @@
 # plugins/inputs/syslog_input.py
-import socket
 import re
 import logging
 from typing import Optional, List
 from base import Metric, InputPlugin, ReadError
+from plugins.udp import UdpReceiver
 
 
 class SyslogInputPlugin(InputPlugin):
+    collects_between_reads = True
+
     def __init__(self, host: str = "0.0.0.0", port: int = 514, buffer_size: int = 4096, timeout: float = 1.0,
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
@@ -15,7 +17,7 @@ class SyslogInputPlugin(InputPlugin):
         self.host = host
         self.port = port
         self.buffer_size = buffer_size
-        self.timeout = timeout
+        self.timeout = timeout  # without effect since a thread receives; older configurations have it
         self.sock = None
         self.closed = False
         self.namespace = namespace
@@ -34,18 +36,10 @@ class SyslogInputPlugin(InputPlugin):
 
     def _initialize_socket(self):
         """Initialize UDP socket for syslog reception"""
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            sock.settimeout(self.timeout)
-
-            # Allow socket reuse
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-
-            sock.bind((self.host, self.port))
-        except Exception as e:
-            sock.close()
+            self.sock = UdpReceiver(self.host, self.port, self.buffer_size)
+        except OSError as e:
             raise ReadError(f"Syslog input cannot listen on {self.host}:{self.port}: {e}") from e
-        self.sock = sock
         logging.info(f"Syslog input listening on {self.host}:{self.port}")
 
     def _parse_syslog_message(self, message: str, source_ip: str):
@@ -86,14 +80,9 @@ class SyslogInputPlugin(InputPlugin):
             self._initialize_socket()
 
         metrics = []
-        # ponytail: one gather drains up to max_messages datagrams; a dedicated
-        # receiver thread is the upgrade if the kernel buffer still overflows.
-        max_messages = 10000
+        lost = self.sock.take_lost()
         try:
-            while len(metrics) < max_messages:
-                # Receive data with timeout
-                data, addr = self.sock.recvfrom(self.buffer_size)
-
+            for data, addr, arrived in self.sock.read():
                 try:
                     message = data.decode("utf-8")
                 except UnicodeDecodeError:
@@ -121,10 +110,8 @@ class SyslogInputPlugin(InputPlugin):
                     tags=tags,
                     fields=parsed
                 ))
+                metrics[-1].timestamp = arrived
 
-        except socket.timeout:
-            # Timeout is normal: nothing (more) to read
-            pass
         except Exception as e:
             # Start over with a new socket at the next interval
             sock, self.sock = self.sock, None
@@ -133,6 +120,9 @@ class SyslogInputPlugin(InputPlugin):
             if not self.closed:
                 raise ReadError(f"Error receiving syslog messages: {e}", metrics) from e
 
+        if lost:
+            raise ReadError(f"{lost} syslog messages lost, they arrive faster than they are read: "
+                            f"use a shorter interval", metrics)
         return metrics
 
     def close(self):

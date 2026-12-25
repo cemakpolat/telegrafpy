@@ -711,6 +711,7 @@ class TelegrafPyV2:
         self._input_stop(plugin).set()
         _, pending = await asyncio.wait([task], timeout=5.0)
         for t in pending:
+            logging.warning(f"Input {name} did not finish within 5s, what it still held is lost")
             t.cancel()
         self._input_stops.pop(id(plugin), None)
 
@@ -902,9 +903,31 @@ class TelegrafPyV2:
                 logging.error(f"Error handling metrics of {plugin.__class__.__name__}: {e}")
 
             await self._input_sleep(plugin, interval)
+        else:
+            if getattr(plugin, "collects_between_reads", False) and not self._paused(plugin):
+                try:  # what arrived since the last read
+                    metrics = await read()
+                except Exception as e:
+                    logging.error(f"Input {plugin.__class__.__name__} failed: {str(e) or repr(e)}")
+                    metrics = getattr(e, "metrics", [])
+                await self._handle_input_metrics(metrics)
 
     async def _handle_input_metrics(self, metrics: List[Metric]):
-        """Handle metrics from input plugins"""
+        """Hand over what an input has read, in portions that wait for room in the buffer:
+        one read may bring more than fits. If nothing moves, the buffer's policy decides."""
+        buffer = self.metric_buffer
+        size = max(1, buffer.max_size // 10)
+        patience = buffer.flush_interval + 5
+        for i in range(0, len(metrics or ()), size):
+            portion = metrics[i:i + size]
+            deadline = time.monotonic() + patience
+            while buffer.free() < len(portion) and self.running and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+            if buffer.free() < len(portion):
+                patience = 0  # stuck: do not wait again for every portion
+            await self._buffer_metrics(portion)
+
+    async def _buffer_metrics(self, metrics: List[Metric]):
         if not metrics:
             return
 
@@ -1183,6 +1206,9 @@ class TelegrafPyV2:
         self._stopped = True
         logging.info("Stopping TelegrafPy V2...")
 
+        # These hold what arrived since their last read
+        await asyncio.gather(*(self._stop_input(name, spec.plugin) for name, spec in list(self._loaded.items())
+                               if spec.section == "inputs" and getattr(spec.plugin, "collects_between_reads", False)))
         self.running = False
         self.shutdown_event.set()
 
@@ -1288,13 +1314,24 @@ def setup_signal_handlers(agent: TelegrafPyV2):
 async def main():
     """Main entry point"""
     parser = argparse.ArgumentParser(description="TelegrafPy V2 - High-Performance Metric Collection")
-    parser.add_argument("--config", "-c", required=True, help="Configuration file path")
+    what = parser.add_mutually_exclusive_group(required=True)
+    what.add_argument("--config", "-c", help="Configuration file path")
+    what.add_argument("--encrypt-secrets", nargs=2, metavar=("JSON", "ENCRYPTED"),
+                      help="Encrypt a JSON file with secrets for [secrets.file] and exit")
     parser.add_argument("--debug", "-d", action="store_true", help="Enable debug logging")
     parser.add_argument("--version", action="version", version=f"TelegrafPy {__version__}")
     parser.add_argument("--validate-config", action="store_true",
                         help="Validate configuration and exit (don't start the pipeline)")
 
     args = parser.parse_args()
+
+    if args.encrypt_secrets:
+        from core.secret_manager import encrypt_file
+        try:
+            encrypt_file(*args.encrypt_secrets)
+        except (OSError, ValueError) as e:
+            sys.exit(f"Not encrypted: {e}")
+        return
 
     # Create agent
     agent = TelegrafPyV2(args.config, debug=args.debug)

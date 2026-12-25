@@ -6,7 +6,7 @@ What TelegrafPy has today and what is still missing. Last checked against the co
 
 | Area | Available |
 |------|-----------|
-| Inputs | CPU, RAM, disk, network, processes, GPU, kernel, interrupts, connection tracking, logs, Docker, Kubernetes, PostgreSQL and MySQL statistics and queries, Nginx, Jenkins, ping, DNS, Redis, Kafka, MQTT, AMQP, CoAP, WebSocket, SNMP, syslog, HTTP APIs, Prometheus, CloudWatch, APM, X.509 certificates |
+| Inputs | CPU, RAM, disk, network, processes, GPU, kernel, interrupts, connection tracking, log files, own programs, StatsD, Docker, Kubernetes, PostgreSQL and MySQL statistics and queries, Nginx, Jenkins, ping, DNS, Redis, Kafka, MQTT, AMQP, CoAP, WebSocket, SNMP, syslog, HTTP APIs, Prometheus, CloudWatch, APM, X.509 certificates |
 | Outputs | Console, file, InfluxDB, Prometheus, Elasticsearch, TimescaleDB, VictoriaMetrics, Graphite, Redis, Kafka, MQTT, HTTP, S3, Azure Blob Storage, Google Cloud Storage, Slack, Datadog, Splunk, New Relic, QuestDB, CrateDB, Amazon Kinesis, Azure Monitor, Google Cloud Monitoring |
 | Processors | Tags, renaming, default values, value mapping, dates, pivot, clone, regex, template, conversion, enrichment, Python code, external programs |
 | Aggregators | Basic statistics, counter, histogram, moving average, percentile, rate, windowing |
@@ -21,7 +21,7 @@ S3, Azure Blob Storage and Google Cloud Storage were tested against local stand-
 
 ### Plugins
 
-Telegraf has more than 300 plugins, this project 73. Limits of the ones that both have:
+Telegraf has more than 300 plugins, this project 76. Limits of the ones that both have:
 
 - **MySQL:** status counters, replication and table sizes, but no statistics per query, user or index.
 - **Azure Monitor:** the managed identity works on virtual machines and AKS nodes, not in App Service or with AKS workload identity.

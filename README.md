@@ -202,6 +202,46 @@ A processor passes on metrics that do not match unchanged. Its `fieldpass` and `
 - **Processors:** `rename`, `defaults`, `enum`, `date`, `pivot`, `clone`
 - **Outputs:** `questdb`, `cratedb`, `kinesis`, `azuremonitor`, `googlecloudmonitoring`
 
+### Log files, your own programs and StatsD
+
+```toml
+[inputs.tail]
+files = ["/var/log/nginx/*.log"]     # every new line becomes a metric with the field "message"
+# from_beginning = true              # also send what is already in the files
+# data_format = "json"               # or "influx"; the default is "line"
+# pattern = '" (?P<status>\d+) (?P<bytes>\d+)'   # named groups become the fields, other lines are skipped
+
+[inputs.exec]
+commands = ["/usr/local/bin/temperature --room 1"]   # run at every interval, without a shell
+data_format = "influx"               # line protocol; or "json", or "value" for a single value
+timeout = 10
+
+[inputs.statsd]
+port = 8125                          # UDP, also with DogStatsD tags
+# host = "0.0.0.0"                   # accept other computers too; StatsD has no login
+```
+
+`tail` follows rotated files. It does not send lines that were written while the agent was not running. `metric_name` changes the name of the metrics of `tail` and `exec`.
+
+`statsd` sends counters as the sum since the last read, gauges when they were updated, and count, sum, mean, lower, upper, standard deviation and 90th percentile of timings.
+
+### Secrets
+Every setting can contain `${secret:env:NAME}`, `${secret:file:name}`, `${secret:vault:path/field}` or `${secret:aws:name:field}`, also inside a longer text such as a connection address. A plugin whose secret is not found does not start, and `--validate-config` reports it.
+
+For `file`, write the secrets into a JSON file and encrypt it. The command takes the key from `TELEGRAFPY_SECRET_KEY`, or asks for it:
+
+```bash
+echo '{"db_password": "..."}' > secrets.json
+python agent.py --encrypt-secrets secrets.json /etc/telegrafpy/secrets.enc
+rm secrets.json
+```
+
+```toml
+[secrets.file]
+file_path = "/etc/telegrafpy/secrets.enc"
+encryption_key = "${secret:env:TELEGRAFPY_SECRET_KEY}"
+```
+
 ### Login and encryption
 The AMQP, MQTT, Redis, TimescaleDB and VictoriaMetrics plugins take the same settings:
 

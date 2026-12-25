@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
 import hashlib
-from .secret_manager import SecretManager, SecretConfig
+from .secret_manager import SecretManager, SecretConfig, unresolved
 
 
 # Sections with fixed settings, and what kind of value each takes
@@ -38,7 +38,7 @@ LOG_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
 def unknown_settings(config: Dict[str, Any]) -> List[str]:
-    """Sections and settings that nothing reads, most likely typing errors"""
+    """Sections and settings that nothing reads, most likely typing errors, and missing secrets"""
     from extensions.agentic.config import AgenticConfig
     allowed = {**{section: set(keys) for section, keys in KNOWN_SETTINGS.items()},
                "agentic": set(AgenticConfig.__dataclass_fields__),
@@ -55,6 +55,12 @@ def unknown_settings(config: Dict[str, Any]) -> List[str]:
         elif section in allowed and isinstance(settings, dict):
             found += [unknown(f"[{section}] {key}", key, allowed[section])
                       for key in settings if key not in allowed[section]]
+    # Plugins with a missing secret are not started (see PluginManager.bind_config)
+    enabled = {name for name in EXTENSIONS if config.get("extensions", {}).get(f"{name}_enabled")}
+    for section, settings in [*((s, v) for s, v in config.items() if s in (*KNOWN_SETTINGS, "agentic")),
+                              *((f"extensions.{n}", config["extensions"].get(n)) for n in sorted(enabled))]:
+        if section != "agentic" or settings.get("enabled"):
+            found += [f"[{section}] secret not found: {name}" for name in unresolved(settings)]
     return found
 
 
@@ -223,7 +229,8 @@ class ConfigManager:
 
         # Check if secret management is configured
         if 'secrets' in self.current_config:
-            secrets_config = self.current_config['secrets']
+            # Their own keys and tokens may come from environment variables
+            secrets_config = SecretManager().resolve_config_secrets(self.current_config['secrets'])
 
             # Parse secret backend configurations
             for backend_name, backend_config in secrets_config.items():

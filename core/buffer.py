@@ -56,15 +56,17 @@ class MetricBuffer:
         self.backpressure_policy = backpressure_policy
         self.enable_metrics = enable_metrics
 
-        # Partitioned queues for parallel processing
+        # Metrics are divided by name, and every batch takes some of each part: a name
+        # with very many metrics does not delay the others
         self.partitions = [
-            queue.Queue(maxsize=max_size // num_partitions)
+            queue.Queue()  # max_size limits all of them together, see put()
             for _ in range(num_partitions)
         ]
 
         # Buffer statistics
         self.stats = BufferStats(max_size=max_size)
         self._stats_lock = threading.Lock()
+        self._next_warning = 0.0
 
         # Performance tracking
         self._batch_times = deque(maxlen=100)
@@ -72,6 +74,7 @@ class MetricBuffer:
 
         # Shutdown coordination
         self._shutdown_event = threading.Event()
+        self._wake = threading.Event()  # ends the pause of the flush thread
         self._flush_thread = None
 
         # Callback for batch processing
@@ -99,6 +102,7 @@ class MetricBuffer:
         logging.info("Stopping MetricBuffer...")
 
         self._shutdown_event.set()
+        self._wake.set()
 
         if self._flush_thread:
             self._flush_thread.join(timeout=timeout)
@@ -117,56 +121,50 @@ class MetricBuffer:
         partition_idx = hash(metric.name) % self.num_partitions
         partition = self.partitions[partition_idx]
 
-        try:
-            partition.put_nowait(metric)
-        except queue.Full:
-            # _handle_backpressure enqueues the metric itself when it returns True
-            if not self._handle_backpressure(partition, metric):
-                self._update_stats(dropped=1)
-                return False
+        if self.free() <= 0 and not self._make_room(metric):
+            self._dropped()
+            return False
 
+        partition.put_nowait(metric)
         self._update_stats(received=1)
+        if self.free() < self.max_size / 2:
+            self._wake.set()
         return True
 
-    def _handle_backpressure(self, partition: queue.Queue, metric: Metric) -> bool:
-        """Handle backpressure according to configured policy"""
+    def free(self) -> int:
+        """How many more metrics fit"""
+        return self.max_size - sum(p.qsize() for p in self.partitions)
 
-        if self.backpressure_policy == BackpressurePolicy.DROP_NEWEST:
-            logging.debug("Dropping newest metric due to backpressure")
-            return False
+    def _make_room(self, metric: Metric) -> bool:
+        """Apply the backpressure policy to a full buffer; False: the new metric is dropped"""
+        policy = self.backpressure_policy
+        if policy == BackpressurePolicy.BLOCK:
+            deadline = time.monotonic() + 0.1  # not for ever
+            while self.free() <= 0:
+                if time.monotonic() > deadline:
+                    return False
+                time.sleep(0.005)
+            return True
 
-        elif self.backpressure_policy == BackpressurePolicy.DROP_OLDEST:
+        # Simple sampling: keep the metrics of every 10th name when under pressure
+        if policy == BackpressurePolicy.DROP_OLDEST or (
+                policy == BackpressurePolicy.SAMPLE and hash(metric.name) % 10 == 0):
             try:
-                # Remove oldest metric and add new one
-                partition.get_nowait()
-                partition.put(metric, block=False)
-                self._update_stats(dropped=1)  # the evicted one
-                logging.debug("Dropped oldest metric due to backpressure")
-                return True
-            except (queue.Empty, queue.Full):
-                return False
-
-        elif self.backpressure_policy == BackpressurePolicy.SAMPLE:
-            # Simple sampling: keep every 10th metric when under pressure
-            if hash(metric.name) % 10 == 0:
-                try:
-                    partition.get_nowait()
-                    partition.put(metric, block=False)
-                    self._update_stats(dropped=1)  # the evicted one
-                    return True
-                except (queue.Empty, queue.Full):
-                    pass
-            return False
-
-        elif self.backpressure_policy == BackpressurePolicy.BLOCK:
-            try:
-                # Block with timeout to avoid infinite blocking
-                partition.put(metric, block=True, timeout=0.1)
-                return True
-            except queue.Full:
-                return False
-
+                max(self.partitions, key=queue.Queue.qsize).get_nowait()
+                self._dropped()
+            except queue.Empty:
+                pass  # the flush thread was faster
+            return True
         return False
+
+    def _dropped(self):
+        """Count a lost metric, and say so once a minute"""
+        self._update_stats(dropped=1)
+        if time.monotonic() >= self._next_warning:
+            self._next_warning = time.monotonic() + 60
+            logging.warning(f"Metrics are lost: the buffer is full ({self.max_size} metrics, "
+                            f"{self.stats.total_dropped} lost so far). Raise [buffer] max_size, "
+                            f"or find out what slows down the pipeline")
 
     def _flush_worker(self):
         """Background worker to flush metrics in batches"""
@@ -201,7 +199,9 @@ class MetricBuffer:
                 sleep_time = max(0, self.flush_interval - elapsed)
 
                 if sleep_time > 0:
-                    self._shutdown_event.wait(sleep_time)
+                    self._wake.wait(sleep_time)
+                    if not self._shutdown_event.is_set():
+                        self._wake.clear()
 
             except Exception as e:
                 logging.error(f"Error in flush worker: {e}")
@@ -293,53 +293,3 @@ class MetricBuffer:
             "partition_sizes": [p.qsize() for p in self.partitions],
             "is_healthy": self.is_healthy()
         }
-
-
-class PriorityMetricBuffer(MetricBuffer):
-    """Metric buffer with priority support for critical metrics"""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-
-        # Priority queues (high, normal, low)
-        self.priority_partitions = {
-            'high': [queue.Queue(maxsize=self.max_size // (self.num_partitions * 4))
-                    for _ in range(self.num_partitions)],
-            'normal': self.partitions,  # Use existing partitions for normal priority
-            'low': [queue.Queue(maxsize=self.max_size // (self.num_partitions * 4))
-                   for _ in range(self.num_partitions)]
-        }
-
-    def put_priority(self, metric: Metric, priority: str = 'normal') -> bool:
-        """Add a metric with specific priority"""
-        if priority not in self.priority_partitions:
-            priority = 'normal'
-
-        partition_idx = hash(metric.name) % self.num_partitions
-        partition = self.priority_partitions[priority][partition_idx]
-
-        try:
-            partition.put(metric, block=False)
-            self._update_stats(received=1)
-            return True
-        except queue.Full:
-            return self._handle_backpressure(partition, metric)
-
-    def _collect_batch(self) -> List[Metric]:
-        """Collect batch with priority ordering"""
-        batch = []
-
-        # Collect high priority first
-        for priority in ['high', 'normal', 'low']:
-            for partition in self.priority_partitions[priority]:
-                while len(batch) < self.batch_size:
-                    try:
-                        metric = partition.get_nowait()
-                        batch.append(metric)
-                    except queue.Empty:
-                        break
-
-                if len(batch) >= self.batch_size:
-                    return batch
-
-        return batch

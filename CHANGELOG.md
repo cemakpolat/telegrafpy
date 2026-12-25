@@ -15,7 +15,17 @@
 - Google Cloud Monitoring gets all values of a series that are at least 5 seconds apart.
 - AI agents: an incident ends when its problem is gone; model calls are limited per hour.
 
+- A read that brings more metrics than fit into the buffer waits for room. Before, metrics with
+  the same name could only use a part of the buffer, and the rest was lost without a message.
+  Metrics that are lost nevertheless are reported in the log.
+- The syslog input receives in the background. Before, a read did not end while messages kept
+  arriving. Its `timeout` has no effect any more.
+- A plugin whose secret is not found does not start. Before, it used the text `${secret:...}`
+  as the password. Secrets inside a longer text are replaced too.
+- `[secrets.file]` uses real encryption. Create encrypted files again with `--encrypt-secrets`.
+
 ### Added
+- Inputs `tail` (log files), `exec` (your own programs) and `statsd`.
 - 20 plugins, OAuth2 for HTTP, a systemd service, undelivered metrics kept on disk, changes to
   the configuration while running, automatic restart of failing plugins, `process_timeout`.
 - Web API: restart, pause and resume plugins and replace the configuration, with an `admin_key`.

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from base import ReadError
-from core.secret_manager import AWSSecretsManagerBackend, FileSecretBackend, SecretConfig, SecretManager
+from core.secret_manager import AWSSecretsManagerBackend, FileSecretBackend, SecretConfig, SecretManager, encrypt
 
 
 def free_port(kind=socket.SOCK_STREAM):
@@ -241,8 +241,7 @@ def test_secret_references_resolve_from_env_and_file(tmp_path, monkeypatch):
         "a": "from-env", "b": ["from-file", 1], "c": "${secret:file:missing}", "d": "plain"}
 
     encoded = tmp_path / "encoded"
-    encoded.write_text(FileSecretBackend({"file_path": str(tmp_path / "none"), "encryption_key": "k"})
-                       ._encrypt(plain.read_text()))
+    encoded.write_text(encrypt(plain.read_text(), "k"))
     assert FileSecretBackend({"file_path": str(encoded), "encryption_key": "k"}).get_secret("db") == "from-file"
     assert FileSecretBackend({"file_path": str(encoded), "encryption_key": "other"}).get_secret("db") is None
 
