@@ -27,6 +27,7 @@
   since their last read is sent.
 - The `rate` aggregator takes a falling value for a restarted counter and no longer reports a
   negative rate. Set `allow_negative = true` for values that may fall.
+- On Windows, Ctrl+Break stops the agent cleanly, like Ctrl+C.
 - `[secrets.file]` uses real encryption. Create encrypted files again with `--encrypt-secrets`.
 
 ### Added

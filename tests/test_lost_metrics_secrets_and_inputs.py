@@ -149,7 +149,7 @@ port = {port}
 [inputs.exec]
 commands = ['"{sys.executable}" "{tmp_path / "many.py"}"']
 [outputs.file]
-path = "{out}"
+path = "{out.as_posix()}"
 """)
     (tmp_path / "many.py").write_text("for i in range(3000): print(f'big n={i}i')")
 
@@ -178,7 +178,7 @@ interval = 60
 [inputs.exec]
 commands = ['"{sys.executable}" "{tmp_path / "slow.py"}"']
 [outputs.file]
-path = "{out}"
+path = "{out.as_posix()}"
 """)
 
     async def scenario():
@@ -241,7 +241,7 @@ def test_the_key_of_the_secrets_file_may_be_a_secret(tmp_path, monkeypatch):
     monkeypatch.setenv("TELEGRAFPY_SECRET_KEY", "k1")
     (tmp_path / "s").write_text(encrypt('{"a": "found"}', "k1"))
     config = tmp_path / "c.toml"
-    config.write_text(f'[global]\ninterval = 5\n[secrets.file]\nfile_path = "{tmp_path / "s"}"\n'
+    config.write_text(f'[global]\ninterval = 5\n[secrets.file]\nfile_path = "{(tmp_path / "s").as_posix()}"\n'
                       'encryption_key = "${secret:env:TELEGRAFPY_SECRET_KEY}"\n'
                       '[inputs.exec]\ncommands = ["echo ${secret:file:a}"]\n[outputs.console]\n')
     agent = TelegrafPyV2(str(config))
@@ -343,7 +343,7 @@ def test_tail_pattern_json_and_missing_file(tmp_path):
         TailInput([str(log)], True, "json").gather()
     assert e.value.metrics[0].fields == {"level": "info", "ms": 3}
     missing = TailInput([str(tmp_path / "missing")])
-    with pytest.raises(ReadError, match="No such file"):
+    with pytest.raises(ReadError, match="No such file|cannot find the file"):
         missing.gather()
     (tmp_path / "missing").write_text("here\n")
     assert messages(missing) == ["here"]
@@ -419,13 +419,14 @@ def test_tail_follows_a_file_that_is_rotated_to_a_name_it_also_follows(tmp_path)
 
 def test_websocket_never_gives_up(monkeypatch):
     from plugins.inputs import websocket_input
-    attempts, waits, enough = [], [], threading.Event()
+    attempts, waits, enough, created = [], [], threading.Event(), threading.Event()
 
     def connect(*args, **kwargs):
         attempts.append(1)
         raise OSError("down")
 
     async def sleep(seconds):
+        created.wait(5)  # the thread starts before the constructor returns
         waits.append(seconds)
         if len(waits) >= 12:
             plugin._closing = True
@@ -433,6 +434,7 @@ def test_websocket_never_gives_up(monkeypatch):
     monkeypatch.setattr(websocket_input.websockets, "connect", connect)
     monkeypatch.setattr(websocket_input, "asyncio", type("A", (), {**vars(asyncio), "sleep": staticmethod(sleep)}))
     plugin = websocket_input.WebSocketInputPlugin("ws://127.0.0.1:1")
+    created.set()
     assert enough.wait(5) and waits[:6] == [2, 4, 8, 10, 10, 10]
 
 

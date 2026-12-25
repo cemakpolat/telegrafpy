@@ -1358,7 +1358,10 @@ def setup_signal_handlers(agent: TelegrafPyV2):
         logging.info(f"Received signal {signum}, initiating graceful shutdown...")
         agent.shutdown_event.set()
 
-    for sig in (signal.SIGINT, signal.SIGTERM):
+    signals = [signal.SIGINT, signal.SIGTERM]
+    if hasattr(signal, "SIGBREAK"):  # Windows: Ctrl+Break
+        signals.append(signal.SIGBREAK)
+    for sig in signals:
         try:
             loop.add_signal_handler(sig, request_shutdown, sig)
         except NotImplementedError:  # Windows

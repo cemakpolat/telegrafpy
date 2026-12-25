@@ -14,12 +14,23 @@ MAX_BYTES = 8 * 1024 * 1024  # of one file per read; the rest follows with the n
 MAX_LINE = 1024 * 1024
 
 
+def _open_shared(path: str):
+    """On Windows, open() would keep the writer of the file from renaming or deleting it"""
+    if os.name != "nt":
+        return open(path, "rb")
+    import _winapi
+    import msvcrt
+    share_read_write_delete = 1 | 2 | 4
+    handle = _winapi.CreateFile(path, _winapi.GENERIC_READ, share_read_write_delete, 0, _winapi.OPEN_EXISTING, 0, 0)
+    return open(msvcrt.open_osfhandle(handle, os.O_RDONLY), "rb")
+
+
 class _File:
     """An open file. Keeping it open allows reading its last lines after it was rotated."""
 
     def __init__(self, path: str):
         self.path = path
-        self.file = open(path, "rb")
+        self.file = _open_shared(path)
         self.rest = b""  # a line that is not finished yet
 
     def lines(self) -> List[str]:
@@ -118,7 +129,8 @@ class TailInput(InputPlugin):
                 if os.path.exists(position["path"]) and os.stat(position["path"]).st_ino == position["inode"]:
                     continue
                 with os.scandir(os.path.dirname(position["path"]) or ".") as entries:
-                    renamed = [e.path for e in entries if e.is_file() and e.stat().st_ino == position["inode"]]
+                    # not e.stat(): it has no inode on Windows
+                    renamed = [e.path for e in entries if e.is_file() and os.stat(e.path).st_ino == position["inode"]]
                 for path in renamed:
                     file = _File(path)
                     if file.resume(position):
