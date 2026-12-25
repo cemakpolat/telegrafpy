@@ -55,21 +55,34 @@ class V2PipelineAdapter:
         return {name: s.avg_write_time for name, s in (manager.get_output_stats() if manager else {}).items()
                 if s.state.value != "disabled" and max(s.last_success_time, s.last_error_time) >= since}
 
+    @staticmethod
+    def _errors(status: Dict[str, Any]) -> Dict[str, int]:
+        """`total` also has metrics dropped by a full buffer. Those of inputs, processors and
+        aggregators start again at 0 when the plugin is restarted, the others do not."""
+        errors = {"total": status.get("internal_metrics", {}).get("errors", 0),
+                  "input": 0, "processor": 0, "aggregator": 0,
+                  "output": status.get("outputs", {}).get("total_errors", 0)}
+        for plugin in status.get("plugins", {}).get("plugin_details", {}).values():
+            if plugin["type"] in ("input", "processor", "aggregator"):
+                errors[plugin["type"]] += plugin["error_count"]
+        return errors
+
     # ── Pipeline-like interface ────────────────────────────────────────────────
 
     def get_stats(self) -> "_FakeStats":
         status = self._agent.get_status()
         m = status.get("internal_metrics", {})
         buf = status.get("buffer", {})
+        errors = self._errors(status)
         return _FakeStats(
             metrics_collected=m.get("total_metrics_received", 0),
             metrics_written=m.get("total_metrics_sent", 0),
             metrics_dropped=buf.get("total_dropped", 0),
-            errors_count=m.get("errors", 0),
-            input_errors=m.get("errors", 0),
-            processor_errors=0,
-            aggregator_errors=0,
-            output_errors=status.get("outputs", {}).get("total_writes_failed", 0),
+            errors_count=errors["total"],
+            input_errors=errors["input"],
+            processor_errors=errors["processor"],
+            aggregator_errors=errors["aggregator"],
+            output_errors=errors["output"],
             start_time=m.get("start_time", time.time()),
         )
 
@@ -77,8 +90,6 @@ class V2PipelineAdapter:
         status = self._agent.get_status()
         m = status.get("internal_metrics", {})
         buf = status.get("buffer", {})
-        plugins = status.get("plugins", {})
-        outputs = status.get("outputs", {})
 
         uptime = time.time() - m.get("start_time", time.time())
         throughput = m.get("total_metrics_received", 0) / max(1.0, uptime)
@@ -91,13 +102,7 @@ class V2PipelineAdapter:
             "metrics_dropped": buf.get("total_dropped", 0),
             "throughput_per_second": throughput,
             "queue_size": buf.get("total_buffered", 0),
-            "errors": {
-                "total": m.get("errors", 0),
-                "input": m.get("errors", 0),
-                "processor": 0,
-                "aggregator": 0,
-                "output": outputs.get("total_writes_failed", 0),
-            },
+            "errors": self._errors(status),
             "components": {
                 "inputs": len(self._agent.input_plugins),
                 "processors": len(self._agent.processor_plugins),

@@ -12,6 +12,8 @@
 - `get_output_health` shows AI agents the real write times, counts and last error of each output.
   Before, they were always 0 or empty.
 - The average write time of an output includes writes that timed out.
+- The pipeline statistics for AI agents count the errors of inputs, processors, aggregators and
+  outputs separately. Before, all errors counted as input errors, and the others were always 0.
 
 ## 1.1.1 (2026-12-25)
 
