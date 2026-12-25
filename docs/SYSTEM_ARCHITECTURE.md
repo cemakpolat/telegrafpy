@@ -310,7 +310,6 @@ etc., and the agentic layer under `[agentic]` (model, `human_gate_risk_level`,
 | Health | `GET /health` → healthy / degraded / unhealthy with per-component checks |
 | Traces | per-agent-run spans, `GET /api/traces/{trace_id}` |
 | Audit | append-only JSONL of every tool call, secrets redacted |
-| Logs | structured JSON (correlation IDs) via `observability/structured_log.py` |
 
 ---
 

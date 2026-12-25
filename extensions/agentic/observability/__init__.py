@@ -1,1 +1,1 @@
-"""Observability utilities — structured logging, tracing, health checks."""
+"""Observability utilities — tracing, health checks."""
