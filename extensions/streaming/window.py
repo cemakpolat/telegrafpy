@@ -41,6 +41,11 @@ class Window(ABC):
         """Get a unique identifier for this window."""
         pass
 
+    @abstractmethod
+    def reset(self) -> None:
+        """Forget all values and start over with the next one."""
+        pass
+
 
 class TumblingWindow(Window):
     """
@@ -127,6 +132,12 @@ class TumblingWindow(Window):
         if self.window_start is None:
             return "tumbling_uninitialized"
         return f"tumbling_{int(self.window_start)}_{int(self.window_end)}"
+
+    def reset(self) -> None:
+        """Forget all values and start over with the next one."""
+        self.values.clear()
+        self.timestamps.clear()
+        self.window_start = self.window_end = None
 
     def close(self) -> None:
         """Mark this window as closed (for clean shutdown)."""
@@ -231,6 +242,11 @@ class SlidingWindow(Window):
         )
         return f"sliding_{int(self.window_start)}_{self.window_secs}_{current_slide}"
 
+    def reset(self) -> None:
+        """Forget all values and start over with the next one."""
+        self.values.clear()
+        self.window_start = self._first_ts = None
+
     def close(self) -> None:
         """Mark this window as closed."""
         self._closed = True
@@ -321,6 +337,12 @@ class SessionWindow(Window):
 
         last_ts = int(self.last_activity) if self.last_activity else 0
         return f"session_{int(self.session_start)}_{last_ts}"
+
+    def reset(self) -> None:
+        """Forget all values and start over with the next one."""
+        self.values.clear()
+        self.timestamps.clear()
+        self.last_activity = self.session_start = None
 
     def close(self) -> None:
         """Mark this session as closed."""

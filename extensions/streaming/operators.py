@@ -184,7 +184,9 @@ class AggregateOperator(StreamOperator):
             raise ValueError(f"Unknown aggregation: {self.aggregation}")
 
     def reset(self) -> None:
-        """No operator state to reset; the window itself rolls over."""
+        """Drop buffered values, so none from before the reset are emitted."""
+        self.window.reset()
+        self._last_emit_ts = None
 
 
 class RateOfChangeOperator(StreamOperator):

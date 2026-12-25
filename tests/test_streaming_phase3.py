@@ -418,10 +418,19 @@ class TestAggregateOperator:
         op.process(20.0, ts + 0.25)
 
         op.reset()
-        result = op.process(30.0, ts + 0.3)
+        time.sleep(0.25)  # past the end of the window that held 20.0
+        assert op.process(30.0, ts + 0.5) is None  # nothing from before the reset
 
-        # After reset, should not emit for a while
-        assert result is None
+        time.sleep(0.25)
+        assert op.process(40.0, ts + 0.75)[0] == 30.0
+
+    @pytest.mark.parametrize("window", [TumblingWindow(1), SlidingWindow(1, 1), SessionWindow(1)])
+    def test_window_reset_forgets_values(self, window):
+        window.add(1.0, 5.0)
+        window.reset()
+        assert window.get_values() == [] and not window.is_complete()
+        window.add(9.0, 7.0)
+        assert window.get_values() == [7.0]
 
 
 class TestRateOfChangeOperator:
