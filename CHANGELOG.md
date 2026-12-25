@@ -7,6 +7,8 @@
 ### Added
 - The agentic extension reports an output as slow (`slow_output`) when its writes take more than a
   fifth of the output timeout on average, 6 seconds by default.
+- It also reports when a disk that TelegrafPy writes to is more than 85% full (`disk_pressure`): that
+  of a file output, of `undelivered_path` or of the log file.
 
 ### Fixed
 - `get_output_health` shows AI agents the real write times, counts and last error of each output.
@@ -14,6 +16,8 @@
 - The average write time of an output includes writes that timed out.
 - The pipeline statistics for AI agents count the errors of inputs, processors, aggregators and
   outputs separately. Before, all errors counted as input errors, and the others were always 0.
+- With `--debug`, S3, Kinesis and CloudWatch no longer write the temporary AWS session token to the log.
+- An unreachable Kafka server no longer floods the log with some 20 lines per second.
 
 ## 1.1.1 (2026-12-25)
 

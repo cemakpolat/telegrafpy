@@ -6,7 +6,10 @@ TelegrafPyV2 uses MetricBuffer + AsyncOutputManager (not PipelineOrchestrator),
 so SystemObserver cannot be used directly. This adapter translates between the two.
 """
 
+import logging
+import shutil
 import time
+from pathlib import Path
 from typing import Any, Dict, List
 
 from extensions.agentic.observation.models import PipelineSnapshot
@@ -54,6 +57,26 @@ class V2PipelineAdapter:
         since = time.time() - active_secs
         return {name: s.avg_write_time for name, s in (manager.get_output_stats() if manager else {}).items()
                 if s.state.value != "disabled" and max(s.last_success_time, s.last_error_time) >= since}
+
+    def disk_used(self) -> Dict[str, float]:
+        """How full the disks are that the agent writes to: file outputs, undelivered metrics, log."""
+        manager = self._agent.output_manager
+        folders = {Path(o.file_path).parent for o in (manager.outputs if manager else ())
+                   if getattr(o, "file_path", None)}
+        if manager and manager.undelivered_path:
+            folders.add(manager.undelivered_path)
+        folders |= {Path(h.baseFilename).parent for h in logging.getLogger().handlers
+                    if isinstance(h, logging.FileHandler)}
+        used = {}
+        for folder in folders:
+            try:
+                disk = shutil.disk_usage(folder)
+            except OSError:  # not there (yet)
+                continue
+            if disk.total:
+                # Not disk.used: on a Mac that is only one of the volumes that share the disk
+                used[str(folder.absolute())] = 1 - disk.free / disk.total
+        return used
 
     @staticmethod
     def _errors(status: Dict[str, Any]) -> Dict[str, int]:

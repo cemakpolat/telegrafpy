@@ -26,6 +26,8 @@ _QUEUE_FILL_RATIO = 0.85        # alert if queue > 85% full
 _DROP_RATIO = 0.02              # alert if dropped/collected > 2%
 _RATE_WINDOW_SECS = 300         # error and drop rates cover the last 5 minutes
 _SLOW_OUTPUT_RATIO = 0.20       # alert if a write takes >20% of the output timeout on average
+# ponytail: a share, whatever the size; add a limit in GB if large disks raise false alarms
+_DISK_USED_RATIO = 0.85         # alert if a disk the agent writes to is >85% full
 
 # ponytail: fixed cap on remembered series, least recently updated goes first
 _MAX_SERIES = 10_000
@@ -144,6 +146,7 @@ class SystemObserver:
             plugin_errors={n: p.error_count for n, p in plugins.items()},
             component_counts=status.get("components", {}),
             output_write_seconds=getattr(self._pipeline, "output_write_seconds", lambda secs: {})(_RATE_WINDOW_SECS),
+            disk_used=getattr(self._pipeline, "disk_used", dict)(),
         )
         with self._rates_lock:
             self._update_rates(snap, time.monotonic())
@@ -161,6 +164,7 @@ class SystemObserver:
         incidents.extend(self._check_metric_drops(snap))
         incidents.extend(self._check_plugin_health(snap))
         incidents.extend(self._check_slow_outputs(snap))
+        incidents.extend(self._check_disk_pressure(snap))
 
         # ML-based detectors
         incidents.extend(self._check_ml_anomalies(snap))
@@ -308,6 +312,21 @@ class SystemObserver:
                 context=snap.to_dict(),
             ))
         return incidents
+
+    def _check_disk_pressure(self, snap: PipelineSnapshot) -> List[Incident]:
+        """One incident for the fullest disk: the folders are often on the same one"""
+        folder, used = max(snap.disk_used.items(), key=lambda item: item[1], default=("", 0.0))
+        if used < _DISK_USED_RATIO:
+            return []
+        return [Incident(
+            anomaly_type=AnomalyType.DISK_PRESSURE,
+            severity=Severity.from_score(used),
+            severity_score=used,
+            plugin="pipeline",
+            metric="disk_used",
+            description=f"The disk with {folder} is {used:.0%} full",
+            context=snap.to_dict(),
+        )]
 
     def _check_ml_anomalies(self, snap: PipelineSnapshot) -> List[Incident]:
         """Apply ML-based anomaly detection on throughput and error metrics."""

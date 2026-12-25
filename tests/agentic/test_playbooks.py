@@ -125,6 +125,7 @@ def _goals(playbook, incident, episodic_memory, event_bus):
      "For inputs: if paused >5 min, disable and reroute"),     # YAML reads this step as a dict
     ("queue_full", "queue_pressure", "Is a specific output slow?", "Temporarily increase buffer size"),
     ("error_rate", "high_error_rate", "Which plugin is failing?", "Isolate the failing plugin"),
+    ("disk_pressure", "disk_pressure", "Are output files growing unbounded?", "Enable log rotation"),
     ("slow_output", "slow_output", "Which output is slow?", "Restart the slow output plugin"),
     ("throughput_drop", "throughput_drop", "Is the buffer full?", "Restart the suspect input plugin"),
 ])

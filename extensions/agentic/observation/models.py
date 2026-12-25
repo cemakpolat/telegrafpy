@@ -34,6 +34,7 @@ class AnomalyType(Enum):
     PLUGIN_DOWN = "plugin_down"
     THROUGHPUT_DROP = "throughput_drop"
     SLOW_OUTPUT = "slow_output"
+    DISK_PRESSURE = "disk_pressure"
 
 
 class IncidentStatus(Enum):
@@ -61,6 +62,7 @@ class PipelineSnapshot:
     plugin_errors: Dict[str, int]         # name → error_count
     component_counts: Dict[str, int]      # inputs, outputs, processors, aggregators
     output_write_seconds: Dict[str, float] = field(default_factory=dict)  # active output → average write time
+    disk_used: Dict[str, float] = field(default_factory=dict)  # folder the agent writes to → share of its disk in use
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -77,6 +79,7 @@ class PipelineSnapshot:
             "plugin_errors": self.plugin_errors,
             "component_counts": self.component_counts,
             "output_write_seconds": self.output_write_seconds,
+            "disk_used": self.disk_used,
         }
 
 

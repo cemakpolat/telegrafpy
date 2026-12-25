@@ -3,7 +3,7 @@ description: Disk utilization is high (likely file output buffering up or log gr
 match:
   anomaly_type: disk_pressure
   operator: ">="
-  threshold: 0.75  # 75% full = HIGH
+  threshold: 0.75  # share of the disk in use; it is reported from 85%
 
 diagnosis_hints: |
   Investigate:

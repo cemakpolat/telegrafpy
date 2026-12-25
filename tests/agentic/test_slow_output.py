@@ -38,7 +38,7 @@ def test_slow_and_hung_outputs_are_found():
     manager = written(Output("fast", 0), Output("slow", 0.3), Output("hung", 1.2), output_timeout=1.0)
     found = slow(manager)
     assert set(found) == {"slow", "hung"}
-    assert 0.6 <= found["slow"] < 0.9 and found["hung"] == 1.0
+    assert 0.6 <= found["slow"] < 0.9 and found["hung"] > 0.95  # the Windows clock is coarse
 
     details = build_output_tools(manager)[0].handler()["output_details"]
     assert details["slow"]["avg_write_time_ms"] >= 300 and details["slow"]["success_count"] == 1
