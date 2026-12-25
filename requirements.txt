@@ -1,6 +1,6 @@
 # Core dependencies
 toml>=0.10.2
-psutil>=5.8.0
+psutil>=7.2.2
 setuptools>=40.0.0
 
 # MQTT support
