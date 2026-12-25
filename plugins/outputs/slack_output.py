@@ -3,7 +3,7 @@ import requests
 import logging
 import time
 from typing import Optional, List
-from base import Metric, OutputPlugin
+from base import Metric, OutputPlugin, REJECTED_STATUS, WriteError
 
 logger = logging.getLogger(__name__)
 
@@ -87,8 +87,9 @@ class SlackOutputPlugin(OutputPlugin):
             message["username"] = self.username
         return message
 
-    def _send_with_retry(self, message: dict) -> bool:
-        """Send message to Slack with retry logic and rate limiting"""
+    def _send_with_retry(self, message: dict):
+        """Send message to Slack with retry logic and rate limiting; raises on failure"""
+        error = "not sent"
         # Apply rate limiting
         current_time = time.time()
         time_since_last_send = current_time - self.last_send_time
@@ -109,7 +110,11 @@ class SlackOutputPlugin(OutputPlugin):
                 self.last_send_time = time.time()
 
                 if response.status_code == 200:
-                    return True
+                    return
+                error = f"{response.status_code} {response.text[:200]}"
+                if response.status_code in REJECTED_STATUS:
+                    logger.error(f"Slack refused the message, skipped: {error}")
+                    return
                 elif response.status_code == 429:  # Rate limited
                     retry_after = int(response.headers.get('Retry-After', 1))
                     logger.warning(f"Slack rate limit hit, waiting {retry_after} seconds")
@@ -121,46 +126,35 @@ class SlackOutputPlugin(OutputPlugin):
                     time.sleep(2 ** attempt)  # Exponential backoff
 
             except requests.exceptions.Timeout:
+                error = "request timed out"
                 logger.warning(f"Slack request timeout, attempt {attempt + 1}")
             except requests.exceptions.RequestException as e:
+                error = str(e)
                 logger.error(f"Slack request failed: {e}")
-            except Exception as e:
-                logger.error(f"Unexpected error sending to Slack: {e}")
-                return False
 
-        logger.error(f"Failed to send to Slack after {self.max_retries} attempts")
-        return False
+        raise WriteError(f"Slack message failed after {self.max_retries} attempts: {error}")
 
     def write(self, metrics: list[Metric]):
-        """Write metrics to Slack with batching"""
-        try:
-            # Apply filters
-            filtered_metrics = self._apply_filters(metrics)
+        """Collect metrics and send one message per batch_size metrics. Raises when a
+        message fails; that batch then leaves the buffer, the caller sends it again."""
+        self.metric_buffer.extend(self._apply_filters(metrics))
 
-            if not filtered_metrics:
-                return
-
-            # Add to buffer
-            self.metric_buffer.extend(filtered_metrics)
-
-            # Send when batch size reached
-            while len(self.metric_buffer) >= self.batch_size:
-                batch = self.metric_buffer[:self.batch_size]
-                self.metric_buffer = self.metric_buffer[self.batch_size:]
-
-                message = self._format_metrics_message(batch)
-                self._send_with_retry(message)
-
-        except Exception as e:
-            logger.error(f"Error in Slack write: {e}")
+        while len(self.metric_buffer) >= self.batch_size:
+            batch = self.metric_buffer[:self.batch_size]
+            self.metric_buffer = self.metric_buffer[self.batch_size:]
+            try:
+                self._send_with_retry(self._format_metrics_message(batch))
+            except WriteError as e:
+                raise WriteError(str(e), batch) from e
 
     def close(self):
         """Flush remaining metrics and cleanup"""
-        if self.metric_buffer:
-            logger.info(f"Flushing {len(self.metric_buffer)} remaining metrics to Slack")
-            message = self._format_metrics_message(self.metric_buffer)
-            self._send_with_retry(message)
-            self.metric_buffer = []
-
-        if self.session:
+        batch, self.metric_buffer = self.metric_buffer, []
+        try:
+            if batch:
+                logger.info(f"Flushing {len(batch)} remaining metrics to Slack")
+                self._send_with_retry(self._format_metrics_message(batch))
+        except Exception as e:
+            logger.error(f"{len(batch)} metrics lost: {e}")
+        finally:
             self.session.close()

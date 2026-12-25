@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Optional, List
 from botocore.exceptions import ClientError, BotoCoreError
-from base import Metric, OutputPlugin
+from base import Metric, OutputPlugin, WriteError
 
 logger = logging.getLogger(__name__)
 
@@ -140,32 +140,24 @@ class S3OutputPlugin(OutputPlugin):
                 if attempt < self.max_retries - 1:
                     logger.warning(f"S3 upload attempt {attempt + 1} failed: {e}, retrying...")
                 else:
-                    logger.error(f"Failed to upload metrics to S3 after {self.max_retries} attempts: {e}")
-            except Exception as e:
-                logger.error(f"Unexpected error uploading to S3: {e}")
-                break
+                    raise WriteError(f"S3 upload to {self.bucket} failed: {e}", metrics) from e
 
     def write(self, metrics: list[Metric]):
-        """Write metrics to S3 with batching"""
-        try:
-            # Apply filters
-            filtered_metrics = self._apply_filters(metrics)
+        """Collect metrics and upload one object per batch_size metrics. Raises when an
+        upload fails; that batch then leaves the buffer, the caller sends it again."""
+        self.metric_buffer.extend(self._apply_filters(metrics))
 
-            # Add to buffer
-            self.metric_buffer.extend(filtered_metrics)
-
-            # Upload when batch size reached
-            while len(self.metric_buffer) >= self.batch_size:
-                batch = self.metric_buffer[:self.batch_size]
-                self.metric_buffer = self.metric_buffer[self.batch_size:]
-                self._upload_batch(batch)
-
-        except Exception as e:
-            logger.error(f"Error in S3 write: {e}")
+        while len(self.metric_buffer) >= self.batch_size:
+            batch = self.metric_buffer[:self.batch_size]
+            self.metric_buffer = self.metric_buffer[self.batch_size:]
+            self._upload_batch(batch)
 
     def close(self):
         """Flush remaining metrics and cleanup"""
-        if self.metric_buffer:
-            logger.info(f"Flushing {len(self.metric_buffer)} remaining metrics to S3")
-            self._upload_batch(self.metric_buffer)
-            self.metric_buffer = []
+        batch, self.metric_buffer = self.metric_buffer, []
+        if batch:
+            logger.info(f"Flushing {len(batch)} remaining metrics to S3")
+            try:
+                self._upload_batch(batch)
+            except Exception as e:
+                logger.error(f"{len(batch)} metrics lost: {e}")

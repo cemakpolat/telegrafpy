@@ -30,11 +30,45 @@ class Processor(ABC):
         pass
 
 
+class WriteError(Exception):
+    """An output could not deliver metrics. `undelivered` names the ones to send again
+    if some were delivered; without it, all of them are."""
+
+    def __init__(self, message: str, undelivered: Optional[List[Metric]] = None):
+        super().__init__(message)
+        self.undelivered = undelivered
+
+
+# HTTP answers that refuse the data itself: sending it again cannot help
+REJECTED_STATUS = frozenset({400, 413, 422})
+
+
 # OutputPlugin defines the interface for output plugins
 class OutputPlugin(ABC):
     @abstractmethod
     def write(self, metrics: List[Metric]):
-        pass
+        """Deliver metrics, or raise. The output manager then tries again and keeps the
+        metrics meanwhile, so a plugin must not keep them as well. Data that the server
+        refuses for good is logged and skipped instead: it would block all later data."""
+
+
+def write_in_batches(metrics: List[Metric], size: int, send, attempts: int = 1,
+                     wait: float = 1.0, factor: float = 2.0) -> int:
+    """Call send(batch), which returns a count or raises, for every `size` metrics, with
+    several attempts per batch. Raises WriteError naming what is left when one fails."""
+    total = 0
+    for start in range(0, len(metrics), size):
+        batch, pause = metrics[start:start + size], wait
+        for attempt in range(1, max(1, attempts) + 1):
+            try:
+                total += send(batch)
+                break
+            except Exception as e:
+                if attempt >= attempts:
+                    raise WriteError(str(e) or repr(e), metrics[start:]) from e
+                time.sleep(pause)
+                pause *= factor
+    return total
 
 
 # Time window for aggregation operations

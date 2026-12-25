@@ -2,7 +2,7 @@ import paho.mqtt.client as mqtt
 import json
 import logging
 from typing import Optional, List
-from base import Metric, OutputPlugin
+from base import Metric, OutputPlugin, WriteError
 
 class MQTTOutputPlugin(OutputPlugin):
     def __init__(self, broker: str, port: int, topic: str, qos: int = 0, keepalive: int = 60,
@@ -50,23 +50,30 @@ class MQTTOutputPlugin(OutputPlugin):
         logging.debug(f"Message {mid} published successfully")
 
     def write(self, metrics: list[Metric]):
+        """Publish metrics; raises when there is no connection. With qos 0 that is the only
+        failure MQTT can report, with qos 1 and 2 the client itself sees to the delivery."""
         if not self.connected:
-            logging.warning("MQTT client not connected, skipping metrics")
-            return
+            raise WriteError(f"not connected to MQTT broker {self.broker}:{self.port}")
 
-        for metric in metrics:
+        for i, metric in enumerate(metrics):
             try:
-                # Create proper JSON payload
-                payload = {
+                message = json.dumps({
                     "name": metric.name,
                     "tags": metric.tags,
                     "fields": metric.fields,
                     "timestamp": metric.timestamp
-                }
-                message = json.dumps(payload)
+                })
+            except (TypeError, ValueError) as e:
+                logging.error(f"Metric {metric.name} cannot be sent as JSON, skipped: {e}")
+                continue
 
-                result = self.client.publish(self.topic, message, qos=self.qos)
-                if result.rc != mqtt.MQTT_ERR_SUCCESS:
-                    logging.error(f"Failed to publish metric: {result.rc}")
-            except Exception as e:
-                logging.error(f"Error publishing metric to MQTT: {e}")
+            result = self.client.publish(self.topic, message, qos=self.qos)
+            if result.rc == mqtt.MQTT_ERR_NO_CONN and self.qos > 0:
+                continue  # queued by the client, which sends it after reconnecting
+            if result.rc != mqtt.MQTT_ERR_SUCCESS:
+                raise WriteError(f"MQTT publish failed: {mqtt.error_string(result.rc)}", metrics[i:])
+
+    def close(self):
+        """Disconnect and stop the network thread"""
+        self.client.disconnect()
+        self.client.loop_stop()

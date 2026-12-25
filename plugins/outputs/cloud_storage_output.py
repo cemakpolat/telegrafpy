@@ -8,7 +8,7 @@ import os
 import uuid
 from datetime import datetime
 from typing import Optional, List
-from base import Metric, OutputPlugin
+from base import Metric, OutputPlugin, WriteError
 
 logger = logging.getLogger(__name__)
 
@@ -243,8 +243,7 @@ class CloudStorageOutput(OutputPlugin):
             return len(metrics)
 
         except Exception as e:
-            logger.error(f"Failed to write to S3: {e}")
-            return 0
+            raise WriteError(f"Failed to write to S3: {e}", metrics) from e
 
     def _write_batch_azure(self, metrics: List[Metric]) -> int:
         """Write batch to Azure Blob Storage."""
@@ -276,8 +275,7 @@ class CloudStorageOutput(OutputPlugin):
             return len(metrics)
 
         except Exception as e:
-            logger.error(f"Failed to write to Azure Blob Storage: {e}")
-            return 0
+            raise WriteError(f"Failed to write to Azure Blob Storage: {e}", metrics) from e
 
     def _write_batch_gcs(self, metrics: List[Metric]) -> int:
         """Write batch to Google Cloud Storage."""
@@ -309,8 +307,7 @@ class CloudStorageOutput(OutputPlugin):
             return len(metrics)
 
         except Exception as e:
-            logger.error(f"Failed to write to GCS: {e}")
-            return 0
+            raise WriteError(f"Failed to write to GCS: {e}", metrics) from e
 
     def _write_batch(self, metrics: List[Metric]) -> int:
         """Dispatch batch write to appropriate cloud provider."""
@@ -324,58 +321,35 @@ class CloudStorageOutput(OutputPlugin):
 
     def write(self, metrics: List[Metric]) -> int:
         """
-        Write metrics to cloud storage with batching.
+        Collect metrics and upload one object per batch_size metrics. Raises when an
+        upload fails; that batch then leaves the buffer, the caller sends it again.
 
         Args:
             metrics: List of metrics to write
 
         Returns:
-            Number of metrics written
+            Number of metrics uploaded by this call
         """
-        if not self.connected or not self.client:
-            logger.warning("Cloud storage not connected, skipping metrics")
-            return 0
-
         if not metrics:
             return 0
+        if not self.client:
+            self._init_client()  # failed at startup: try again
+            self.connected = True
 
-        try:
-            # Apply filters
-            filtered_metrics = self._apply_filters(metrics)
-
-            if not filtered_metrics:
-                return 0
-
-            # Add to buffer
-            self.metric_buffer.extend(filtered_metrics)
-
-            total_written = 0
-
-            # Write batches
-            while len(self.metric_buffer) >= self.batch_size:
-                batch = self.metric_buffer[:self.batch_size]
-                self.metric_buffer = self.metric_buffer[self.batch_size:]
-
-                written = self._write_batch(batch)
-                if not written:
-                    # Upload failed (already logged): put the batch back for the next write().
-                    # ponytail: at most 10 batches are held during an outage (oldest dropped first)
-                    self.metric_buffer = (batch + self.metric_buffer)[-self.batch_size * 10:]
-                    break
-                total_written += written
-
-            return total_written
-
-        except Exception as e:
-            logger.error(f"Error in cloud storage write: {e}")
-            return 0
+        self.metric_buffer.extend(self._apply_filters(metrics))
+        total_written = 0
+        while len(self.metric_buffer) >= self.batch_size:
+            batch = self.metric_buffer[:self.batch_size]
+            self.metric_buffer = self.metric_buffer[self.batch_size:]
+            total_written += self._write_batch(batch)
+        return total_written
 
     def close(self):
         """Flush remaining metrics."""
-        try:
-            if self.metric_buffer:
-                logger.info(f"Flushing {len(self.metric_buffer)} remaining metrics to cloud storage")
-                self._write_batch(self.metric_buffer)
-                self.metric_buffer = []
-        except Exception as e:
-            logger.error(f"Error closing cloud storage plugin: {e}")
+        batch, self.metric_buffer = self.metric_buffer, []
+        if batch and self.client:
+            logger.info(f"Flushing {len(batch)} remaining metrics to cloud storage")
+            try:
+                self._write_batch(batch)
+            except Exception as e:
+                logger.error(f"{len(batch)} metrics lost: {e}")

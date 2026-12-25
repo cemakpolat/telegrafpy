@@ -14,7 +14,11 @@ from enum import Enum
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import traceback
 
-from base import Metric, OutputPlugin
+from base import Metric, OutputPlugin, WriteError
+
+# Raised by code that cannot handle the data, not by a server that is away: metrics
+# that fail this way are dropped, because keeping them would block everything after them
+DATA_ERRORS = (ValueError, TypeError, KeyError, AttributeError, IndexError)
 
 
 class OutputState(Enum):
@@ -37,6 +41,8 @@ class OutputStats:
     last_error_message: str = ""
     avg_write_time: float = 0.0
     consecutive_errors: int = 0
+    metrics_delivered: int = 0
+    metrics_dropped: int = 0
 
 
 class CircuitBreaker:
@@ -109,12 +115,14 @@ class OutputSlot:
     Its single-thread executor means an output is never written from two threads at
     once, and a slow or hung output only ever occupies its own thread. Batches that
     arrive while it is busy wait in `pending`, as (metrics, future), and go out merged
-    in its next write, so a slow output can catch up."""
+    in its next write, so a slow output can catch up. Metrics that could not be
+    delivered wait in `backlog` and go out first once the output works again."""
     name: str
     output: Optional[OutputPlugin]
     executor: ThreadPoolExecutor
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     pending: list = field(default_factory=list)
+    backlog: list = field(default_factory=list)
     tasks: set = field(default_factory=set)
 
 
@@ -130,7 +138,8 @@ class AsyncOutputManager:
                  output_timeout: float = 30.0,
                  enable_circuit_breaker: bool = True,
                  retry_attempts: int = 3,
-                 retry_delay: float = 1.0):
+                 retry_delay: float = 1.0,
+                 metric_buffer_limit: int = 10000):
 
         # Accepted for config compatibility only: concurrency is one write per output
         self.max_concurrent_outputs = max_concurrent_outputs
@@ -138,6 +147,7 @@ class AsyncOutputManager:
         self.enable_circuit_breaker = enable_circuit_breaker
         self.retry_attempts = retry_attempts
         self.retry_delay = retry_delay
+        self.metric_buffer_limit = metric_buffer_limit  # undelivered metrics kept per output
 
         # Output management
         self.output_stats: Dict[str, OutputStats] = {}
@@ -171,6 +181,8 @@ class AsyncOutputManager:
         if slot.tasks:
             await asyncio.wait(slot.tasks, timeout=self.output_timeout)
         slot.executor.shutdown(wait=False, cancel_futures=True)
+        if slot.backlog:
+            logging.error(f"Output {name} removed with {len(slot.backlog)} undelivered metrics")
         self.output_stats.pop(name, None)
         self.circuit_breakers.pop(name, None)
 
@@ -208,6 +220,7 @@ class AsyncOutputManager:
                 circuit_breaker = self.circuit_breakers.get(name)
                 if circuit_breaker and not circuit_breaker.can_execute():
                     logging.debug(f"Circuit breaker blocking output {name}")
+                    self._keep(slot, metrics)
                     continue
 
             # Create async task for this output
@@ -234,99 +247,114 @@ class AsyncOutputManager:
                 output_results[name] = False
                 self._record_output_failure(name, str(result))
             else:
-                output_results[name] = result
+                output_results[name] = not result
                 if result:
-                    self._record_output_success(name)
+                    self._record_output_failure(name, result)
                 else:
-                    self._record_output_failure(name, "Write returned False")
+                    self._record_output_success(name)
 
         return output_results
 
-    async def _enqueue_write(self, slot: OutputSlot, metrics: List[Metric]) -> bool:
-        """Write metrics once the output is free, together with whatever else queued up"""
+    async def _enqueue_write(self, slot: OutputSlot, metrics: List[Metric]) -> str:
+        """Write metrics once the output is free, together with whatever else is waiting.
+        Returns "" when they were delivered, else the error."""
         done = asyncio.get_running_loop().create_future()
         slot.pending.append((metrics, done))
 
         async with slot.lock:
             if not done.done():  # not already sent by an earlier waiter's merged write
-                queue = slot.pending
-                count, size = 1, len(queue[0][0])
-                while count < len(queue) and size + len(queue[count][0]) <= self.MAX_MERGED_METRICS:
-                    size += len(queue[count][0])
-                    count += 1
-                batches, queue[:count] = queue[:count], []
-
-                success = False
+                batches, slot.pending = slot.pending, []
+                error = "write was interrupted"
                 try:
-                    merged = [m for batch, _ in batches for m in batch]
-                    if slot.output is not None:  # None: a replacement failed to start
-                        success = await self._write_to_output(slot.output, slot.name, merged, slot.executor)
+                    slot.backlog.extend(m for batch, _ in batches for m in batch)
+                    error = await self._send_backlog(slot, self.retry_attempts)
                 finally:
                     for _, future in batches:
                         if not future.done():
-                            future.set_result(success)
+                            future.set_result(error)
 
         return done.result()
 
-    async def _write_to_output(self, output: OutputPlugin, name: str, metrics: List[Metric],
-                               executor: ThreadPoolExecutor) -> bool:
-        """Write metrics to a single output with timeout and retry"""
-        for attempt in range(self.retry_attempts):
+    async def _send_backlog(self, slot: OutputSlot, attempts: int) -> str:
+        """Write what is waiting, oldest first, until done or until a write fails.
+        Returns the last error, or ""."""
+        if slot.output is None:  # a replacement failed to start
+            return "output is not running"
+        failure = ""
+        while slot.backlog:
+            chunk = slot.backlog[:self.MAX_MERGED_METRICS]
+            del slot.backlog[:len(chunk)]
+            left = chunk
             try:
-                start_time = time.time()
+                left, error = await self._write_to_output(slot, chunk, attempts)
+            finally:  # also when cancelled: nothing gets lost
+                slot.backlog[:0] = left
+            failure = error or failure
+            if left:
+                self._keep(slot, [])
+                break
+        return failure
 
-                # Execute output write in thread pool
-                loop = asyncio.get_event_loop()
+    def _keep(self, slot: OutputSlot, metrics: List[Metric]):
+        """Keep metrics for an output that is down, dropping the oldest beyond the limit"""
+        # ponytail: in memory, so lost when the agent stops during an outage
+        slot.backlog.extend(metrics)
+        excess = len(slot.backlog) - self.metric_buffer_limit
+        stats = self.output_stats.get(slot.name)
+        if excess > 0:
+            del slot.backlog[:excess]
+            if stats:
+                if not stats.metrics_dropped:
+                    logging.error(f"Output {slot.name} is down and {self.metric_buffer_limit} metrics are waiting: "
+                                  f"dropping the oldest from now on")
+                stats.metrics_dropped += excess
 
+    async def _write_to_output(self, slot: OutputSlot, metrics: List[Metric], attempts: int):
+        """Write with timeout and retry. Returns (metrics to send again later, error)"""
+        name, stats = slot.name, self.output_stats.get(slot.name)
+        attempts = max(1, attempts)
+        error, bad_data = "", False
+        for attempt in range(1, attempts + 1):
+            start_time = time.time()
+            try:
                 # After a timeout the hung write still occupies this output's thread;
                 # a retry queued behind it is cancelled if it times out too.
-                success = await asyncio.wait_for(
-                    loop.run_in_executor(
-                        executor,
-                        self._safe_write,
-                        output,
-                        metrics
-                    ),
-                    timeout=self.output_timeout
-                )
+                await asyncio.wait_for(
+                    asyncio.get_running_loop().run_in_executor(
+                        slot.executor, self._write_copies, slot.output, metrics),
+                    timeout=self.output_timeout)
+                self._update_write_time(name, time.time() - start_time)
+                if stats:
+                    stats.metrics_delivered += len(metrics)
+                return [], ""
 
-                write_time = time.time() - start_time
-                self._update_write_time(name, write_time)
-
-                if success:
-                    return True
-                else:
-                    logging.warning(f"Output {name} write returned False (attempt {attempt + 1})")
-
-            except asyncio.TimeoutError:
-                logging.error(f"Output {name} timed out after {self.output_timeout}s (attempt {attempt + 1})")
-
+            except asyncio.TimeoutError as e:
+                error, bad_data = str(e) or f"timed out after {self.output_timeout}s", False
             except Exception as e:
-                logging.error(f"Output {name} error (attempt {attempt + 1}): {e}")
+                logging.debug(traceback.format_exc())
+                error = str(e) or repr(e)
+                bad_data = isinstance(e.__cause__ if isinstance(e, WriteError) else e, DATA_ERRORS)
+                if isinstance(e, WriteError) and e.undelivered is not None:
+                    if stats:
+                        stats.metrics_delivered += max(0, len(metrics) - len(e.undelivered))
+                    metrics = e.undelivered  # do not send the others twice
 
-            # Wait before retry (except on last attempt)
-            if attempt < self.retry_attempts - 1:
-                await asyncio.sleep(self.retry_delay * (attempt + 1))  # Exponential backoff
+            logging.error(f"Output {name} failed (attempt {attempt}/{attempts}): {error}")
+            if attempt < attempts:
+                await asyncio.sleep(self.retry_delay * attempt)
 
-        return False
+        if bad_data:
+            logging.error(f"Output {name} cannot handle {len(metrics)} metrics, dropping them: {error}")
+            if stats:
+                stats.metrics_dropped += len(metrics)
+            return [], error
+        return metrics, error
 
-    def _safe_write(self, output: OutputPlugin, metrics: List[Metric]) -> bool:
-        """Safely execute output write with exception handling"""
-        try:
-            # Check if output has async write method
-            if hasattr(output, 'async_write'):
-                # This shouldn't happen in current thread pool execution
-                logging.warning(f"Output {output.__class__.__name__} has async_write but called in sync context")
-
-            # Shallow copies: outputs run in parallel on the same batch, and several
-            # reassign metric.fields (fielddrop/fieldpass). That must not leak.
-            output.write([copy.copy(m) for m in metrics])
-            return True
-
-        except Exception as e:
-            logging.error(f"Error in output {output.__class__.__name__}: {e}")
-            logging.debug(traceback.format_exc())
-            return False
+    @staticmethod
+    def _write_copies(output: OutputPlugin, metrics: List[Metric]):
+        """Shallow copies: outputs run in parallel on the same batch, and several
+        reassign metric.fields (fielddrop/fieldpass). That must not leak."""
+        output.write([copy.copy(m) for m in metrics])
 
     def _record_output_success(self, name: str):
         """Record successful output operation"""
@@ -408,6 +436,7 @@ class AsyncOutputManager:
         total_errors = sum(stats.total_errors for stats in self.output_stats.values())
 
         healthy_count = len(self.get_healthy_outputs())
+        waiting = {slot.name: len(slot.backlog) for slot in self._slots}
 
         return {
             "total_outputs": len(self._slots),
@@ -425,13 +454,26 @@ class AsyncOutputManager:
                 "error_rate": stats.total_errors / max(1, stats.total_metrics_sent + stats.total_errors),
                 "avg_write_time_ms": stats.avg_write_time * 1000,
                 "consecutive_errors": stats.consecutive_errors,
-                "last_error": stats.last_error_message
+                "last_error": stats.last_error_message,
+                "metrics_delivered": stats.metrics_delivered,
+                "metrics_waiting": waiting.get(name, 0),
+                "metrics_dropped": stats.metrics_dropped
             } for name, stats in self.output_stats.items()}
         }
 
     async def close(self):
         """Close the output manager and cleanup resources"""
         logging.info("Closing AsyncOutputManager...")
+
+        async def last_try(slot):
+            try:
+                await asyncio.wait_for(self._send_backlog(slot, attempts=1), min(self.output_timeout, 10.0))
+            except asyncio.TimeoutError:
+                pass
+            if slot.backlog:
+                logging.error(f"Output {slot.name}: {len(slot.backlog)} metrics lost, not delivered before shutdown")
+
+        await asyncio.gather(*(last_try(s) for s in self._slots if s.backlog and s.output is not None))
 
         # Callers await in-flight writes first; whatever is left is a hung write.
         # ponytail: a write that never returns still delays interpreter exit (pool

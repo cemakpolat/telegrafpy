@@ -4,7 +4,7 @@ import socket
 import logging
 import time
 from typing import Optional, List
-from base import Metric, OutputPlugin
+from base import Metric, OutputPlugin, WriteError
 
 logger = logging.getLogger(__name__)
 
@@ -91,84 +91,71 @@ class GraphiteOutputPlugin(OutputPlugin):
         return filtered
 
     def _send_with_retry(self, message: str):
-        """Send message with retry logic"""
-        for attempt in range(self.max_retries):
+        """Send message with retry logic; raises when it could not be sent"""
+        for attempt in range(1, max(1, self.max_retries) + 1):
             try:
                 if not self.sock:
                     self._connect()
-
                 self.sock.sendall(message.encode("utf-8"))
-                return True
-            except (socket.error, socket.timeout, BrokenPipeError) as e:
-                logger.warning(f"Send attempt {attempt + 1} failed: {e}")
-                self.sock = None
-                if attempt < self.max_retries - 1:
-                    time.sleep(0.5 * (attempt + 1))  # Exponential backoff
-                    try:
-                        self._connect()
-                    except:
-                        continue
-                else:
-                    logger.error(f"Failed to send to Graphite after {self.max_retries} attempts")
-                    return False
-            except Exception as e:
-                logger.error(f"Unexpected error sending to Graphite: {e}")
-                return False
-        return False
+                return
+            except OSError as e:
+                logger.warning(f"Send attempt {attempt} failed: {e}")
+                if self.sock:
+                    self.sock.close()
+                    self.sock = None
+                if attempt >= self.max_retries:
+                    raise WriteError(f"Graphite at {self.host}:{self.port} not reachable: {e}") from e
+                time.sleep(0.5 * attempt)
 
     def write(self, metrics: list[Metric]):
         """Write metrics to Graphite"""
-        try:
-            # Apply filters
-            filtered_metrics = self._apply_filters(metrics)
+        # Apply filters
+        filtered_metrics = self._apply_filters(metrics)
 
-            if not filtered_metrics:
-                return
+        if not filtered_metrics:
+            return
 
-            # Build all messages
-            messages = []
-            for metric in filtered_metrics:
-                metric_name = self._sanitize_metric_name(metric.name)
-                if self.prefix:
-                    metric_name = f"{self.prefix}.{metric_name}"
+        # Build all messages
+        messages = []
+        for metric in filtered_metrics:
+            metric_name = self._sanitize_metric_name(metric.name)
+            if self.prefix:
+                metric_name = f"{self.prefix}.{metric_name}"
 
-                # Get timestamp (use current time if not provided)
-                timestamp = int(time.time())
-                if hasattr(metric, 'timestamp') and metric.timestamp:
-                    if isinstance(metric.timestamp, (int, float)):
-                        timestamp = int(metric.timestamp)
-                    else:
-                        # Assume datetime object
-                        timestamp = int(metric.timestamp.timestamp())
+            # Get timestamp (use current time if not provided)
+            timestamp = int(time.time())
+            if hasattr(metric, 'timestamp') and metric.timestamp:
+                if isinstance(metric.timestamp, (int, float)):
+                    timestamp = int(metric.timestamp)
+                else:
+                    # Assume datetime object
+                    timestamp = int(metric.timestamp.timestamp())
 
-                # Send each field as a separate metric
-                for field_name, field_value in metric.fields.items():
-                    # Skip non-numeric values
-                    if not isinstance(field_value, (int, float)):
-                        continue
-                    if isinstance(field_value, bool):
-                        field_value = int(field_value)  # "True" is not a Graphite value
+            # Send each field as a separate metric
+            for field_name, field_value in metric.fields.items():
+                # Skip non-numeric values
+                if not isinstance(field_value, (int, float)):
+                    continue
+                if isinstance(field_value, bool):
+                    field_value = int(field_value)  # "True" is not a Graphite value
 
-                    field_name_sanitized = self._sanitize_metric_name(field_name)
-                    full_metric_name = f"{metric_name}.{field_name_sanitized}"
+                field_name_sanitized = self._sanitize_metric_name(field_name)
+                full_metric_name = f"{metric_name}.{field_name_sanitized}"
 
-                    # Add tags to metric name if present
-                    if hasattr(metric, 'tags') and metric.tags:
-                        # whitespace or ';' inside a tag would break the line protocol
-                        tag_str = ';'.join(
-                            re.sub(r'[\s;]+', '_', f"{k}={v}") for k, v in metric.tags.items())
-                        full_metric_name = f"{full_metric_name};{tag_str}"
+                # Add tags to metric name if present
+                if hasattr(metric, 'tags') and metric.tags:
+                    # whitespace or ';' inside a tag would break the line protocol
+                    tag_str = ';'.join(
+                        re.sub(r'[\s;]+', '_', f"{k}={v}") for k, v in metric.tags.items())
+                    full_metric_name = f"{full_metric_name};{tag_str}"
 
-                    message = f"{full_metric_name} {field_value} {timestamp}\n"
-                    messages.append(message)
+                message = f"{full_metric_name} {field_value} {timestamp}\n"
+                messages.append(message)
 
-            # Send all messages in one batch
-            if messages:
-                batch_message = ''.join(messages)
-                self._send_with_retry(batch_message)
-
-        except Exception as e:
-            logger.error(f"Error in Graphite write: {e}")
+        # Send all messages in one batch
+        if messages:
+            batch_message = ''.join(messages)
+            self._send_with_retry(batch_message)
 
     def close(self):
         """Close connection to Graphite server"""

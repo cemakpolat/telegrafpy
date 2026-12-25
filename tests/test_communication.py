@@ -236,6 +236,7 @@ class TestOutputPlugins:
     def test_mqtt_output_publishing(self, mock_client_class):
         """Test MQTT output publishing with connection management"""
         mock_client = Mock()
+        mock_client.publish.return_value.rc = 0
         mock_client_class.return_value = mock_client
 
         plugin = MQTTOutputPlugin("localhost", 1883, "output/topic")

@@ -3,7 +3,7 @@ import requests
 import json
 import logging
 from typing import Optional, List
-from base import Metric, OutputPlugin
+from base import Metric, OutputPlugin, REJECTED_STATUS, WriteError, write_in_batches
 
 class HTTPOutputPlugin(OutputPlugin):
     def __init__(self, url: str, headers: dict = None, timeout: int = 30,
@@ -56,6 +56,7 @@ class HTTPOutputPlugin(OutputPlugin):
                     "fields": metric.fields,
                     "timestamp": metric.timestamp
                 }
+                json.dumps(metric_data, allow_nan=False)  # one bad metric must not fail its batch
                 payload.append(metric_data)
             except Exception as e:
                 logging.error(f"Error preparing metric for HTTP: {e}")
@@ -63,63 +64,23 @@ class HTTPOutputPlugin(OutputPlugin):
         return payload
 
     def write(self, metrics: list[Metric]):
-        if not metrics:
-            return
+        """Send metrics, batch_size per request; raises when some were not delivered"""
+        write_in_batches(metrics, self.batch_size, self._send_batch, self.retries, wait=0.5)
 
-        # Process metrics in batches
-        for i in range(0, len(metrics), self.batch_size):
-            batch = metrics[i:i + self.batch_size]
-            self._send_batch(batch)
-
-    def _send_batch(self, metrics: list[Metric]):
-        """Send a batch of metrics to the HTTP endpoint"""
+    def _send_batch(self, metrics: list[Metric]) -> int:
+        """Send one request; raises unless the endpoint took the metrics or refused them for good"""
         payload = self._prepare_payload(metrics)
         if not payload:
-            return
-
-        for attempt in range(self.retries):
-            try:
-                # Send metrics to the HTTP endpoint
-                response = self.session.post(
-                    self.url,
-                    json=payload,
-                    timeout=self.timeout,
-                    verify=self.verify_ssl
-                )
-
-                # Check response status
-                if response.status_code == 200:
-                    logging.debug(f"Successfully sent {len(payload)} metrics to HTTP endpoint")
-                    return
-                elif response.status_code in [201, 202, 204]:
-                    logging.debug(f"Successfully sent {len(payload)} metrics (status: {response.status_code})")
-                    return
-                else:
-                    response.raise_for_status()
-
-            except requests.exceptions.ConnectionError as e:
-                logging.error(f"Connection error sending to HTTP endpoint (attempt {attempt + 1}): {e}")
-                if attempt == self.retries - 1:
-                    logging.error(f"Failed to send metrics after {self.retries} attempts")
-
-            except requests.exceptions.Timeout as e:
-                logging.error(f"Timeout sending to HTTP endpoint (attempt {attempt + 1}): {e}")
-                if attempt == self.retries - 1:
-                    logging.error(f"Failed to send metrics after {self.retries} attempts")
-
-            except requests.exceptions.HTTPError as e:
-                logging.error(f"HTTP error sending metrics (attempt {attempt + 1}): {e}")
-                # Don't retry on client errors (4xx)
-                if 400 <= response.status_code < 500:
-                    logging.error(f"Client error {response.status_code}, not retrying")
-                    break
-                if attempt == self.retries - 1:
-                    logging.error(f"Failed to send metrics after {self.retries} attempts")
-
-            except Exception as e:
-                logging.error(f"Unexpected error sending metrics to HTTP endpoint (attempt {attempt + 1}): {e}")
-                if attempt == self.retries - 1:
-                    logging.error(f"Failed to send metrics after {self.retries} attempts")
+            return 0
+        response = self.session.post(self.url, json=payload, timeout=self.timeout, verify=self.verify_ssl)
+        if response.status_code < 300:
+            logging.debug(f"Successfully sent {len(payload)} metrics (status: {response.status_code})")
+            return len(payload)
+        error = f"HTTP endpoint {self.url} answered {response.status_code}: {response.text[:200]}"
+        if response.status_code in REJECTED_STATUS:
+            logging.error(f"{error}; {len(payload)} metrics skipped")
+            return 0
+        raise WriteError(error)
 
     def close(self):
         """Close the HTTP session"""

@@ -1,11 +1,11 @@
 # plugins/outputs/elasticsearch_output.py
 from elasticsearch import Elasticsearch
-from elasticsearch.exceptions import ConnectionError, RequestError, TransportError
+from elasticsearch.exceptions import ApiError
 import logging
 import json
 from datetime import datetime, timezone
 from typing import Optional, List
-from base import Metric, OutputPlugin
+from base import Metric, OutputPlugin, REJECTED_STATUS, WriteError
 
 
 class ElasticsearchOutputPlugin(OutputPlugin):
@@ -90,65 +90,54 @@ class ElasticsearchOutputPlugin(OutputPlugin):
             return None
 
     def write(self, metrics: list[Metric]):
-        # Only a missing client is fatal: a failed ping or an earlier connection
-        # error must not disable the output for good
-        if not self.client:
-            logging.warning("Elasticsearch client not initialized, skipping metrics")
-            return
-
+        """Index metrics; raises when some were not stored. Documents that Elasticsearch
+        refuses for good (e.g. a field type conflict) are logged and skipped."""
         if not metrics:
             return
+        if not self.client:
+            raise WriteError("Elasticsearch client could not be created, see the error at startup")
+
+        prepared = [(metric, doc) for metric in metrics if (doc := self._prepare_document(metric))]
+        if not prepared:
+            return
+        bulk_body = []
+        for metric, doc in prepared:
+            # (no "_type": mapping types are rejected since ES 8)
+            bulk_body.append({"index": {"_index": self._get_index_name(metric.timestamp)}})
+            bulk_body.append(doc)
 
         try:
-            # Prepare bulk operations
-            bulk_body = []
+            response = self.client.bulk(operations=bulk_body, refresh=False)
+        except ApiError as e:
+            if e.status_code in REJECTED_STATUS:
+                logging.error(f"Elasticsearch refused {len(prepared)} metrics, skipped: {e}")
+                return
+            raise
+        except Exception:
+            self.connected = False
+            raise
+        self.connected = True
 
-            for metric in metrics:
-                try:
-                    doc = self._prepare_document(metric)
-                    if doc:
-                        index_name = self._get_index_name(metric.timestamp)
+        if not response.get("errors"):
+            logging.debug(f"Successfully indexed {len(prepared)} metrics to Elasticsearch")
+            return
 
-                        # Add index operation
-                        # (no "_type": mapping types are rejected since ES 8)
-                        bulk_body.append({"index": {"_index": index_name}})
-                        bulk_body.append(doc)
+        # One result per document, in order. 429 and 5xx mean "not now", the rest "never".
+        again, reason = [], ""
+        for (metric, _), item in zip(prepared, response.get("items", [])):
+            result = item.get("index", {})
+            if "error" not in result:
+                continue
+            if result.get("status") == 429 or result.get("status", 0) >= 500:
+                again.append(metric)
+                reason = result["error"]
+            else:
+                logging.error(f"Elasticsearch refused {metric.name}, skipped: {result['error']}")
+        if again:
+            raise WriteError(f"Elasticsearch could not store {len(again)} of {len(prepared)} metrics: {reason}", again)
 
-                except Exception as e:
-                    logging.error(f"Error preparing metric for bulk insert: {e}")
-
-            if bulk_body:
-                try:
-                    # Perform bulk insert
-                    response = self.client.bulk(operations=bulk_body, refresh=False)
-                    self.connected = True
-
-                    # Check for errors in response
-                    if response.get("errors"):
-                        error_count = 0
-                        for item in response.get("items", []):
-                            if "index" in item and "error" in item["index"]:
-                                error_count += 1
-                                logging.error(f"Elasticsearch index error: {item['index']['error']}")
-
-                        if error_count > 0:
-                            logging.warning(f"{error_count} documents failed to index")
-
-                    successful = len(bulk_body) // 2 - response.get("errors", 0)
-                    logging.debug(f"Successfully indexed {successful} metrics to Elasticsearch")
-
-                except ConnectionError as e:
-                    logging.error(f"Elasticsearch connection error: {e}")
-                    self.connected = False
-
-                except RequestError as e:
-                    logging.error(f"Elasticsearch request error: {e}")
-
-                except TransportError as e:
-                    logging.error(f"Elasticsearch transport error: {e}")
-
-                except Exception as e:
-                    logging.error(f"Unexpected error writing to Elasticsearch: {e}")
-
-        except Exception as e:
-            logging.error(f"Failed to write metrics to Elasticsearch: {e}")
+    def close(self):
+        """Close the connections"""
+        client, self.client = self.client, None
+        if client:
+            client.close()

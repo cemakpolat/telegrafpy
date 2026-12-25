@@ -1,4 +1,5 @@
 # plugins/outputs/observability_output.py
+import math
 import requests
 import json
 import logging
@@ -6,7 +7,7 @@ import time
 from typing import Optional, List
 from datetime import datetime
 
-from base import Metric, OutputPlugin
+from base import Metric, OutputPlugin, REJECTED_STATUS, WriteError, write_in_batches
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,6 @@ class ObservabilityOutput(OutputPlugin):
         self.namedrop = namedrop
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
-        self.metric_buffer = []
 
         # Validate platform
         if self.platform not in ["datadog", "splunk", "newrelic"]:
@@ -157,6 +157,8 @@ class ObservabilityOutput(OutputPlugin):
                         numeric_value = float(field_value)
                     except (ValueError, TypeError):
                         continue
+                    if not math.isfinite(numeric_value):
+                        continue  # not valid JSON, would fail the whole batch
 
                     # Convert tags to list format Datadog expects
                     tags = [f"{k}:{v}" for k, v in metric.tags.items()]
@@ -184,12 +186,10 @@ class ObservabilityOutput(OutputPlugin):
                 logger.debug(f"Wrote {len(series)} metrics to Datadog")
                 return len(series)
             else:
-                logger.error(f"Datadog returned {response.status_code}: {response.text}")
-                return None if response.status_code >= 500 else 0
+                return self._refused("Datadog", response, len(metrics))
 
-        except requests.RequestException as e:
-            logger.error(f"Error writing to Datadog: {e}")
-            return None
+        except (WriteError, requests.RequestException):
+            raise
         except Exception as e:
             logger.error(f"Error writing to Datadog: {e}")
             return 0
@@ -216,6 +216,8 @@ class ObservabilityOutput(OutputPlugin):
                         numeric_value = float(field_value)
                     except (ValueError, TypeError):
                         continue
+                    if not math.isfinite(numeric_value):
+                        continue  # not valid JSON, would fail the whole batch
 
                     event = {
                         "time": metric.timestamp,
@@ -247,12 +249,10 @@ class ObservabilityOutput(OutputPlugin):
                 logger.debug(f"Wrote {metric_count} metrics to Splunk")
                 return metric_count
             else:
-                logger.error(f"Splunk returned {response.status_code}: {response.text}")
-                return None if response.status_code >= 500 else 0
+                return self._refused("Splunk", response, len(metrics))
 
-        except requests.RequestException as e:
-            logger.error(f"Error writing to Splunk: {e}")
-            return None
+        except (WriteError, requests.RequestException):
+            raise
         except Exception as e:
             logger.error(f"Error writing to Splunk: {e}")
             return 0
@@ -282,6 +282,8 @@ class ObservabilityOutput(OutputPlugin):
                         numeric_value = float(field_value)
                     except (ValueError, TypeError):
                         continue
+                    if not math.isfinite(numeric_value):
+                        continue  # not valid JSON, would fail the whole batch
 
                     # Create tags for New Relic
                     attributes = dict(metric.tags)
@@ -310,18 +312,25 @@ class ObservabilityOutput(OutputPlugin):
                 logger.debug(f"Wrote {len(metrics_data['metrics'])} metrics to New Relic")
                 return len(metrics_data["metrics"])
             else:
-                logger.error(f"New Relic returned {response.status_code}: {response.text}")
-                return None if response.status_code >= 500 else 0
+                return self._refused("New Relic", response, len(metrics))
 
-        except requests.RequestException as e:
-            logger.error(f"Error writing to New Relic: {e}")
-            return None
+        except (WriteError, requests.RequestException):
+            raise
         except Exception as e:
             logger.error(f"Error writing to New Relic: {e}")
             return 0
 
-    def _write_batch(self, metrics: List[Metric]) -> Optional[int]:
-        """Dispatch batch write to appropriate platform (None = failed, send again)."""
+    @staticmethod
+    def _refused(platform: str, response, count: int) -> int:
+        """An answer other than success: skip data refused for good, raise to send again"""
+        error = f"{platform} returned {response.status_code}: {response.text[:200]}"
+        if response.status_code in REJECTED_STATUS:
+            logger.error(f"{error}; {count} metrics skipped")
+            return 0
+        raise WriteError(error)
+
+    def _write_batch(self, metrics: List[Metric]) -> int:
+        """Dispatch batch write to appropriate platform. Raises if it should be sent again."""
         if self.platform == "datadog":
             return self._write_datadog(metrics)
         elif self.platform == "splunk":
@@ -330,71 +339,19 @@ class ObservabilityOutput(OutputPlugin):
             return self._write_newrelic(metrics)
         return 0
 
-    def _flush_buffer(self) -> int:
-        """Send everything that is buffered, batch_size metrics per request."""
-        total_written = 0
-
-        while self.metric_buffer:
-            batch = self.metric_buffer[:self.batch_size]
-
-            written = None
-            wait_time = 1.0
-            for attempt in range(max(1, self.max_retries)):
-                written = self._write_batch(batch)
-                if written is not None:
-                    break
-                if attempt < self.max_retries - 1:
-                    logger.warning(f"Write attempt {attempt + 1} failed, retrying in {wait_time}s...")
-                    time.sleep(wait_time)
-                    wait_time *= 2
-
-            if written is None:
-                # Still failing: keep the metrics for the next write().
-                # ponytail: at most 10 batches are held during an outage (oldest
-                # dropped first); a disk-backed queue is the upgrade.
-                logger.error(f"Failed to write batch after {self.max_retries} attempts, will retry on next write")
-                del self.metric_buffer[:-self.batch_size * 10]
-                break
-
-            del self.metric_buffer[:len(batch)]
-            total_written += written
-
-        return total_written
-
     def write(self, metrics: List[Metric]) -> int:
         """
-        Write metrics to observability. Everything is sent right away, in requests of
-        at most batch_size metrics; a batch that fails stays buffered for the next call.
+        Write metrics to the platform, in requests of at most batch_size metrics.
+        Raises WriteError when some were not delivered.
 
         Args:
             metrics: List of metrics to write
 
         Returns:
-            Number of metrics written
+            Number of values written
         """
-        if not metrics:
-            return 0
-
-        try:
-            # Apply filters
-            filtered_metrics = self._apply_filters(metrics)
-
-            if not filtered_metrics:
-                return 0
-
-            self.metric_buffer.extend(filtered_metrics)
-            return self._flush_buffer()
-
-        except Exception as e:
-            logger.error(f"Error in observability write: {e}")
-            return 0
+        return write_in_batches(self._apply_filters(metrics), self.batch_size, self._write_batch,
+                                self.max_retries)
 
     def close(self):
-        """Flush remaining metrics."""
-        try:
-            if self.metric_buffer:
-                logger.info(f"Flushing {len(self.metric_buffer)} remaining metrics to {self.platform}")
-                self._write_batch(self.metric_buffer)
-                self.metric_buffer = []
-        except Exception as e:
-            logger.error(f"Error closing observability plugin: {e}")
+        """Nothing is held back, so there is nothing to flush."""

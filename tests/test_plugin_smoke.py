@@ -27,7 +27,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from base import Metric  # noqa: E402
+from base import Metric, WriteError  # noqa: E402
 from core.plugin_manager import PluginManager  # noqa: E402
 
 PM = PluginManager(enable_health_checks=False)
@@ -818,12 +818,13 @@ def test_victoriametrics_output(http_server):
     ]
     assert "cores" in originals[0].fields
 
-    # a failed batch is kept and delivered by the next write
+    # a failed batch is handed back to the caller, not kept
     status["/api/v1/import/prometheus"] = 500
-    assert out.write(sample()[1:]) == 0
+    with pytest.raises(WriteError) as failure:
+        out.write(sample()[1:])
+    assert [m.name for m in failure.value.undelivered] == ["mem"]
     del status["/api/v1/import/prometheus"]
-    assert out.write(sample()[:1]) == 3
-    assert http_server.posts()[-1][3].decode().splitlines()[0].startswith("mem_ratio")
+    assert out.write(sample()[:1]) == 2
     out.close()
 
 
@@ -894,12 +895,13 @@ def test_timescaledb_output(monkeypatch):
     assert rows[0][0].tzinfo is not None                       # TIMESTAMPTZ needs a datetime, not an int
     conn.commit.assert_called()
 
-    # a failed batch is rolled back, kept, and delivered by the next write
+    # a failed batch is rolled back and handed back to the caller, not kept
     extras.execute_batch.side_effect = [RuntimeError("server closed the connection"), None]
-    assert out.write(sample()[1:]) == 0
+    with pytest.raises(WriteError, match="server closed") as failure:
+        out.write(sample()[1:])
+    assert [m.name for m in failure.value.undelivered] == ["mem"]
     conn.rollback.assert_called()
-    assert out.write(sample()[:1]) == 5
-    assert [r[1] for r in extras.execute_batch.call_args.args[2]][:2] == ["mem_used_mb", "mem_ratio"]
+    assert out.write(sample()[:1]) == 3
     out.close()
     pool.closeall.assert_called_once()
 
@@ -926,12 +928,14 @@ def test_cloud_storage_output(monkeypatch):
     again.write(sample())
     assert client.put_object.call_args.kwargs["Key"] != call["Key"]
 
-    # a failed upload is kept and retried; close() flushes the rest
+    # a failed upload is handed back to the caller; close() flushes the rest
     packed = make(mod.CloudStorageOutput, provider="s3", bucket="tp-metrics", format="csv", compress=True,
                   batch_size=2)
     client.put_object.side_effect = [RuntimeError("SlowDown"), None, None]
-    assert packed.write(sample()) == 0
-    assert packed.write(sample()[:1]) == 2
+    with pytest.raises(WriteError, match="SlowDown") as failure:
+        packed.write(sample())
+    assert packed.metric_buffer == []
+    assert packed.write(failure.value.undelivered + sample()[:1]) == 2
     packed.close()
     bodies = [c.kwargs["Body"] for c in client.put_object.call_args_list[-2:]]
     rows = [list(csv.reader(io.StringIO(gzip.decompress(b).decode()))) for b in bodies]
@@ -1064,7 +1068,8 @@ def test_mqtt_output_connects_later():
     from plugins.outputs.mqtt_output import MQTTOutputPlugin
     port = free_port()
     out = make(MQTTOutputPlugin, broker="127.0.0.1", port=port, topic="telegrafpy/metrics")   # broker down
-    out.write(sample())                                          # skipped, must not raise
+    with pytest.raises(WriteError):
+        out.write(sample())
     broker = MiniBroker(port)
     try:
         _publish_and_check(out, broker)

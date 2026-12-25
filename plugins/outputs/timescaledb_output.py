@@ -4,7 +4,7 @@ import logging
 import time
 from datetime import datetime, timezone
 from typing import Optional, List
-from base import Metric, OutputPlugin
+from base import Metric, OutputPlugin, write_in_batches
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,6 @@ class TimescaleDBOutput(OutputPlugin):
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
         self.pool_size = pool_size
-        self.metric_buffer = []
         self.pool = None
         self.connected = False
 
@@ -193,8 +192,7 @@ class TimescaleDBOutput(OutputPlugin):
             metrics: List of metrics to write
 
         Returns:
-            Number of values written, or None if the write failed and the
-            batch should be sent again
+            Number of values written. Raises if the batch should be sent again.
         """
         if not metrics:
             return 0
@@ -242,92 +240,47 @@ class TimescaleDBOutput(OutputPlugin):
                 logger.debug(f"Wrote {written_count} metrics to TimescaleDB")
 
         except Exception as e:
-            logger.error(f"Error writing batch to TimescaleDB: {e}")
-            written_count = None
             if conn:
                 try:
                     conn.rollback()
                 except Exception:
                     pass  # connection is gone; the pool discards closed connections
+            # SQLSTATE class 22: the data itself is refused (e.g. a NUL byte in a name)
+            if not str(getattr(e, "pgcode", None) or "").startswith("22"):
+                raise
+            logger.error(f"TimescaleDB refused {len(metrics)} metrics, skipped: {e}")
         finally:
             if conn:
                 self.pool.putconn(conn)
 
         return written_count
 
-    def _flush_buffer(self) -> int:
-        """Send everything that is buffered, batch_size metrics per request."""
-        total_written = 0
-
-        while self.metric_buffer:
-            batch = self.metric_buffer[:self.batch_size]
-
-            written = None
-            wait_time = 0.5
-            for attempt in range(max(1, self.max_retries)):
-                written = self._write_batch(batch)
-                if written is not None:
-                    break
-                if attempt < self.max_retries - 1:
-                    logger.warning(f"Write attempt {attempt + 1} failed, retrying in {wait_time}s...")
-                    time.sleep(wait_time)
-                    wait_time *= 2
-
-            if written is None:
-                # Still failing: keep the metrics for the next write().
-                # ponytail: at most 10 batches are held during an outage (oldest
-                # dropped first); a disk-backed queue is the upgrade.
-                logger.error(f"Failed to write batch after {self.max_retries} attempts, will retry on next write")
-                del self.metric_buffer[:-self.batch_size * 10]
-                break
-
-            del self.metric_buffer[:len(batch)]
-            total_written += written
-
-        return total_written
-
     def write(self, metrics: List[Metric]) -> int:
         """
-        Write metrics to TimescaleDB. Everything is sent right away, in requests of
-        at most batch_size metrics; a batch that fails stays buffered for the next call.
+        Write metrics to TimescaleDB, at most batch_size metrics per transaction.
+        Raises WriteError when some were not delivered.
 
         Args:
             metrics: List of metrics to write
 
         Returns:
-            Number of metrics written
+            Number of values written
         """
-        if not metrics:
+        filtered_metrics = self._apply_filters(metrics)
+        if not filtered_metrics:
             return 0
-
-        try:
-            if not self.pool:
-                # Database was unreachable earlier (e.g. at startup): try again
-                self._connect()
-            # Apply filters
-            filtered_metrics = self._apply_filters(metrics)
-
-            if not filtered_metrics:
-                return 0
-
-            self.metric_buffer.extend(filtered_metrics)
-            return self._flush_buffer()
-
-        except Exception as e:
-            logger.error(f"Error in TimescaleDB write: {e}")
-            return 0
+        if not self.pool:
+            # Database was unreachable earlier (e.g. at startup): try again
+            self._connect()
+        return write_in_batches(filtered_metrics, self.batch_size, self._write_batch,
+                                self.max_retries, wait=0.5)
 
     def close(self):
-        """Flush remaining metrics and cleanup resources."""
+        """Close the connections."""
         try:
-            if self.metric_buffer:
-                logger.info(f"Flushing {len(self.metric_buffer)} remaining metrics to TimescaleDB")
-                self._write_batch(self.metric_buffer)
-                self.metric_buffer = []
-
             if self.pool:
                 self.pool.closeall()
+                self.pool = None
                 logger.info("TimescaleDB connection pool closed")
-
         except Exception as e:
             logger.error(f"Error closing TimescaleDB plugin: {e}")

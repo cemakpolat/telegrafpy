@@ -345,7 +345,8 @@ class TelegrafPyV2:
                 output_timeout=output_config.get('timeout', 30.0),
                 enable_circuit_breaker=output_config.get('circuit_breaker', True),
                 retry_attempts=output_config.get('retry_attempts', 3),
-                retry_delay=output_config.get('retry_delay', 1.0)
+                retry_delay=output_config.get('retry_delay', 1.0),
+                metric_buffer_limit=output_config.get('metric_buffer_limit', 10000)
             )
 
             # Agentic extension (optional); last, because it is handed the components above
@@ -1099,6 +1100,7 @@ class TelegrafPyV2:
         self.output_manager.output_timeout = output.get('timeout', 30.0)
         self.output_manager.retry_attempts = output.get('retry_attempts', 3)
         self.output_manager.retry_delay = output.get('retry_delay', 1.0)
+        self.output_manager.metric_buffer_limit = output.get('metric_buffer_limit', 10000)
         self.output_manager.enable_circuit_breaker = output.get('circuit_breaker', True)
 
         if self.plugin_manager.health_checker:

@@ -208,7 +208,7 @@ health_check_interval = 30.0   # seconds between checks
 max_restart_attempts = 3       # until the plugin works again
 ```
 
-A plugin counts as failing after three errors in a row. Many plugins log connection problems themselves instead of raising an error; those are not detected.
+A plugin counts as failing after three errors in a row. Outputs report every failed delivery. Many inputs log connection problems themselves instead of raising an error; those are not detected.
 
 ### Docker Deployment
 
@@ -488,7 +488,10 @@ flush_interval = 0.5   # Lower = more real-time, higher = better efficiency
 timeout = 30.0         # Adjust based on output latency
 circuit_breaker = true # Enable fault tolerance
 retry_attempts = 3     # Retry failed operations
+metric_buffer_limit = 10000 # Undelivered metrics kept per output (default)
 ```
+
+When a server is down, its output keeps the metrics in memory and sends them, oldest first, once the server is back. Beyond `metric_buffer_limit` the oldest are dropped. Metrics still waiting when the agent stops are lost, after one last attempt. Data that the server refuses as invalid is logged and skipped.
 
 ## 🔧 Troubleshooting
 

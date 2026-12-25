@@ -176,33 +176,19 @@ class FileOutputPlugin(OutputPlugin):
         }
 
     def write(self, metrics: list[Metric]):
-        try:
-            # Apply filters
-            filtered_metrics = self._apply_filters(metrics)
+        """Append metrics to the file, one JSON object per line. Raises OSError when the
+        file cannot be written (disk full, no permission)."""
+        filtered_metrics = self._apply_filters(metrics)
+        if not filtered_metrics:
+            return
 
-            if not filtered_metrics:
-                return
+        if self._should_rotate():
+            self._rotate_file()
 
-            # Check if rotation is needed
-            if self._should_rotate():
-                self._rotate_file()
-
-            # Convert metrics to JSON
-            metrics_json = [self._serialize_metric(m) for m in filtered_metrics]
-
-            # Write metrics to the file
-            with open(self.file_path, "a") as f:
-                for metric in metrics_json:
-                    f.write(json.dumps(metric, default=str) + "\n")
-
-            logger.debug(f"Successfully wrote {len(filtered_metrics)} metrics to {self.file_path}")
-
-        except PermissionError as e:
-            logger.error(f"Permission denied writing to file {self.file_path}: {e}")
-        except IOError as e:
-            logger.error(f"IO error writing metrics to file {self.file_path}: {e}")
-        except Exception as e:
-            logger.error(f"Unexpected error writing metrics to file {self.file_path}: {e}")
+        lines = [json.dumps(self._serialize_metric(m), default=str) + "\n" for m in filtered_metrics]
+        with open(self.file_path, "a") as f:
+            f.write("".join(lines))
+        logger.debug(f"Successfully wrote {len(filtered_metrics)} metrics to {self.file_path}")
 
     def close(self):
         """Cleanup and final rotation if needed"""
