@@ -223,7 +223,9 @@ AMQP brokers usually expect encrypted connections on port 5671. TimescaleDB call
 
 The Kafka plugins take them as well. They log in with `sasl_mechanism = "PLAIN"` unless you set `"SCRAM-SHA-256"` or `"SCRAM-SHA-512"`. `PLAIN` sends the password in readable form, so use it together with `tls = true`.
 
-The HTTP input and output and the Nginx, Jenkins, QuestDB and CrateDB plugins take `tls_ca_cert`, `tls_cert`, `tls_key` and `tls_insecure`. An `https://` address turns encryption on, and `tls_ca_cert` replaces the system's certificate authorities.
+The HTTP input and output and the Nginx, Jenkins, Prometheus and WebSocket inputs and the QuestDB, CrateDB, Elasticsearch, Datadog, New Relic and Splunk outputs take `tls_ca_cert`, `tls_cert`, `tls_key` and `tls_insecure`. An `https://` address turns encryption on, and `tls_ca_cert` replaces the system's certificate authorities. The PostgreSQL, MySQL and `database` inputs take them too, and Graphite and InfluxDB also take `tls = true`. `outputs.prometheus` and `inputs.apm` serve HTTPS with `tls_cert` and `tls_key`.
+
+Splunk's certificate is only checked if you set `tls_ca_cert` or `tls_insecure = false`.
 
 `inputs.http_api` and `outputs.http` can log in with OAuth2 (client credentials): set `token_url`, `client_id`, `client_secret` and, if needed, `scopes`. The token is renewed automatically.
 
@@ -246,7 +248,7 @@ Save the config file and the agent applies it, usually within a second:
 - Plugins are added, removed or restarted as needed. Unchanged plugins keep running, and metrics wait while a plugin is swapped.
 - An invalid configuration is rejected as a whole and the running one stays active. If a plugin does not start with its new settings, it goes back to the old ones. Both are logged as errors.
 - `[output_manager]`, `[plugin_manager]`, `log_level` and the `batch_size`, `flush_interval` and `backpressure_policy` of `[buffer]` are applied too.
-- Changes to `[buffer]` `max_size` and `num_partitions`, `[output_manager]` `undelivered_path`, `[logging]`, `[agentic]`, `[extensions.web]` and switching an extension on or off need a restart of the agent. A warning says so.
+- Changes to `[buffer]` `max_size` and `num_partitions`, `[output_manager]` `undelivered_path` and `crash_safe`, `[logging]`, `[agentic]`, `[extensions.web]` and switching an extension on or off need a restart of the agent. A warning says so.
 
 To restart failing plugins automatically, including those that could not start because a server was down:
 
@@ -555,6 +557,7 @@ circuit_breaker = true # Enable fault tolerance
 retry_attempts = 3     # Retry failed operations
 metric_buffer_limit = 10000 # Undelivered metrics kept per output (default)
 # undelivered_path = "/var/lib/telegrafpy/data/undelivered" # Also keep them on disk
+# crash_safe = true     # Write every metric to that folder before it is sent
 ```
 
 When a server is down, its output keeps the metrics in memory and sends them, oldest first, once the server is back. Beyond `metric_buffer_limit` the oldest are dropped. Data that the server refuses as invalid is logged and skipped.
@@ -562,8 +565,9 @@ When a server is down, its output keeps the metrics in memory and sends them, ol
 When the agent stops, it tries once more to send what is waiting. The rest is lost unless you set `undelivered_path`: then it is saved there, one readable file per output, and sent first after the next start. During an outage the file is also updated at most every 10 seconds.
 
 - Give every agent its own folder. In Docker and Kubernetes it must be on a volume.
-- A crash or power failure loses what came in since the last save, metrics still in the `[buffer]`, and what the S3, cloud storage and Slack outputs were collecting for their next upload.
-- If the agent crashes while it sends saved metrics, some of them are sent twice.
+- A crash loses what came in since the last save, and what the S3, cloud storage and Slack outputs were collecting for their next upload. With `crash_safe = true` it loses neither, at the price of more writing to the disk.
+- In both cases a crash loses metrics still in the `[buffer]` (at most `flush_interval`, unless the outputs are slow) and in the open windows of aggregators. A power failure can also lose the last seconds of what was written to the file.
+- After a crash some metrics can be sent twice.
 
 ## 🔧 Troubleshooting
 
@@ -636,7 +640,7 @@ While TelegrafPy provides robust functionality, here are areas where it differs 
 | Feature | TelegrafPy | Telegraf |
 |---------|------------|----------|
 | Total Plugins | 73 | 300+ |
-| Binary Distribution | Python runtime required | Standalone binary |
+| Binary Distribution | Build your own with PyInstaller | Ready to download |
 | Windows Support | Limited | Full |
 
 ## 🎯 Enhancement Opportunities

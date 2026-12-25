@@ -5,6 +5,7 @@ import logging
 import time
 from typing import Optional, List
 from base import Metric, OutputPlugin, WriteError
+from plugins.tls import tls_context
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +18,10 @@ class GraphiteOutputPlugin(OutputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 tls: bool = False, tls_ca_cert: Optional[str] = None, tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None, tls_insecure: bool = False):
+        self.tls = tls_context(tls, tls_ca_cert, tls_cert, tls_key, tls_insecure)
         self.host = host
         self.port = port
         self.prefix = prefix
@@ -47,6 +51,8 @@ class GraphiteOutputPlugin(OutputPlugin):
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             self.sock.settimeout(self.timeout)
             self.sock.connect((self.host, self.port))
+            if self.tls:
+                self.sock = self.tls.wrap_socket(self.sock, server_hostname=self.host)
             logger.info(f"Connected to Graphite at {self.host}:{self.port}")
         except Exception as e:
             logger.error(f"Failed to connect to Graphite at {self.host}:{self.port}: {e}")

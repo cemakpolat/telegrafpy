@@ -1,6 +1,7 @@
 """Nginx, ping, DNS, Jenkins, Linux, PostgreSQL and MySQL inputs; rename, defaults, enum, date,
 pivot and clone; QuestDB, CrateDB, Kinesis, Azure and Google outputs; OAuth2."""
 import json
+import shutil
 import socket
 import struct
 import threading
@@ -133,6 +134,34 @@ def test_ping_output(text, received, average):
         PingInput(["-f"])
 
 
+@pytest.mark.parametrize("text, received, average", [
+    ("\nPinging example.com [192.0.2.1] with 32 bytes of data:\n"
+     "Reply from 192.0.2.1: bytes=32 time=12ms TTL=57\nReply from 192.0.2.1: bytes=32 time<1ms TTL=57\n\n"
+     "Ping statistics for 192.0.2.1:\n    Packets: Sent = 2, Received = 2, Lost = 0 (0% loss),\n"
+     "Approximate round trip times in milli-seconds:\n    Minimum = 1ms, Maximum = 12ms, Average = 6ms\n", 2, 6.5),
+    ("Antwort von ::1: Zeit=3ms \nZeitüberschreitung der Anforderung.\n\nPing-Statistik für ::1:\n"
+     "    Pakete: Gesendet = 2, Empfangen = 1, Verloren = 1\n    (50% Verlust),\n"
+     "    Minimum = 3ms, Maximum = 3ms, Mittelwert = 3ms\n", 1, 3),
+    ("Request timed out.\nReply from 192.0.2.9: Destination host unreachable.\n"
+     "    Packets: Sent = 2, Received = 1, Lost = 1 (50% loss),\n", 0, None),
+])
+def test_ping_output_of_windows(text, received, average):
+    from plugins.inputs.ping_input import PingInput
+    fields = PingInput.parse_windows(text, 2)
+    assert fields["packets_received"] == received and fields["percent_packet_loss"] == 100 - 50 * received
+    assert fields.get("average_response_ms") == average
+    with pytest.raises(RuntimeError, match="could not find"):
+        PingInput.parse_windows("Ping request could not find host nowhere. Please check the name", 2)
+
+
+def test_ping_runs():
+    from plugins.inputs.ping_input import PingInput
+    if not shutil.which("ping"):
+        pytest.skip("needs ping")
+    metric, = PingInput(["127.0.0.1"]).gather()
+    assert metric.fields["packets_received"] == 1 and "average_response_ms" in metric.fields
+
+
 def test_dns():
     from plugins.inputs.dns_input import DnsInput
     server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -225,6 +254,16 @@ def test_mysql_status_becomes_one_metric(monkeypatch):
     assert metric.fields == {"threads_running": 2, "uptime": 9, "ratio": 0.5, "max_connections": 151}
 
 
+def test_mysql_replica():
+    from plugins.inputs.database_server_input import MysqlInput
+    new = MysqlInput._replica({"Replica_IO_Running": "Yes", "Replica_SQL_Running": "No", "Source_Host": "a",
+                               "Seconds_Behind_Source": None, "Channel_Name": ""})
+    old = MysqlInput._replica({"Slave_IO_Running": "Connecting", "Slave_SQL_Running": "Yes", "Master_Host": "b",
+                               "Seconds_Behind_Master": 4})
+    assert (new.tags, new.fields) == ({"source": "a"}, {"io_running": 1, "sql_running": 0})
+    assert (old.tags, old.fields) == ({"source": "b"}, {"io_running": 0, "sql_running": 1, "seconds_behind": 4})
+
+
 # ------------------------------------------------------------------ outputs
 
 def test_questdb_skips_only_what_is_refused(web):
@@ -307,12 +346,30 @@ def test_azure_monitor(web, caplog):
     assert "1 skipped" in caplog.text
 
 
+def test_azure_monitor_with_managed_identity(web, monkeypatch):
+    from plugins.outputs.azure_monitor_output import AzureMonitorOutput
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+    monkeypatch.setenv("no_proxy", "")
+    web.answers = {"/token": (200, {"access_token": "abc", "expires_in": "3600"})}  # Azure sends text
+    out = AzureMonitorOutput("westeurope", "/subscriptions/1", client_id="mine", endpoint_url=web.url,
+                             token_url=web.url + "/token")
+    assert out.auth.token() == "abc"  # without the proxy
+    login, = web.seen
+    assert login.headers["Metadata"] == "true" and login.query == {
+        "api-version": ["2018-02-01"], "resource": ["https://monitoring.azure.com/"], "client_id": ["mine"]}
+    for wrong in ({"tenant_id": "t"}, {"client_secret": "s"}, {"tenant_id": "t", "client_secret": "s"}):
+        with pytest.raises(ValueError):
+            AzureMonitorOutput("westeurope", "/subscriptions/1", **wrong)
+
+
 def test_google_cloud_monitoring(web):
     from plugins.outputs.google_cloud_monitoring_output import GoogleCloudMonitoringOutput
     out = GoogleCloudMonitoringOutput("p", endpoint_url=web.url, login=False, retries=1)
     batch = [Metric("disk.io", {"1h": "a"}, {"r%": 1, "old": 9}, TS), Metric("disk.io", {"1h": "a"}, {"r%": 2}, TS + 5)]
-    out.write(batch)
-    request, = web.seen
+    out.write([batch[1], Metric("disk.io", {"1h": "a"}, {"r%": 8}, TS + 3), batch[0]])
+    first, request = web.seen  # the oldest first; TS + 3 is too close to TS + 5
+    first, = json.loads(first.body)["timeSeries"]
+    assert first["points"][0]["value"]["doubleValue"] == 1.0
     assert request.path == "/v3/projects/p/timeSeries"
     series = {s["metric"]["type"].rsplit("/", 1)[1]: s for s in json.loads(request.body)["timeSeries"]}
     assert series["r_"]["metric"] == {"type": "custom.googleapis.com/telegrafpy/disk_io/r_", "labels": {"l1h": "a"}}

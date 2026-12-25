@@ -13,7 +13,9 @@ class InfluxdbOutputPlugin(OutputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 tls: bool = False, tls_ca_cert: Optional[str] = None, tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None, tls_insecure: bool = False):
         self.host = host
         self.port = port
         self.database = database
@@ -31,9 +33,10 @@ class InfluxdbOutputPlugin(OutputPlugin):
             username=username,
             password=password,
             database=database,
-            ssl=ssl,
-            verify_ssl=verify_ssl,
-            timeout=timeout
+            ssl=bool(ssl or tls or tls_ca_cert or tls_cert),
+            verify_ssl=verify_ssl and not tls_insecure and (tls_ca_cert or True),  # a file name or a bool
+            timeout=timeout,
+            **({"cert": (tls_cert, tls_key) if tls_key else tls_cert} if tls_cert else {})
         )
         try:
             self._connect()

@@ -33,10 +33,13 @@ class OAuth2(requests.auth.AuthBase):
         self._token, self._renew_at = "", 0.0
         self._lock = threading.Lock()
 
+    def _login(self):
+        return requests.post(self.token_url, data=self.form, timeout=self.timeout, **self.options)
+
     def token(self) -> str:
         with self._lock:
             if time.monotonic() >= self._renew_at:
-                response = requests.post(self.token_url, data=self.form, timeout=self.timeout, **self.options)
+                response = self._login()
                 if response.status_code != 200:
                     # Not raise_for_status(): a 400 here must not look like refused metrics
                     raise ConnectionError(f"OAuth2 login at {self.token_url} failed: "
@@ -55,6 +58,23 @@ class OAuth2(requests.auth.AuthBase):
     def _check(self, response, **_):
         if response.status_code == 401:
             self._renew_at = 0.0  # revoked: the next attempt logs in again
+
+
+class AzureManagedIdentity(OAuth2):
+    """The identity Azure gives a virtual machine or an AKS node, which needs no secret"""
+
+    def __init__(self, resource: str, client_id: Optional[str] = None, timeout: float = 10,
+                 token_url: str = "http://169.254.169.254/metadata/identity/oauth2/token"):
+        super().__init__(token_url, client_id or "system-assigned", "none", timeout=timeout)
+        self.query = {"api-version": "2018-02-01", "resource": resource}
+        if client_id:
+            self.query["client_id"] = client_id
+
+    def _login(self):
+        # The address is on this machine's own network: never through a proxy
+        with requests.Session() as session:
+            session.trust_env = False
+            return session.get(self.token_url, params=self.query, headers={"Metadata": "true"}, timeout=self.timeout)
 
 
 def http_auth(username: Optional[str] = None, password: Optional[str] = None, token_url: Optional[str] = None,

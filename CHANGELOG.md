@@ -12,11 +12,15 @@
   a number above 0. When running, unknown ones are logged as a warning.
 - `[logging]`, `[global] log_level`, `[global] debug` and `--debug` work from the start. The
   environment variables `TELEGRAFPY_LOG_FILE` and `TELEGRAFPY_LOG_LEVEL` win over the file.
+- Google Cloud Monitoring gets all values of a series that are at least 5 seconds apart.
 - AI agents: an incident ends when its problem is gone; model calls are limited per hour.
 
 ### Added
 - 20 plugins, OAuth2 for HTTP, a systemd service, undelivered metrics kept on disk, changes to
   the configuration while running, automatic restart of failing plugins, `process_timeout`.
+- Web API: restart, pause and resume plugins and replace the configuration, with an `admin_key`.
+- `[output_manager] crash_safe`; `tls_*` settings for more plugins; a build of a single program;
+  a Windows service; ping on Windows; MySQL replication and table sizes; Azure managed identity.
 
 ### Removed
 - `fast_model` and `semantic_memory_enabled` in `[agentic]`, which had no effect.

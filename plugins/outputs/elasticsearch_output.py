@@ -15,7 +15,9 @@ class ElasticsearchOutputPlugin(OutputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 tls_ca_cert: Optional[str] = None, tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None, tls_insecure: bool = False):
         self.hosts = hosts
         self.index_pattern = index_pattern
         self.timeout = timeout
@@ -34,7 +36,9 @@ class ElasticsearchOutputPlugin(OutputPlugin):
                 request_timeout=timeout,   # 'timeout'/'http_auth' were removed in client 9
                 max_retries=max_retries,
                 retry_on_timeout=True,
-                verify_certs=verify_certs,
+                verify_certs=verify_certs and not tls_insecure,
+                **{k: v for k, v in (("ca_certs", tls_ca_cert), ("client_cert", tls_cert), ("client_key", tls_key))
+                   if v},
                 basic_auth=auth
             )
 

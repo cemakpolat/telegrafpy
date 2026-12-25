@@ -5,6 +5,7 @@ Generic HTTP listener for receiving metrics from external sources
 """
 
 import logging
+import ssl
 import threading
 import time
 from typing import Optional, List, Dict, Any
@@ -36,7 +37,8 @@ class APMInput(InputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 tls_cert: Optional[str] = None, tls_key: Optional[str] = None):
         """
         Initialize APM input plugin.
 
@@ -50,6 +52,7 @@ class APMInput(InputPlugin):
             namedrop: Optional name drop filter
             fielddrop: Optional field drop filter
             fieldpass: Optional field pass filter
+            tls_cert, tls_key: Listen with HTTPS and this certificate
         """
         self.listen_addr = listen_addr
         self.listen_port = listen_port
@@ -60,6 +63,10 @@ class APMInput(InputPlugin):
         self.namedrop = namedrop
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
+        self.tls = None
+        if tls_cert:
+            self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            self.tls.load_cert_chain(tls_cert, tls_key)
 
         self._lock = threading.RLock()
         self._server = None
@@ -209,7 +216,7 @@ class APMInput(InputPlugin):
     def start_server(self) -> bool:
         """Start the HTTP listener server."""
         try:
-            from http.server import HTTPServer, BaseHTTPRequestHandler
+            from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
             import json
 
             apm_input = self
@@ -274,7 +281,11 @@ class APMInput(InputPlugin):
 
             # Create and start server
             server_address = (self.listen_addr, self.listen_port)
-            self._server = HTTPServer(server_address, APMHandler)
+            self._server = ThreadingHTTPServer(server_address, APMHandler)
+            if self.tls:
+                # The handshake happens in the thread of the request: a silent client blocks only itself
+                self._server.socket = self.tls.wrap_socket(self._server.socket, server_side=True,
+                                                           do_handshake_on_connect=False)
 
             # Run in background thread
             self._server_thread = threading.Thread(target=self._server.serve_forever, daemon=True)

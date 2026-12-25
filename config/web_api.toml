@@ -1,5 +1,5 @@
 # TelegrafPy Phase 2 Configuration - Web API Extension
-# Demonstrates REST API for monitoring (read-only)
+# Demonstrates REST API for monitoring (read-only unless you set an admin_key)
 
 # Global settings (Phase 1 - unchanged)
 [global]
@@ -19,6 +19,8 @@ port = 8080
 host = "127.0.0.1"          # "0.0.0.0" to serve other machines
 enable_cors = true
 api_key = "${secret:env:TELEGRAFPY_API_KEY}"  # export TELEGRAFPY_API_KEY first; the API does not start without it
+# admin_key = "${secret:env:TELEGRAFPY_ADMIN_KEY}"  # allows restarting, pausing and resuming plugins
+# allow_config_changes = true  # with admin_key: also replace the whole configuration, see docs/GETTING_STARTED.md
 max_connections = 100
 request_timeout = 30.0
 

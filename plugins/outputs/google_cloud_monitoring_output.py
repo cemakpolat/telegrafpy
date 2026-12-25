@@ -10,7 +10,8 @@ from plugins.http_tools import delivered
 
 class GoogleCloudMonitoringOutput(OutputPlugin):
     """Sends numbers as custom metrics to Google Cloud Monitoring (formerly Stackdriver).
-    Google takes one point per series and request, so of several only the newest is sent."""
+    Google takes one point per series and request, and one every 5 seconds: points closer
+    together than that are left out, the newest is always sent."""
 
     def __init__(self, project: str, metric_prefix: str = "custom.googleapis.com/telegrafpy", timeout: float = 10,
                  retries: int = 3, endpoint_url: str = "https://monitoring.googleapis.com", login: bool = True):
@@ -30,16 +31,18 @@ class GoogleCloudMonitoringOutput(OutputPlugin):
             self.session = requests.Session()
 
     def write(self, metrics: List[Metric]):
-        newest: Dict[tuple, Metric] = {}
-        for m in metrics:
-            key = (m.name, tuple(sorted(m.tags.items())))
-            if key not in newest or m.timestamp >= newest[key].timestamp:
-                # A field may be missing in the newest metric: keep the older value
-                fields = {**(newest[key].fields if key in newest else {}), **m.fields}
-                newest[key] = Metric(m.name, m.tags, fields, m.timestamp)
-        series = [s for m in newest.values() for s in self._series(m)]
+        points: Dict[tuple, List[tuple]] = {}  # of each series, newest first
+        for m in sorted(metrics, key=lambda m: m.timestamp, reverse=True):
+            for s in self._series(m):
+                kept = points.setdefault((s["metric"]["type"], *sorted(s["metric"]["labels"].items())), [])
+                if not kept or kept[-1][0] - m.timestamp >= 5:
+                    kept.append((m.timestamp, s))
         try:
-            write_in_batches(series, 200, self._send, self.retries)  # 200 is Google's limit
+            while points:  # one request takes one point of each series, and the oldest must go first
+                longest = max(map(len, points.values()))
+                batch = [kept.pop()[1] for kept in points.values() if len(kept) == longest]
+                write_in_batches(batch, 200, self._send, self.retries)  # 200 is Google's limit
+                points = {key: kept for key, kept in points.items() if kept}
         except WriteError as e:
             raise WriteError(str(e)) from e.__cause__  # e.undelivered holds series, not metrics
 

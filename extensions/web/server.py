@@ -1,6 +1,6 @@
 """
 Web API Server for TelegrafPy
-Read-only REST API for monitoring a running agent
+REST API for monitoring a running agent and, only with an admin_key, for controlling it
 """
 
 from base import __version__
@@ -31,6 +31,10 @@ class WebAPIServer:
     GET /metrics                    internal counters, Prometheus text format
     GET /api/extensions/status      extension status
     GET /api/config/summary         config section and plugin names
+
+    Only if admin_key is set, and only with that key (see routes/control.py):
+    POST /api/plugins/{name}/restart | pause | resume
+    PUT  /api/config                new configuration; also needs allow_config_changes
     """
 
     def __init__(self,
@@ -41,7 +45,9 @@ class WebAPIServer:
                  telegraf_instance=None,
                  max_connections: Optional[int] = None,
                  security: Optional[Dict[str, Any]] = None,
-                 request_timeout: Optional[float] = None):
+                 request_timeout: Optional[float] = None,
+                 admin_key: Optional[str] = None,
+                 allow_config_changes: bool = False):
         """
         Initialize Web API Server
 
@@ -57,6 +63,9 @@ class WebAPIServer:
                 allowed_origins (CORS, default any),
                 rate_limiting + max_requests_per_minute (per client address)
             request_timeout: Seconds before a request is answered with 504 (default: no limit)
+            admin_key: Enables restarting, pausing and resuming plugins, for requests with this key
+            allow_config_changes: With admin_key, also accept a new configuration. A configuration
+                can name programs to run, so whoever has the key can then run any program
         """
         if not WEB_DEPENDENCIES_AVAILABLE:
             raise ImportError("Web dependencies not available. Install: pip install fastapi uvicorn")
@@ -80,6 +89,16 @@ class WebAPIServer:
             # An unresolved reference would make its own text, public in the config, the key
             raise ValueError(f"web: the secret for api_key was not found: {api_key}")
 
+        if admin_key is not None:
+            if admin_key.startswith("${secret:"):
+                raise ValueError(f"web: the secret for admin_key was not found: {admin_key}")
+            if len(admin_key) < 16 or admin_key == api_key:
+                raise ValueError("web: admin_key needs at least 16 characters and must differ from api_key")
+        elif allow_config_changes:
+            raise ValueError("web: allow_config_changes needs an admin_key")
+        self.admin_key = admin_key
+        self.allow_config_changes = allow_config_changes
+
         # Server state
         self._server: Optional["uvicorn.Server"] = None
         self._server_thread: Optional[threading.Thread] = None
@@ -92,7 +111,7 @@ class WebAPIServer:
 
     def _create_app(self) -> "FastAPI":
         """Create and configure FastAPI application"""
-        from .routes import health, metrics, config
+        from .routes import health, metrics, config, control
 
         app = FastAPI(
             title="TelegrafPy API",
@@ -105,8 +124,11 @@ class WebAPIServer:
         async def guard(request, call_next):
             if self._rate_limited(request.client.host if request.client else "unknown"):
                 return JSONResponse({"detail": "Rate limit exceeded"}, status_code=429)
+            is_admin = self._key_matches(request.headers, self.admin_key)
+            if request.method not in ("GET", "HEAD", "OPTIONS") and not is_admin:
+                return JSONResponse({"detail": "This needs the admin key"}, status_code=403)
             if self.require_api_key and not request.url.path.startswith("/health"):
-                if not self._key_matches(request.headers):
+                if not is_admin and not self._key_matches(request.headers, self.api_key):
                     return JSONResponse({"detail": "Invalid or missing API key"}, status_code=401,
                                         headers={"WWW-Authenticate": "Bearer"})
             try:
@@ -125,13 +147,20 @@ class WebAPIServer:
 
         for module in (health, metrics, config):
             app.include_router(module.router)
+        if self.admin_key:
+            app.include_router(control.router)
+        if self.allow_config_changes:
+            app.include_router(control.config_router)
 
         return app
 
-    def _key_matches(self, headers) -> bool:
+    @staticmethod
+    def _key_matches(headers, key: Optional[str]) -> bool:
+        if not key:
+            return False
         authorization = headers.get("Authorization", "")
         supplied = authorization[7:] if authorization.startswith("Bearer ") else headers.get("X-API-Key", "")
-        return hmac.compare_digest(supplied.encode(), self.api_key.encode())
+        return hmac.compare_digest(supplied.encode(), key.encode())
 
     def _rate_limited(self, client: str) -> bool:
         # ponytail: fixed one-minute window per client address, in memory; put a

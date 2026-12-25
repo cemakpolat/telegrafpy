@@ -8,6 +8,7 @@ from typing import Optional, List
 from datetime import datetime
 
 from base import Metric, OutputPlugin, REJECTED_STATUS, WriteError, write_in_batches
+from plugins.http_tools import requests_tls
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +25,9 @@ class ObservabilityOutput(OutputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 tls_ca_cert: Optional[str] = None, tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None, tls_insecure: Optional[bool] = None):
         """
         Initialize observability output plugin.
 
@@ -40,6 +43,8 @@ class ObservabilityOutput(OutputPlugin):
             namedrop: List of metric names to exclude
             fielddrop: List of field names to exclude
             fieldpass: List of field names to include (whitelist)
+            tls_ca_cert, tls_cert, tls_key, tls_insecure: see plugins/tls.py. Splunk's certificate
+                is only checked with tls_ca_cert or tls_insecure = false
         """
         self.platform = platform.lower()
         self.api_key = api_key
@@ -58,6 +63,11 @@ class ObservabilityOutput(OutputPlugin):
 
         if not api_key:
             raise ValueError("API key is required")
+
+        if self.platform == "splunk" and tls_insecure is None and not tls_ca_cert:
+            tls_insecure = True  # Splunk comes with a self-signed certificate
+            logger.warning("Splunk's certificate is not checked, set tls_ca_cert or tls_insecure = false")
+        self.tls = requests_tls(tls_ca_cert, tls_cert, tls_key, bool(tls_insecure))
 
         # Set default API hosts
         if self.platform == "datadog":
@@ -84,7 +94,8 @@ class ObservabilityOutput(OutputPlugin):
                 response = requests.get(
                     f"{self.api_host}/api/v1/validate",
                     headers={"DD-API-KEY": self.api_key},
-                    timeout=self.timeout_secs
+                    timeout=self.timeout_secs,
+                    **self.tls
                 )
                 if response.status_code != 200:
                     raise Exception(f"Datadog validation returned {response.status_code}")
@@ -94,8 +105,8 @@ class ObservabilityOutput(OutputPlugin):
                 response = requests.get(
                     f"{self.api_host}/services/collector/health",
                     headers={"Authorization": f"Splunk {self.api_key}"},
-                    verify=False,  # Splunk often uses self-signed certs
-                    timeout=self.timeout_secs
+                    timeout=self.timeout_secs,
+                    **self.tls
                 )
                 if response.status_code != 200:
                     raise Exception(f"Splunk HEC returned {response.status_code}")
@@ -179,7 +190,8 @@ class ObservabilityOutput(OutputPlugin):
                 f"{self.api_host}/api/v1/series",
                 json={"series": series},
                 headers={"DD-API-KEY": self.api_key},
-                timeout=self.timeout_secs
+                timeout=self.timeout_secs,
+                **self.tls
             )
 
             if response.status_code in [200, 202]:
@@ -241,8 +253,8 @@ class ObservabilityOutput(OutputPlugin):
                 f"{self.api_host}/services/collector",
                 data="\n".join(json.dumps(event) for event in events),
                 headers={"Authorization": f"Splunk {self.api_key}"},
-                verify=False,  # Splunk often uses self-signed certs
-                timeout=self.timeout_secs
+                timeout=self.timeout_secs,
+                **self.tls
             )
 
             if response.status_code in [200, 201]:
@@ -305,7 +317,8 @@ class ObservabilityOutput(OutputPlugin):
                 f"{self.api_host}/metric/v1",
                 json=[metrics_data],
                 headers={"Api-Key": self.api_key},
-                timeout=self.timeout_secs
+                timeout=self.timeout_secs,
+                **self.tls
             )
 
             if response.status_code in [200, 202, 204]:

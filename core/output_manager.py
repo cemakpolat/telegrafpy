@@ -131,6 +131,7 @@ class OutputSlot:
     sending: list = field(default_factory=list)  # taken from the backlog by the running write
     saved: bool = False  # there is a file with undelivered metrics
     saved_at: float = float("-inf")  # time.monotonic() of the last attempt to save
+    in_file: int = 0  # metrics in that file, with crash_safe also delivered ones
     tasks: set = field(default_factory=set)
 
 
@@ -149,7 +150,8 @@ class AsyncOutputManager:
                  retry_attempts: int = 3,
                  retry_delay: float = 1.0,
                  metric_buffer_limit: int = 10000,
-                 undelivered_path: Optional[str] = None):
+                 undelivered_path: Optional[str] = None,
+                 crash_safe: bool = False):
 
         self.output_timeout = output_timeout
         self.enable_circuit_breaker = enable_circuit_breaker
@@ -166,6 +168,11 @@ class AsyncOutputManager:
                     raise PermissionError("not writable")
             except OSError as e:  # say so now, not when the metrics are about to get lost
                 logging.error(f"[output_manager] undelivered_path {undelivered_path} cannot be used: {e}")
+
+        # Write every metric to that folder before it is sent, not only undelivered ones
+        self.crash_safe = crash_safe and bool(self.undelivered_path)
+        if crash_safe and not self.undelivered_path:
+            logging.error("[output_manager] crash_safe has no effect without undelivered_path")
 
         # Output management
         self.output_stats: Dict[str, OutputStats] = {}
@@ -243,6 +250,7 @@ class AsyncOutputManager:
                 circuit_breaker = self.circuit_breakers.get(name)
                 if circuit_breaker and not circuit_breaker.can_execute():
                     logging.debug(f"Circuit breaker blocking output {name}")
+                    self._journal(slot, metrics)
                     self._keep(slot, metrics)
                     continue
 
@@ -281,6 +289,7 @@ class AsyncOutputManager:
     async def _enqueue_write(self, slot: OutputSlot, metrics: List[Metric]) -> str:
         """Write metrics once the output is free, together with whatever else is waiting.
         Returns "" when they were delivered, else the error."""
+        self._journal(slot, metrics)
         done = asyncio.get_running_loop().create_future()
         slot.pending.append((metrics, done))
 
@@ -317,8 +326,11 @@ class AsyncOutputManager:
             if left:
                 self._keep(slot, [])
                 break
-        if slot.saved and not slot.backlog:
-            self._save(slot)  # everything arrived: remove the file
+        if slot.saved and not slot.backlog:  # everything arrived: remove the file
+            if self.crash_safe and getattr(slot.output, "metric_buffer", None):
+                self._shrink_file(slot)  # not yet: the output still collects for a larger upload
+            else:
+                self._save(slot)
         return failure
 
     async def _flush_output(self, slot: OutputSlot):
@@ -350,8 +362,9 @@ class AsyncOutputManager:
         if not self.undelivered_path or not self._file(slot).exists():
             return
         try:
-            with open(self._file(slot), encoding="utf-8") as f:
-                metrics = [Metric(*json.loads(line)) for line in f]
+            # A crash can cut off the last line; what follows the last line break is dropped
+            *lines, cut_off = self._file(slot).read_text(encoding="utf-8").split("\n")
+            metrics = [Metric(*json.loads(line)) for line in lines]
         except (OSError, ValueError, TypeError) as e:
             aside = self._file(slot).with_suffix(f".unreadable-{int(time.time())}")
             logging.error(f"Output {slot.name}: cannot read the saved metrics, keeping them in {aside}: {e}")
@@ -360,14 +373,40 @@ class AsyncOutputManager:
             except OSError as e:
                 logging.error(f"Output {slot.name}: cannot rename {self._file(slot)}: {e}")
             return
-        slot.saved, slot.saved_at = True, time.monotonic()
+        slot.saved, slot.saved_at, slot.in_file = True, time.monotonic(), len(metrics)
         logging.info(f"Output {slot.name}: {len(metrics)} undelivered metrics loaded, they are sent first")
         self._keep(slot, metrics)
+        if cut_off:
+            logging.warning(f"Output {slot.name}: the last saved metric was incomplete, skipped")
+            self._save(slot)
+
+    def _journal(self, slot: OutputSlot, metrics: List[Metric]):
+        """With crash_safe: add metrics to the output's file before they are sent"""
+        # ponytail: no fsync, so this survives a crash of the agent, but a power failure can
+        # lose the last seconds; sync from a thread if that ever matters
+        if not self.crash_safe:
+            return
+        try:
+            with open(self._file(slot), "a", encoding="utf-8") as f:
+                f.writelines(self._line(m) for m in metrics)
+            slot.saved = True
+            slot.in_file += len(metrics)
+        except (OSError, ValueError, TypeError) as e:
+            logging.error(f"Output {slot.name}: cannot save metrics to {self._file(slot)}: {e}")
+
+    def _shrink_file(self, slot: OutputSlot):
+        """With crash_safe everything is in the file already, but also what was delivered
+        since: write it anew only when that is most of it"""
+        waiting = len(slot.backlog) + len(getattr(slot.output, "metric_buffer", None) or [])
+        if slot.in_file > 2 * waiting + self.MAX_MERGED_METRICS:
+            self._save(slot)
 
     def _save(self, slot: OutputSlot) -> bool:
         """Put everything that waits for an output into its file, or remove the file if
         nothing does. Returns False if metrics are waiting and could not be saved."""
         waiting = slot.sending + slot.backlog + [m for batch, _ in slot.pending for m in batch]
+        if self.crash_safe:  # also what the output collects for a larger upload
+            waiting = list(getattr(slot.output, "metric_buffer", None) or []) + waiting
         if not self.undelivered_path:
             return not waiting
         path, slot.saved_at = self._file(slot), time.monotonic()
@@ -375,16 +414,18 @@ class AsyncOutputManager:
             if waiting:
                 new = path.with_suffix(".tmp")  # never leave half a file behind
                 with open(new, "w", encoding="utf-8") as f:
-                    f.writelines(json.dumps([m.name, m.tags, m.fields, m.timestamp], default=self._plain) + "\n"
-                                 for m in waiting)
+                    f.writelines(self._line(m) for m in waiting)
                 os.replace(new, path)
             elif slot.saved:
                 path.unlink(missing_ok=True)
-            slot.saved = bool(waiting)
+            slot.saved, slot.in_file = bool(waiting), len(waiting)
             return True
         except (OSError, ValueError, TypeError) as e:
             logging.error(f"Output {slot.name}: cannot save undelivered metrics to {path}: {e}")
             return not waiting
+
+    def _line(self, m: Metric) -> str:
+        return json.dumps([m.name, m.tags, m.fields, m.timestamp], default=self._plain) + "\n"
 
     @staticmethod
     def _plain(value):
@@ -414,7 +455,9 @@ class AsyncOutputManager:
                 stats.metrics_dropped += excess
         # ponytail: writes the whole file on the event loop (10000 metrics: some 50 ms);
         # append to it from a thread if someone needs a much larger metric_buffer_limit
-        if self.undelivered_path and slot.backlog and time.monotonic() - slot.saved_at >= self.SAVE_INTERVAL:
+        if self.crash_safe:
+            self._shrink_file(slot)
+        elif self.undelivered_path and slot.backlog and time.monotonic() - slot.saved_at >= self.SAVE_INTERVAL:
             self._save(slot)
 
     async def _write_to_output(self, slot: OutputSlot, metrics: List[Metric], attempts: int):

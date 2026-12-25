@@ -17,7 +17,9 @@ class PrometheusOutputPlugin(OutputPlugin):
                  fielddrop: Optional[List[str]] = None,
                  fieldpass: Optional[List[str]] = None,
                  path: Optional[str] = None,
-                 expiration_interval=None):
+                 expiration_interval=None,
+                 tls_cert: Optional[str] = None, tls_key: Optional[str] = None):
+        """tls_cert, tls_key: serve HTTPS with this certificate"""
         self.path = path
         self.expiration_interval = self._parse_seconds(expiration_interval)
         self._last_seen: Dict[tuple, float] = {}  # (metric_name, field_name, label values) -> monotonic time
@@ -33,7 +35,8 @@ class PrometheusOutputPlugin(OutputPlugin):
         self.metrics: Dict[str, Dict] = {}  # {metric_name: {field_name: prometheus_metric}}
 
         try:
-            self.httpd, _ = start_http_server(self.port, addr=self.listen_address, registry=self.registry)
+            self.httpd, _ = start_http_server(self.port, addr=self.listen_address, registry=self.registry,
+                                              certfile=tls_cert, keyfile=tls_key)
             if self.path:
                 self.httpd.set_app(self._only_path(self.httpd.get_app(), self.path))
             logger.info(f"Prometheus HTTP server started on {self.listen_address}:{self.port}")

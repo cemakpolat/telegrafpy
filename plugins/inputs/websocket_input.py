@@ -6,6 +6,7 @@ import logging
 import threading
 from typing import Optional, List
 from base import Metric, InputPlugin, ReadError
+from plugins.tls import tls_context
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +23,12 @@ class WebSocketInputPlugin(InputPlugin):
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
                  fieldpass: Optional[List[str]] = None,
-                 max_message_size: Optional[int] = None):  # config alias of max_size
+                 max_message_size: Optional[int] = None,  # config alias of max_size
+                 tls_ca_cert: Optional[str] = None, tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None, tls_insecure: bool = False):
+        self.tls = tls_context(uri.startswith("wss://"), tls_ca_cert, tls_cert, tls_key, tls_insecure)
+        if self.tls and not uri.startswith("wss://"):
+            raise ValueError("websocket: the tls_* settings need a wss:// address")
         self.uri = uri
         self.timeout = timeout
         self.ping_interval = ping_interval
@@ -77,6 +83,7 @@ class WebSocketInputPlugin(InputPlugin):
                     ping_timeout=self.ping_timeout,
                     close_timeout=self.timeout,
                     max_size=self.max_size,
+                    ssl=self.tls,
                     additional_headers=additional_headers if additional_headers else None
                 ) as websocket:
                     self.connection = websocket

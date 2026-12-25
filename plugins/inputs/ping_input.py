@@ -13,10 +13,8 @@ class PingInput(InputPlugin):
 
     def __init__(self, urls: List[str], count: int = 1, timeout: float = 1.0):
         """urls: host names or addresses. timeout: seconds to wait for each answer"""
-        if sys.platform == "win32":
-            raise ValueError("ping: Windows is not supported")
-        if any(not host or host.startswith("-") for host in urls):
-            raise ValueError("ping: a host cannot be empty or start with '-'")
+        if any(not host or host[0] in "-/" for host in urls):  # would be an option of ping
+            raise ValueError("ping: a host cannot be empty or start with '-' or '/'")
         self.urls, self.count, self.timeout = urls, max(1, int(count)), timeout
 
     def gather(self) -> List[Metric]:
@@ -30,12 +28,32 @@ class PingInput(InputPlugin):
         return read_result(metrics, errors)
 
     def _ping(self, host: str) -> Metric:
+        limit = self.count * (1 + max(1, self.timeout)) + 10
+        if sys.platform == "win32":
+            done = subprocess.run(["ping", "-n", str(self.count), "-w", str(int(self.timeout * 1000)), host],
+                                  capture_output=True, text=True, errors="replace", timeout=limit)
+            return Metric("ping", {"url": host}, self.parse_windows(done.stdout, self.count))
         # -W: milliseconds on macOS, whole seconds elsewhere
         wait = int(self.timeout * 1000) if sys.platform == "darwin" else max(1, round(self.timeout))
         done = subprocess.run(["ping", "-n", "-c", str(self.count), "-W", str(wait), host], capture_output=True,
-                              text=True, timeout=self.count * (1 + max(1, self.timeout)) + 10,
+                              text=True, timeout=limit,
                               env={**os.environ, "LC_ALL": "C"})
         return Metric("ping", {"url": host}, self.parse(done.stdout, done.stderr))
+
+    @staticmethod
+    def parse_windows(output: str, sent: int) -> dict:
+        """Windows writes in its own language, so this goes by the numbers: an answer is a line
+        with one time ("=12ms", "<1ms"), and only the summary has a percentage"""
+        if not re.search(r"\d\s*%", output):
+            raise RuntimeError(output.strip() or "no answer from the ping program")
+        found = [re.findall(r"[=<]\s*(\d+)\s*ms", line) for line in output.splitlines()]
+        times = [float(line[0]) for line in found if len(line) == 1]
+        fields = {"packets_transmitted": sent, "packets_received": len(times),
+                  "percent_packet_loss": 100.0 * (sent - len(times)) / sent}
+        if times:
+            fields.update(minimum_response_ms=min(times), average_response_ms=sum(times) / len(times),
+                          maximum_response_ms=max(times))
+        return fields
 
     @staticmethod
     def parse(output: str, problem: str = "") -> dict:

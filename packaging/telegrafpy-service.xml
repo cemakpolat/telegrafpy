@@ -1,0 +1,18 @@
+<!-- TelegrafPy as a Windows service, run by WinSW (https://github.com/winsw/winsw).
+     Setup: "Running as a Windows service" in docs/GETTING_STARTED.md -->
+<service>
+  <id>telegrafpy</id>
+  <name>TelegrafPy</name>
+  <description>TelegrafPy metrics agent</description>
+  <executable>C:\Program Files\TelegrafPy\telegrafpy.exe</executable>
+  <arguments>--config "%ProgramData%\TelegrafPy\telegrafpy.toml"</arguments>
+  <!-- Relative paths in the configuration start here -->
+  <workingdirectory>%ProgramData%\TelegrafPy</workingdirectory>
+  <env name="TELEGRAFPY_LOG_FILE" value="%ProgramData%\TelegrafPy\telegrafpy.log"/>
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="5 sec"/>
+  <!-- WinSW stops the agent with Ctrl+C. Time to deliver or save what is waiting -->
+  <stoptimeout>60 sec</stoptimeout>
+  <!-- The agent writes its own log file -->
+  <log mode="none"/>
+</service>

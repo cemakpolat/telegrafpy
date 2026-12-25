@@ -116,7 +116,7 @@ Choose the right starting template:
 | `system_basic.toml` | System monitoring | None | Beginner |
 | `ml.toml` | Anomaly detection | ML | Intermediate |
 | `streaming.toml` | Real-time analytics | Streaming | Intermediate |
-| `web_api.toml` | Status over HTTP (read-only) | Web API | Intermediate |
+| `web_api.toml` | Status over HTTP | Web API | Intermediate |
 | `cloud.toml` | AWS monitoring | Cloud | Advanced |
 | `more_plugins_example.toml` | Settings to copy for services, databases and cloud monitoring | None | Intermediate |
 
@@ -215,7 +215,7 @@ curl -H "X-API-Key: $TELEGRAFPY_API_KEY" http://localhost:8080/plugins
 - `GET /api/extensions/status` - Extension status
 - `GET /api/config/summary` - Configuration sections and plugin names
 
-The API is read-only. To change the configuration, edit the file: the agent reloads it when it is saved.
+The API only reads, unless you [allow changes](#changing-the-agent-over-http). The usual way to change the configuration is to edit the file: the agent reloads it when it is saved.
 
 ### Example 5: AWS Cloud Monitoring
 
@@ -385,6 +385,27 @@ request_timeout = 30.0          # answer 504 after this many seconds
 
 If the variable is not set, the web API does not start. Send the key as `X-API-Key: <key>` or `Authorization: Bearer <key>`.
 
+#### Changing the agent over HTTP
+
+This is off by default. It needs a second key, which must have at least 16 characters and differ from `api_key`:
+
+```toml
+[extensions.web]
+admin_key = "${secret:env:TELEGRAFPY_ADMIN_KEY}"
+allow_config_changes = true   # only for the last command below
+```
+
+```bash
+curl -X POST -H "X-API-Key: $TELEGRAFPY_ADMIN_KEY" http://localhost:8080/api/plugins/input_cpu/restart  # or pause, resume
+curl -X PUT -H "X-API-Key: $TELEGRAFPY_ADMIN_KEY" -H "Content-Type: application/toml" \
+     --data-binary @new.toml http://localhost:8080/api/config
+```
+
+- `GET /plugins` lists the plugin names. A paused plugin runs again after a restart of the agent.
+- A new configuration replaces the whole file. The agent must be able to write to it and to its folder. The old one is kept as `<name>.bak`, and stays active if the agent rejects the new one.
+- **Whoever has the admin key and may change the configuration can run any program** with the rights of the agent, because a configuration can name programs to run. Leave `allow_config_changes` off if you do not need it.
+- The API has no encryption of its own. Put a reverse proxy with HTTPS in front before you send the key over a network.
+
 **Use Cases**:
 - Remote monitoring
 - Integration with custom dashboards
@@ -506,6 +527,35 @@ journalctl -u telegrafpy -f
 - The service can only write to `/var/lib/telegrafpy` and `/var/log/telegrafpy`. Relative paths, such as those of file outputs, start in `/var/lib/telegrafpy`.
 - The agent's log is in the journal and in `/var/log/telegrafpy/telegrafpy.log`.
 - Put secrets as `NAME=value` lines into `/etc/telegrafpy/environment`, make it readable for root only, and use them as `${secret:env:NAME}`.
+
+## Running Without Python
+
+PyInstaller makes a single program with everything in it. Build it on the kind of system it will run on, such as Windows for Windows:
+
+```bash
+pip install -r requirements.txt pyinstaller
+pyinstaller packaging/telegrafpy.spec
+./dist/telegrafpy --config config/system_basic.toml
+```
+
+It contains the client libraries that are installed when you build it, so first install those you need, for example `boto3`. On Linux it runs on systems with the same or a newer glibc.
+
+## Running as a Windows Service
+
+[WinSW](https://github.com/winsw/winsw/releases) runs the program as a service. This has not been tested on Windows yet.
+
+1. Build `telegrafpy.exe` as described above and copy it to `C:\Program Files\TelegrafPy`.
+2. Copy WinSW into the same folder as `telegrafpy-service.exe`, together with `packaging/telegrafpy-service.xml`.
+3. Put your configuration into `C:\ProgramData\TelegrafPy\telegrafpy.toml`. The log is written to the same folder.
+4. In a terminal opened as administrator, run:
+
+```bat
+cd "C:\Program Files\TelegrafPy"
+telegrafpy-service.exe install
+telegrafpy-service.exe start
+```
+
+The service runs as the system account. Let only administrators change the folder in `C:\ProgramData`, because the configuration can name programs to run.
 
 ## Troubleshooting
 

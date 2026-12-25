@@ -36,7 +36,9 @@ class DatabaseInput(InputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 tls_ca_cert: Optional[str] = None, tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None, tls_insecure: bool = False):
         """
         Initialize database input plugin.
 
@@ -51,6 +53,8 @@ class DatabaseInput(InputPlugin):
             namedrop: Optional name drop filter
             fielddrop: Optional field drop filter
             fieldpass: Optional field pass filter
+            tls_ca_cert, tls_cert, tls_key, tls_insecure: see plugins/tls.py. Without them the
+                connection string and the client library decide about encryption
         """
         self.connection_string = connection_string
         self.db_type = db_type
@@ -61,6 +65,8 @@ class DatabaseInput(InputPlugin):
         self.namedrop = namedrop
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
+
+        self._tls = self._tls_options(db_type, tls_ca_cert, tls_cert, tls_key, tls_insecure)
 
         self._lock = threading.RLock()
         self._pool = None
@@ -80,6 +86,20 @@ class DatabaseInput(InputPlugin):
         else:
             logger.warning("No queries configured for database monitoring")
 
+    @staticmethod
+    def _tls_options(db_type, ca, cert, key, insecure) -> Dict[str, Any]:
+        if not (ca or cert or key or insecure):
+            return {}
+        if db_type == "postgresql":
+            options = {"sslmode": "require" if insecure else "verify-full",
+                       "sslrootcert": None if insecure else ca or "system", "sslcert": cert, "sslkey": key}
+        else:
+            if not (ca or insecure):
+                raise ValueError("mysql: tls_ca_cert is needed to check the server's certificate")
+            options = {"ssl_ca": None if insecure else ca, "ssl_cert": cert, "ssl_key": key, "ssl_disabled": False,
+                       "ssl_verify_cert": not insecure, "ssl_verify_identity": not insecure}
+        return {k: v for k, v in options.items() if v is not None}
+
     def _initialize_pool(self) -> None:
         """Initialize database connection pool."""
         try:
@@ -93,6 +113,7 @@ class DatabaseInput(InputPlugin):
                         self.pool_size,
                         self.connection_string,
                         connect_timeout=10,
+                        **self._tls,
                     )
                     logger.info("PostgreSQL connection pool initialized")
 
@@ -112,7 +133,8 @@ class DatabaseInput(InputPlugin):
                         pool_name="telegrafpy_pool",
                         pool_size=self.pool_size,
                         pool_reset_session=True,
-                        **config
+                        **config,
+                        **self._tls,
                     )
                     logger.info("MySQL connection pool initialized")
 

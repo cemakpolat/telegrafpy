@@ -352,6 +352,8 @@ class ExtensionManager:
                 max_connections=web_config.get('max_connections'),
                 security=web_config.get('security'),
                 request_timeout=web_config.get('request_timeout'),
+                admin_key=web_config.get('admin_key'),
+                allow_config_changes=web_config.get('allow_config_changes', False),
                 telegraf_instance=agent,
             )
             if server.start_server_background():

@@ -21,6 +21,8 @@ connection_string = "postgresql://monitoring@localhost:5432/postgres"
 
 [inputs.mysql]                    # also MariaDB
 connection_string = "monitoring@localhost:3306"
+# replication = true             # state and delay of a replica
+# table_sizes = true             # rows and bytes of every table
 
 # ==================== inputs: network ====================
 
@@ -92,8 +94,8 @@ partition_tag = "host"
 [outputs.azuremonitor]            # the app needs the role Monitoring Metrics Publisher
 region = "westeurope"
 resource_id = "/subscriptions/ID/resourceGroups/GROUP/providers/Microsoft.Compute/virtualMachines/NAME"
-tenant_id = "TENANT"
-client_id = "APP"
+tenant_id = "TENANT"              # leave out tenant_id, client_id and client_secret to use the
+client_id = "APP"                 # managed identity of the virtual machine
 client_secret = "${secret:env:AZURE_CLIENT_SECRET}"
 
 [outputs.googlecloudmonitoring]   # needs: pip install google-auth

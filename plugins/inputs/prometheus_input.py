@@ -4,6 +4,7 @@ import logging
 import re
 from typing import Optional, List
 from base import Metric, InputPlugin
+from plugins.http_tools import requests_tls
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +18,10 @@ class PrometheusInputPlugin(InputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 tls_ca_cert: Optional[str] = None, tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None, tls_insecure: bool = False):
+        self.tls = requests_tls(tls_ca_cert, tls_cert, tls_key, tls_insecure)
         self.url = url
         self.timeout = timeout
         self.bearer_token = bearer_token
@@ -180,7 +184,8 @@ class PrometheusInputPlugin(InputPlugin):
             self.url,
             headers=headers,
             auth=auth,
-            timeout=self.timeout
+            timeout=self.timeout,
+            **self.tls
         )
         response.raise_for_status()
 

@@ -1,7 +1,7 @@
 # plugins/inputs/database_server_input.py
 """Statistics that PostgreSQL and MySQL keep about themselves. Own queries: [inputs.database]"""
-from typing import List
-from base import Metric
+from typing import List, Optional
+from base import Metric, ReadError
 from plugins.inputs.database_input import DatabaseInput
 
 POSTGRESQL = [
@@ -29,25 +29,58 @@ class PostgresqlInput(DatabaseInput):
     """Transactions, reads, writes, sizes, connections and replication lag. For everything to
     be visible the user should be a member of pg_monitor."""
 
-    def __init__(self, connection_string: str, query_timeout: int = 10):
-        super().__init__(connection_string, "postgresql", POSTGRESQL, pool_size=1, query_timeout=query_timeout)
+    def __init__(self, connection_string: str, query_timeout: int = 10,
+                 tls_ca_cert: Optional[str] = None, tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None, tls_insecure: bool = False):
+        super().__init__(connection_string, "postgresql", POSTGRESQL, pool_size=1, query_timeout=query_timeout,
+                         tls_ca_cert=tls_ca_cert, tls_cert=tls_cert, tls_key=tls_key, tls_insecure=tls_insecure)
 
 
 class MysqlInput(DatabaseInput):
     """All numbers of SHOW GLOBAL STATUS as one metric, and the limit for connections"""
 
-    def __init__(self, connection_string: str):
-        """connection_string: user:password@host:port"""
+    def __init__(self, connection_string: str, replication: bool = False, table_sizes: bool = False,
+                 tls_ca_cert: Optional[str] = None, tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None, tls_insecure: bool = False):
+        """connection_string: user:password@host:port
+        replication: state and delay of a replica, needs the right REPLICATION CLIENT
+        table_sizes: rows (estimated) and bytes of every table the user can see"""
         queries = [{"name": "mysql", "query": "SHOW GLOBAL STATUS"},
                    {"name": "mysql", "query": "SHOW GLOBAL VARIABLES WHERE Variable_name = 'max_connections'"}]
-        super().__init__(connection_string, "mysql", queries, pool_size=1)
+        if replication:
+            queries.append({"name": "mysql_replication", "query": "SHOW REPLICA STATUS"})
+        if table_sizes:
+            queries.append({"name": "mysql_table", "query": """
+                SELECT table_schema AS `schema`, table_name AS `table`, table_rows AS `rows`,
+                       data_length AS data_bytes, index_length AS index_bytes, data_free AS free_bytes
+                FROM information_schema.tables WHERE table_type = 'BASE TABLE'
+                AND table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')"""})
+        super().__init__(connection_string, "mysql", queries, pool_size=1, tls_ca_cert=tls_ca_cert, tls_cert=tls_cert,
+                         tls_key=tls_key, tls_insecure=tls_insecure)
 
     def _execute_query(self, query_config) -> List[Metric]:
-        """The rows are name and value: collect the numbers as fields"""
+        name, query = query_config["name"], query_config["query"]
+        if name == "mysql_table":
+            metrics = super()._execute_query(query_config)
+            for m in metrics:
+                m.tags.pop("metric_name", None)
+            return metrics
         conn = self._pool.get_connection()
         try:
             cursor = conn.cursor()
-            cursor.execute(query_config["query"])
+            if name == "mysql_replication":
+                try:
+                    cursor.execute(query)
+                except Exception as e:
+                    if getattr(e, "errno", None) != 1064:  # syntax error: before MySQL 8.0.22, MariaDB 10.5
+                        raise
+                    cursor.execute("SHOW SLAVE STATUS")
+                columns = [c[0] for c in cursor.description or []]
+                metrics = [self._replica(dict(zip(columns, row))) for row in cursor.fetchall()]
+                cursor.close()
+                return metrics
+            # The rows are name and value: collect the numbers as fields
+            cursor.execute(query)
             fields = {}
             for name, value in cursor.fetchall():
                 try:
@@ -61,8 +94,29 @@ class MysqlInput(DatabaseInput):
         finally:
             conn.close()  # back to the pool
 
+    @staticmethod
+    def _replica(row: dict) -> Metric:
+        def get(new, old):
+            return row.get(new, row.get(old))
+        fields = {"io_running": int(get("Replica_IO_Running", "Slave_IO_Running") == "Yes"),
+                  "sql_running": int(get("Replica_SQL_Running", "Slave_SQL_Running") == "Yes")}
+        delay = get("Seconds_Behind_Source", "Seconds_Behind_Master")
+        if delay is not None:  # unknown while replication is stopped
+            fields["seconds_behind"] = int(delay)
+        tags = {"source": get("Source_Host", "Master_Host"), "channel": get("Channel_Name", "Connection_name")}
+        return Metric("mysql_replication", {k: v for k, v in tags.items() if v}, fields)
+
     def gather(self) -> List[Metric]:
-        status, *others = super().gather()
-        for other in others:
-            status.fields.update(other.fields)
-        return [status]
+        try:
+            return self._merged(super().gather())
+        except ReadError as e:
+            e.metrics = self._merged(e.metrics)
+            raise
+
+    @staticmethod
+    def _merged(metrics: List[Metric]) -> List[Metric]:
+        """Status and variables as one metric"""
+        status = [m for m in metrics if m.name == "mysql"]
+        for other in status[1:]:
+            status[0].fields.update(other.fields)
+        return status[:1] + [m for m in metrics if m.name != "mysql"]

@@ -26,7 +26,8 @@ KNOWN_SETTINGS = {
     "buffer": {"max_size": "number", "batch_size": "number", "flush_interval": "number",
                "num_partitions": "number", "backpressure_policy": "text"},
     "output_manager": {"timeout": "number", "circuit_breaker": "bool", "retry_attempts": "number",
-                       "retry_delay": "number", "metric_buffer_limit": "number", "undelivered_path": "text"},
+                       "retry_delay": "number", "metric_buffer_limit": "number", "undelivered_path": "text",
+                       "crash_safe": "bool"},
     "plugin_manager": {"health_check_interval": "number", "auto_restart_failed": "bool",
                        "max_restart_attempts": "number"},
 }
