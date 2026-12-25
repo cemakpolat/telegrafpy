@@ -132,6 +132,10 @@ class SystemObserver:
         stats = self._pipeline.get_stats()
         status = self._pipeline.get_status()
         plugins = self._plugin_manager.get_all_plugins()
+        states = {n: p.state.value for n, p in plugins.items()}
+        # The agent's plugins stay "running" when they fail; some could not even be created
+        states.update({n: "error" for n in getattr(self._plugin_manager, "failing_plugins", list)()
+                       if states.get(n) != "paused"})
 
         snap = PipelineSnapshot(
             timestamp=time.time(),
@@ -149,7 +153,7 @@ class SystemObserver:
                 "aggregator": stats.aggregator_errors,
                 "output": stats.output_errors,
             },
-            plugin_states={n: p.state.value for n, p in plugins.items()},
+            plugin_states=states,
             plugin_errors={n: p.error_count for n, p in plugins.items()},
             component_counts=status.get("components", {}),
             output_write_seconds=getattr(self._pipeline, "output_write_seconds", lambda secs: {})(_RATE_WINDOW_SECS),

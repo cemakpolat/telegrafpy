@@ -126,7 +126,7 @@ class MyServiceInput(InputPlugin):
         ]
 
     def is_healthy(self) -> bool:
-        """Called by PluginHealthMonitor every 30s."""
+        """Optional. Called every 30s, see "Health checks"."""
         try:
             # quick connectivity check
             return True
@@ -206,8 +206,8 @@ region = "eu-west-1"
 
 **Contract:** `aggregate(metrics: List[Metric], window: TimeWindow) -> List[Metric]`
 
-The framework passes all metrics collected in the window. Return derived/summary
-metrics. `TimeWindow` carries `start_time`, `end_time`, and `duration` (seconds).
+The base class collects the metrics and calls `aggregate()` once per `period` with all of
+them. Return derived/summary metrics. `TimeWindow` carries `start_time`, `end_time`, and `duration` (seconds).
 
 ```python
 # plugins/aggregators/sum_aggregator.py
@@ -223,11 +223,12 @@ class SumAggregator(AggregatorPlugin):
     """Sums all numeric fields per metric name + tag combination.
 
     Config keys:
-        period  (int)  window size in seconds   default: 60
+        period         (int)   window size in seconds               default: 60
+        drop_original  (bool)  send only the results, not the input  default: True
     """
 
-    def __init__(self, period: int = 60):
-        self.period = period
+    def __init__(self, period: int = 60, drop_original: bool = True):
+        super().__init__(period, drop_original)  # needed: sets up the buffer
 
     def aggregate(self, metrics: List[Metric], window: TimeWindow) -> List[Metric]:
         buckets: dict = defaultdict(lambda: defaultdict(float))
@@ -334,6 +335,9 @@ time. This keeps discovery working for unrelated plugins.
 
 ```python
 # plugins/inputs/s3_metrics_input.py
+from typing import List
+from base import Metric, InputPlugin
+
 try:
     import boto3
     _BOTO3_AVAILABLE = True
@@ -362,9 +366,10 @@ just ensures the import never fails (only instantiation does).
 
 ## Health checks
 
-Implement `is_healthy() -> bool`. The `PluginHealthMonitor` calls it on a configurable
-interval (default: every 30s). Three consecutive `False` returns mark the plugin as
-`UNHEALTHY` and emit an incident to the agentic layer.
+Inputs and outputs can implement `is_healthy() -> bool`. The agent calls it every
+`[plugin_manager] health_check_interval` seconds (default: 30). After three failed checks in a
+row the plugin counts as failing, as after three failed reads or writes: `/health` is
+`degraded`, `auto_restart_failed` restarts it, and the AI agents get an incident.
 
 ```python
 def is_healthy(self) -> bool:
@@ -377,8 +382,8 @@ def is_healthy(self) -> bool:
 
 **Rules:**
 - Must complete in <1s (it's called on a health-check thread, not the main loop)
-- Never raise — return `False` instead
-- If your plugin has no meaningful health concept, return `True`
+- An exception counts as a failed check
+- If your plugin has no meaningful health concept, leave the method out
 
 ---
 
@@ -388,7 +393,6 @@ Create a test file in `tests/unit/`. No fixtures required — instantiate direct
 
 ```python
 # tests/unit/test_my_service_input.py
-import time
 from plugins.inputs.my_service_input import MyServiceInput
 from base import Metric
 
@@ -405,10 +409,9 @@ class TestMyServiceInput:
         assert isinstance(result, list)
         assert all(isinstance(m, Metric) for m in result)
 
-    def test_gather_returns_empty_on_error(self):
-        p = MyServiceInput(host="does-not-exist.invalid")
-        result = p.gather()
-        assert result == []   # must not raise
+    # Once gather() really connects, also test that errors reach the agent:
+    #     with pytest.raises(OSError):
+    #         MyServiceInput(host="does-not-exist.invalid").gather()
 
     def test_is_healthy(self):
         p = MyServiceInput()
@@ -422,8 +425,8 @@ pytest tests/unit/ -q
 
 Test with a live pipeline (optional):
 ```bash
-python agent.py --config config/telegrafpy.toml --validate-config
-python agent.py --config config/telegrafpy.toml
+python agent.py --config config/my.toml --validate-config
+python agent.py --config config/my.toml
 ```
 
 ---
@@ -469,6 +472,6 @@ unknown = "ignored"   # ignored, with a warning
 - [ ] All required `__init__` params are documented with types + defaults
 - [ ] Optional deps are guarded with `try/except ImportError` at module level; `ImportError` raised at `__init__` time with a clear `pip install` hint
 - [ ] `gather()`, `process()`, `aggregate()` and `write()` raise on failure, so the agent can log and count it
-- [ ] `is_healthy()` returns a `bool`, completes in <1s, never raises
+- [ ] `is_healthy()`, if there is one, returns a `bool` and completes in <1s
 - [ ] Unit test covers: init, happy path, error path, health check
 - [ ] `--validate-config` passes: `python agent.py --config config/my.toml --validate-config`

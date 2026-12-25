@@ -3,7 +3,6 @@ Rate Aggregator Plugin
 Computes rate of change (delta and rate per second) for numeric metrics
 """
 
-import time
 from typing import List, Dict, Any, Optional
 from filter import Filter
 from base import AggregatorPlugin, Metric, TimeWindow
@@ -187,32 +186,6 @@ class RateAggregator(AggregatorPlugin):
                 aggregated_metrics.append(aggregated_metric)
 
         return aggregated_metrics
-
-    def process_metrics(self, metrics: List[Metric]) -> List[Metric]:
-        """Process incoming metrics"""
-        current_time = int(time.time())
-        results = []
-
-        # Buffer metrics
-        for metric in metrics:
-            self.buffer_metric(metric)
-
-        # Perform aggregation if needed
-        if self.should_aggregate(current_time):
-            window = self.create_window(current_time)
-            buffered_metrics = self.get_buffered_metrics(window)
-
-            if buffered_metrics:
-                aggregated = self.aggregate(buffered_metrics, window)
-                results.extend(aggregated)
-
-            self.cleanup_old_buffers(current_time)
-
-        # Return original metrics if not dropping
-        if not self.drop_original:
-            results.extend(metrics)
-
-        return results
 
     def cleanup_old_state(self, current_time: int, max_age: int = 300) -> None:
         """Remove old previous values to prevent memory leaks"""

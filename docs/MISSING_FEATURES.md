@@ -10,7 +10,7 @@ What TelegrafPy has today and what is still missing. Last checked against the co
 | Outputs | Console, file, InfluxDB, Prometheus, Elasticsearch, TimescaleDB, VictoriaMetrics, Graphite, Redis, Kafka, MQTT, HTTP, S3, Azure Blob Storage, Google Cloud Storage, Slack, Datadog, Splunk, New Relic, QuestDB, CrateDB, Amazon Kinesis, Azure Monitor, Google Cloud Monitoring |
 | Processors | Tags, renaming, default values, value mapping, dates, pivot, clone, regex, template, conversion, enrichment, Python code, external programs |
 | Aggregators | Basic statistics, counter, histogram, moving average, percentile, rate, windowing |
-| Extensions | Anomaly detection, stream windows, read-only web API, CloudWatch, AI agents |
+| Extensions | Anomaly detection, stream windows, web API (read-only unless an admin key is set), CloudWatch, AI agents |
 | Operation | Configuration changes while running, automatic restart of failing plugins, undelivered metrics sent again later |
 | Secrets | Environment variables, encrypted file, HashiCorp Vault, AWS Secrets Manager |
 | Filters | By metric name, tag, field and name prefix, for every plugin |

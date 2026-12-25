@@ -314,7 +314,7 @@ health_check_interval = 30.0   # seconds between checks
 max_restart_attempts = 3       # until the plugin works again
 ```
 
-A plugin counts as failing after three errors in a row. Outputs report failed deliveries and inputs report failed reads. If only a part of a read fails, such as one of several database queries, the rest is still delivered; this counts as an error, but does not cause a restart.
+A plugin counts as failing after three errors in a row, or after three failed health checks if it has its own (`is_healthy()`). Outputs report failed deliveries and inputs report failed reads. If only a part of a read fails, such as one of several database queries, the rest is still delivered; this counts as an error, but does not cause a restart.
 
 ### Docker Deployment
 

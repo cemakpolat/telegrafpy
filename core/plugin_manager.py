@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from base import InputPlugin, OutputPlugin, Processor, AggregatorPlugin, Metric
+from base import InputPlugin, OutputPlugin, Processor, AggregatorPlugin, Metric, hide_secrets
 from core.secret_manager import unresolved
 from .plugin_registry import PluginRegistry as InstanceRegistry, get_global_registry
 from .plugin_lifecycle import PluginLifecycle, PluginState as LifecycleState, get_global_lifecycle
@@ -52,16 +52,23 @@ class HealthChecker:
     def __init__(self, check_interval: float = 30.0):
         self.check_interval = check_interval
         self.health_checks: Dict[str, Callable] = {}
+        self.failures: Dict[str, int] = {}  # failed checks in a row; no entry: not checked yet
         self._running = False
         self._thread: Optional[threading.Thread] = None
 
     def register_plugin(self, plugin_name: str, health_check: Optional[Callable] = None):
-        """Register a plugin for health monitoring"""
+        """Register a plugin for health monitoring, if it has a check of its own"""
+        self.unregister_plugin(plugin_name)
         if health_check:
             self.health_checks[plugin_name] = health_check
-        else:
-            # Default health check
-            self.health_checks[plugin_name] = lambda: True
+
+    def unregister_plugin(self, plugin_name: str):
+        self.health_checks.pop(plugin_name, None)
+        self.failures.pop(plugin_name, None)
+
+    def passed(self, plugin_name: str) -> bool:
+        """False if the plugin has a check that failed or has not run yet"""
+        return plugin_name not in self.health_checks or self.failures.get(plugin_name) == 0
 
     def start(self):
         """Start health monitoring"""
@@ -83,18 +90,24 @@ class HealthChecker:
             self._thread.join(timeout=5.0)
         logging.info("Plugin health checker stopped")
 
+    def check_all(self):
+        # ponytail: one after another, so a check that hangs stops the others; a thread each if that happens
+        for plugin_name, health_check in list(self.health_checks.items()):
+            try:
+                is_healthy = health_check()
+                if not is_healthy:
+                    logging.warning(f"Plugin {plugin_name} failed health check")
+            except Exception as e:
+                is_healthy = False
+                logging.error(f"Health check error for {plugin_name}: {hide_secrets(str(e))}")
+            if self.health_checks.get(plugin_name) == health_check:  # not replaced meanwhile
+                self.failures[plugin_name] = 0 if is_healthy else self.failures.get(plugin_name, 0) + 1
+
     def _health_check_worker(self):
         """Background health check worker"""
         while self._running:
             try:
-                for plugin_name, health_check in list(self.health_checks.items()):
-                    try:
-                        is_healthy = health_check()
-                        if not is_healthy:
-                            logging.warning(f"Plugin {plugin_name} failed health check")
-                    except Exception as e:
-                        logging.error(f"Health check error for {plugin_name}: {e}")
-
+                self.check_all()
                 self._stop_event.wait(self.check_interval)
 
             except Exception as e:
@@ -181,7 +194,9 @@ class PluginRegistry:
         if not plugin_type_path.exists():
             return
 
-        for plugin_file in plugin_type_path.glob("*.py"):
+        # Sorted, because the last of two classes with the same name wins: network_input
+        # over network_input_advanced, whatever order the file system has
+        for plugin_file in sorted(plugin_type_path.glob("*.py"), reverse=True):
             if plugin_file.name.startswith("__"):
                 continue
 
@@ -332,7 +347,7 @@ class PluginManager:
 
             # Register for legacy health monitoring
             if self.health_checker:
-                health_check = getattr(instance, 'is_healthy', lambda: True)
+                health_check = getattr(instance, 'is_healthy', None)
                 self.health_checker.register_plugin(name, health_check)
 
             logging.info(f"Created input plugin: {name} ({plugin_type})")
@@ -385,7 +400,7 @@ class PluginManager:
 
             # Register for legacy health monitoring
             if self.health_checker:
-                health_check = getattr(instance, 'is_healthy', lambda: True)
+                health_check = getattr(instance, 'is_healthy', None)
                 self.health_checker.register_plugin(name, health_check)
 
             logging.info(f"Created output plugin: {name} ({plugin_type})")
@@ -586,7 +601,7 @@ class PluginManager:
         if not plugin_info:
             return False
         if self.health_checker:
-            self.health_checker.health_checks.pop(name, None)
+            self.health_checker.unregister_plugin(name)
         self.health_monitor.unregister_plugin(name)
         try:
             self._stop_plugin(plugin_info)  # outside the lock: close() may block

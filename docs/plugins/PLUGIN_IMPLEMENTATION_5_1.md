@@ -105,7 +105,7 @@ ProcessInput(
 
 ### 4. Advanced Network Interface Monitoring (`network_input_advanced.py`)
 
-**Class:** `NetworkInput(InputPlugin)`
+**Class:** `NetworkInput(InputPlugin)`, for use from Python. `[inputs.network]` in a configuration is the simpler `network_input.py`, without `monitor_all` and `compute_rates`.
 
 **Features:**
 - Per-interface network statistics
@@ -450,8 +450,7 @@ from plugins.inputs.apm_input import APMInput
   processes = ["python", "redis-server"]
 
 [[inputs.network]]
-  interfaces = ["eth0"]
-  compute_rates = true
+  interfaces = ["eth0"]   # for rates, add [aggregators.rate]
 
 [[inputs.cloudwatch]]
   aws_region = "us-east-1"

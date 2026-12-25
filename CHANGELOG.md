@@ -12,6 +12,14 @@
 - The WebSocket accepts questions in the form that the documentation showed (`question`, `request_id`).
   Before, they got no answer. The documentation of the API matches the code again.
 - `/health` shows that the monitoring agent runs. Before, it always said `stopped` and `degraded`.
+- Your own aggregators work as the plugin guide describes. Before, they failed on every batch unless
+  they had their own `process_metrics`.
+- A plugin whose own health check (`is_healthy()`) fails three times in a row counts as failing: it
+  shows in `/health` and `auto_restart_failed` restarts it. Before, there was only a warning in the log.
+- The AI agents get an incident (`plugin_down`) for plugins that fail or could not start. Before, this
+  happened only in the simulation. With an API key set, each such incident can cause model calls.
+- `[inputs.network]` is the same plugin on every computer. Before, the order of the files on the disk
+  decided between two.
 
 ## 1.2.1 (2026-12-25)
 

@@ -81,7 +81,7 @@ class SecretManager:
 [inputs.mysql]
 host = "db.example.com"
 username = "admin"
-password = "${secret:vault/mysql/password}"
+password = "${secret:vault:mysql/password}"
 ```
 
 #### 4. Core Plugin Expansions

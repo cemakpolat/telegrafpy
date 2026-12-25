@@ -151,6 +151,33 @@ class AggregatorPlugin(ABC):
         """Aggregate metrics within the given time window"""
         pass
 
+    def process_metrics(self, metrics: List[Metric]) -> List[Metric]:
+        """Process incoming metrics, buffering and aggregating when appropriate"""
+        current_time = int(time.time())
+        results = []
+
+        # Buffer incoming metrics
+        for metric in metrics:
+            self.buffer_metric(metric)
+
+        # Check if we should perform aggregation
+        if self.should_aggregate(current_time):
+            window = self.create_window(current_time)
+            buffered_metrics = self.get_buffered_metrics(window)
+
+            if buffered_metrics:
+                aggregated = self.aggregate(buffered_metrics, window)
+                results.extend(aggregated)
+
+            # Clean up old buffers
+            self.cleanup_old_buffers(current_time)
+
+        # Return original metrics if not dropping them
+        if not self.drop_original:
+            results.extend(metrics)
+
+        return results
+
     def should_aggregate(self, current_time: int) -> bool:
         """True once per period (elapsed time since the last flush)."""
         next_flush = getattr(self, "_next_flush", None)

@@ -255,29 +255,3 @@ class MovingAverageAggregator(AggregatorPlugin):
                 aggregated_metrics.append(aggregated_metric)
 
         return aggregated_metrics
-
-    def process_metrics(self, metrics: List[Metric]) -> List[Metric]:
-        """Process incoming metrics"""
-        current_time = int(time.time())
-        results = []
-
-        # Buffer metrics
-        for metric in metrics:
-            self.buffer_metric(metric)
-
-        # Perform aggregation if needed
-        if self.should_aggregate(current_time):
-            window = self.create_window(current_time)
-            buffered_metrics = self.get_buffered_metrics(window)
-
-            if buffered_metrics:
-                aggregated = self.aggregate(buffered_metrics, window)
-                results.extend(aggregated)
-
-            self.cleanup_old_buffers(current_time)
-
-        # Return original metrics if not dropping
-        if not self.drop_original:
-            results.extend(metrics)
-
-        return results

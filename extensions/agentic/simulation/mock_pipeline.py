@@ -49,6 +49,9 @@ class MockPluginManager:
             "output_console": FakePluginInfo("output_console", "output", "ConsoleOutput"),
         }
 
+    def failing_plugins(self) -> list:
+        return [n for n, p in self.plugins.items() if p.state == PluginState.ERROR]
+
     def get_all_plugins(self) -> Dict[str, FakePluginInfo]:
         return self.plugins.copy()
 

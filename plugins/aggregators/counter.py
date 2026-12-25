@@ -6,7 +6,6 @@ Calculates rates, derivatives, and counter-based statistics
 from typing import List, Dict, Any, Optional, Set, Tuple
 from filter import Filter
 from base import AggregatorPlugin, Metric, TimeWindow, AggregationOp
-import time
 from collections import defaultdict
 
 
@@ -283,33 +282,6 @@ class CounterAggregator(AggregatorPlugin):
                 aggregated_metrics.append(aggregated_metric)
 
         return aggregated_metrics
-
-    def process_metrics(self, metrics: List[Metric]) -> List[Metric]:
-        """Process incoming metrics, buffering and aggregating when appropriate"""
-        current_time = int(time.time())
-        results = []
-
-        # Buffer incoming metrics
-        for metric in metrics:
-            self.buffer_metric(metric)
-
-        # Check if we should perform aggregation
-        if self.should_aggregate(current_time):
-            window = self.create_window(current_time)
-            buffered_metrics = self.get_buffered_metrics(window)
-
-            if buffered_metrics:
-                aggregated = self.aggregate(buffered_metrics, window)
-                results.extend(aggregated)
-
-            # Clean up old buffers
-            self.cleanup_old_buffers(current_time)
-
-        # Return original metrics if not dropping them
-        if not self.drop_original:
-            results.extend(metrics)
-
-        return results
 
     def get_counter_info(self) -> Dict[str, Any]:
         """Get information about counter aggregator configuration"""

@@ -810,9 +810,11 @@ class TelegrafPyV2:
                    for info in (manager.get_all_plugins().values() if manager else ()))
 
     def failing_plugins(self) -> List[str]:
-        """Plugins that could not be created or whose last 3 calls all failed"""
+        """Plugins that could not be created, or whose last 3 calls or own health checks all failed"""
+        checker = getattr(getattr(self, "plugin_manager", None), "health_checker", None)
+        unhealthy = checker.failures if checker else {}
         return [name for name, spec in list(self._loaded.items())
-                if not spec.plugin or self._failures.get(name, 0) >= 3]
+                if not spec.plugin or self._failures.get(name, 0) >= 3 or unhealthy.get(name, 0) >= 3]
 
     async def _supervisor(self):
         """[plugin_manager] auto_restart_failed: every health_check_interval, restart
@@ -912,7 +914,9 @@ class TelegrafPyV2:
                     self._failures[name] = self._failures.get(name, 0) + 1
                 else:
                     self._failures.pop(name, None)
-                    self._restarts.pop(name, None)
+                    checker = getattr(manager, "health_checker", None)
+                    if not checker or checker.passed(name):  # else it would be restarted for ever
+                        self._restarts.pop(name, None)
 
     async def _run_async_input_plugin(self, plugin):
         """Run an async input plugin"""
