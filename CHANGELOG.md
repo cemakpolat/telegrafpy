@@ -2,7 +2,7 @@
 
 `python agent.py --version` shows the version that is running.
 
-## 1.0.0 (not released yet)
+## 1.0.0 (2026-12-25)
 
 ### Changed
 - Metric times have microseconds. Before, databases such as InfluxDB kept only the last of
