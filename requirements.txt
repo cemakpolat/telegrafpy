@@ -54,7 +54,7 @@ numpy>=1.21.0
 scikit-learn>=1.0.0
 
 # Web API Extension
-fastapi>=0.100.0
+fastapi>=0.162.5
 uvicorn[standard]>=0.20.0
 
 # Streaming Extension (uses core dependencies)
