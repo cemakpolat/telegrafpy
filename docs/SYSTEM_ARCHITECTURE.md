@@ -87,8 +87,7 @@ itself:
 PluginManager
  ├─ PluginRegistry      (core/plugin_registry.py)        — stores/looks up plugin instances
  ├─ PluginLifecycle     (core/plugin_lifecycle.py)       — state machine: UNINIT→INIT→RUNNING→STOPPED/ERROR
- ├─ PluginHealthMonitor (core/plugin_health_monitor.py)  — periodic health checks + 10-entry history
- └─ DIContainer         (core/di_container.py)            — dependency injection (factories + singletons)
+ └─ PluginHealthMonitor (core/plugin_health_monitor.py)  — periodic health checks + 10-entry history
 ```
 
 > Note on naming: the new `PluginRegistry` (instance store) is imported into

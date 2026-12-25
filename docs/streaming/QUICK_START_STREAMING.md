@@ -249,7 +249,6 @@ except ValueError as e:
 ## Full Documentation
 
 - **Detailed Guide:** `docs/STREAMING_PHASE3.md`
-- **Implementation Details:** `STREAMING_PHASE3_IMPLEMENTATION.md`
 - **Examples:** `examples/streaming_phase3_demo.py`
 - **Tests:** `tests/test_streaming_phase3.py`
 

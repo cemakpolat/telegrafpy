@@ -787,4 +787,3 @@ graph LR
 - **Deploying?** See [docs/GETTING_STARTED.md](GETTING_STARTED.md) and [test-harness/README.md](../test-harness/README.md)
 - **Extending?** See [docs/PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md)
 - **Scaling?** See [SCALABILITY_VS_TELEGRAF.md](reports/SCALABILITY_VS_TELEGRAF.md)
-- **Production checklist?** See [TIER1_PRODUCTION_READINESS.md](reports/TIER1_PRODUCTION_READINESS.md) and [TIER2_PRODUCTION_READINESS.md](reports/TIER2_PRODUCTION_READINESS.md)

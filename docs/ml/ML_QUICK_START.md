@@ -306,7 +306,6 @@ ensemble = EnsembleDetector(detectors=[custom])
 ## Resources
 
 - Usage Guide: `extensions/ml/USAGE.md`
-- Implementation Details: `ML_FRAMEWORK_IMPLEMENTATION.md`
 - Full Tests: `test_ml_framework.py`
 - API Reference: Docstrings in source files
 
