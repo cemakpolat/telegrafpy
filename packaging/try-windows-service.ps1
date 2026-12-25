@@ -19,7 +19,7 @@ Service start
 Start-Sleep 30
 if ((Get-Service telegrafpy).Status -ne "Running") { Get-Content "$data\telegrafpy.log"; throw "not running" }
 $metrics = Get-Content "$data\metrics.jsonl" -Raw
-Service stop
+Service stopwait  # stop returns before the agent has stopped
 $log = Get-Content "$data\telegrafpy.log" -Raw
 Service uninstall
 Write-Output $log

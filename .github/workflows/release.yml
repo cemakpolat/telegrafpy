@@ -13,6 +13,7 @@ permissions:
 jobs:
   programs:
     strategy:
+      fail-fast: false  # show the result of every system
       matrix:
         include:
           - {os: ubuntu-22.04, name: telegrafpy-linux-amd64}      # an old system: the program needs its glibc or newer
