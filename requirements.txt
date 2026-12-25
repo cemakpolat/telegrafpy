@@ -31,7 +31,7 @@ docker>=6.0.0
 
 # Network protocols
 pysnmp>=4.4.12
-aiocoap>=0.4.5
+aiocoap>=0.4.17
 
 # Configuration hot reload
 watchdog>=3.0.0
