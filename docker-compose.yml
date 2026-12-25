@@ -27,6 +27,7 @@ services:
       - INFLUXDB_TOKEN=${INFLUXDB_TOKEN:-telegrafpy-super-secret-auth-token}
       - REDIS_PASSWORD=${REDIS_PASSWORD:-telegrafpy123}
       - TELEGRAFPY_API_KEY=${TELEGRAFPY_API_KEY:-}
+      - MQTT_PASSWORD=${MQTT_PASSWORD:-}
     networks:
       - telegrafpy-network
     depends_on:
@@ -119,9 +120,20 @@ services:
       - mosquitto-data:/mosquitto/data
       - mosquitto-logs:/mosquitto/log
     ports:
-      # No login: this machine only. For sensors on other devices, first set up
-      # authentication in mosquitto/config/mosquitto.conf, then use "1883:1883"
-      - "127.0.0.1:1883:1883"
+      # This machine only. For sensors on other devices set MQTT_BIND=0.0.0.0
+      - "${MQTT_BIND:-127.0.0.1}:1883:1883"
+    environment:
+      - MQTT_PASSWORD=${MQTT_PASSWORD:-}
+    # Sets the password of the user "telegrafpy" at every start and keeps all other users
+    command:
+      - sh
+      - -c
+      - |
+        if [ -z "$$MQTT_PASSWORD" ]; then echo "Set MQTT_PASSWORD to start the MQTT broker"; exit 1; fi
+        f=/mosquitto/data/passwd
+        touch $$f && chmod 600 $$f && mosquitto_passwd -b $$f telegrafpy "$$MQTT_PASSWORD" || exit 1
+        chown mosquitto:mosquitto $$f
+        exec mosquitto -c /mosquitto/config/mosquitto.conf
     networks:
       - telegrafpy-network
     profiles:

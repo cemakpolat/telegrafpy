@@ -58,8 +58,8 @@ topic = "sensors/+/data"
 qos = 1
 keepalive = 60
 client_id = "telegrafpy_v2_001"
-username = "" # If mosquitto uses auth: "${secret:env:MOSQUITTO_USERNAME}"
-password = "" # If mosquitto uses auth: "${secret:env:MOSQUITTO_PASSWORD}"
+username = "telegrafpy"
+password = "${secret:env:MQTT_PASSWORD}"
 
 # REST API data collection - Keep as example or configure another internal service
 [inputs.http_api]

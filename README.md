@@ -326,7 +326,7 @@ docker-compose up -d telegrafpy
 # Run with monitoring stack
 docker-compose --profile monitoring up -d
 
-# Run with full ecosystem (Kafka, MQTT, etc.)
+# Run with full ecosystem (Kafka, MQTT, etc.); MQTT needs a password, see "MQTT Broker"
 docker-compose --profile kafka --profile mqtt --profile monitoring up -d
 ```
 
@@ -572,6 +572,26 @@ graph LR
 | Elasticsearch | 9200 | Log-style metrics | elastic |
 | MQTT Broker | 1883 | IoT data ingestion | mqtt |
 | Kafka | 9092 | Message streaming | kafka |
+
+### MQTT Broker
+The broker only accepts clients with a login, and does not start without a password. Put it
+into a file `.env` next to `docker-compose.yml` (git ignores it):
+
+```bash
+MQTT_PASSWORD=choose-a-long-password
+# MQTT_BIND=0.0.0.0     # also accept sensors on other devices, not only this machine
+```
+
+Then enable `[inputs.mqtt]` in `config/docker.toml` and run `docker-compose --profile mqtt up -d`.
+The agent logs in as `telegrafpy`. Give each sensor its own login:
+
+```bash
+docker-compose exec mosquitto mosquitto_passwd -b /mosquitto/data/passwd sensor1 its-password
+docker-compose restart mosquitto
+```
+
+The connection is not encrypted, so passwords are readable on the way: open the port only in
+a network that you trust. Every login may read and write all topics.
 
 ## 📈 Monitoring & Health
 

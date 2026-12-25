@@ -55,7 +55,7 @@ mount_points = ["/", "/var/log", "/var/lib"]
 # timeout = 5
 
 # MQTT for IoT data
-# Start the broker with: docker compose --profile mqtt up -d
+# Start the broker with: MQTT_PASSWORD=<password> docker compose --profile mqtt up -d
 # [inputs.mqtt]
 # broker = "mosquitto"
 # port = 1883
@@ -63,6 +63,8 @@ mount_points = ["/", "/var/log", "/var/lib"]
 # qos = 1
 # keepalive = 60
 # client_id = "telegrafpy_docker"
+# username = "telegrafpy"
+# password = "${secret:env:MQTT_PASSWORD}"
 
 # ====================
 # PROCESSOR PLUGINS

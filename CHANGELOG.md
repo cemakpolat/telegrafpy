@@ -10,6 +10,8 @@
 - `/health` of the AI agents shows the real uptime instead of 0.
 
 ### Changed
+- Docker Compose: the MQTT broker needs a login and `MQTT_PASSWORD`, see the README. Before, it
+  accepted everyone on this machine.
 - `k8s/`: the tag `host` is always `telegrafpy-agent`. Before, it was the name of the pod, which
   changes with every restart. Adjust dashboards that filter by it.
 

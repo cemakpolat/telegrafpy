@@ -24,6 +24,9 @@ wheels/
 .installed.cfg
 *.egg
 
+# Passwords
+.env
+
 # Virtual environments
 .venv/
 venv/

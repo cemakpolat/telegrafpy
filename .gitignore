@@ -47,6 +47,7 @@ logs/
 htmlcov/
 
 # Config
+.env
 *.json
 !requirements.txt
 !package.json
