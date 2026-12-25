@@ -56,12 +56,12 @@ class KubernetesInput(InputPlugin):
             service_metrics: Collect service metrics
             deployment_metrics: Collect deployment metrics
             resource_quotas: Collect resource quota metrics
-            custom_resources: List of custom resource types to monitor
-            label_selectors: Label selectors for filtering resources
-            field_selectors: Field selectors for filtering resources
+            custom_resources: Custom resources to count, as "group/version/plural"
+            label_selectors: Only pods, services and deployments with these labels
+            field_selectors: Only pods matching these fields, e.g. {"spec.nodeName": "n1"}
             include_labels: Labels to include in metrics
             include_annotations: Annotations to include in metrics
-            namespace: Optional namespace filter
+            namespace: Same as k8s_namespace
             namedrop: Optional name drop filter
             fielddrop: Optional field drop filter
             fieldpass: Optional field pass filter
@@ -69,7 +69,7 @@ class KubernetesInput(InputPlugin):
         self.interval = interval
 
         self.kubeconfig_path = kubeconfig_path
-        self.namespace = k8s_namespace  # Kubernetes namespace
+        self.namespace = k8s_namespace or namespace or None  # None: all namespaces
         self.node_metrics = node_metrics
         self.pod_metrics = pod_metrics
         self.container_metrics = container_metrics
@@ -83,7 +83,6 @@ class KubernetesInput(InputPlugin):
         self.include_annotations = set(include_annotations or [])
 
         # Field filtering parameters
-        self.metric_namespace = namespace
         self.namedrop = namedrop
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
@@ -97,7 +96,7 @@ class KubernetesInput(InputPlugin):
         # Initialize clients
         self._initialize_clients()
 
-        logging.info(f"Kubernetes input plugin initialized for namespace: {namespace or 'all'}")
+        logging.info(f"Kubernetes input plugin initialized for namespace: {self.namespace or 'all'}")
 
     def _initialize_clients(self):
         """Initialize Kubernetes API clients"""
@@ -138,6 +137,17 @@ class KubernetesInput(InputPlugin):
         except Exception as e:
             logging.error(f"Failed to initialize Kubernetes clients: {e}")
             raise e
+
+    def _list(self, client, kind: str, **filters):
+        """All objects of a kind, in the configured namespace or in every namespace"""
+        filters = {k: v for k, v in filters.items() if v}
+        if self.namespace:
+            return getattr(client, f"list_namespaced_{kind}")(self.namespace, **filters).items
+        return getattr(client, f"list_{kind}_for_all_namespaces")(**filters).items
+
+    @staticmethod
+    def _selector(wanted: Dict[str, str]) -> str:
+        return ",".join(f"{key}={value}" for key, value in wanted.items())
 
     def _extract_labels_and_annotations(self, metadata) -> Dict[str, str]:
         """Extract relevant labels and annotations from metadata"""
@@ -235,12 +245,10 @@ class KubernetesInput(InputPlugin):
 
         try:
             # Get pods
-            if self.namespace:
-                pods = self.core_client.list_namespaced_pod(self.namespace)
-            else:
-                pods = self.core_client.list_pod_for_all_namespaces()
+            pods = self._list(self.core_client, "pod",
+                              label_selector=self._selector(self.label_selectors), field_selector=self._selector(self.field_selectors))
 
-            for pod in pods.items:
+            for pod in pods:
                 pod_name = pod.metadata.name
                 namespace = pod.metadata.namespace
 
@@ -331,12 +339,10 @@ class KubernetesInput(InputPlugin):
 
         try:
             # Get services
-            if self.namespace:
-                services = self.core_client.list_namespaced_service(self.namespace)
-            else:
-                services = self.core_client.list_service_for_all_namespaces()
+            services = self._list(self.core_client, "service",
+                              label_selector=self._selector(self.label_selectors))
 
-            for service in services.items:
+            for service in services:
                 service_name = service.metadata.name
                 namespace = service.metadata.namespace
 
@@ -392,12 +398,10 @@ class KubernetesInput(InputPlugin):
 
         try:
             # Get deployments
-            if self.namespace:
-                deployments = self.apps_client.list_namespaced_deployment(self.namespace)
-            else:
-                deployments = self.apps_client.list_deployment_for_all_namespaces()
+            deployments = self._list(self.apps_client, "deployment",
+                              label_selector=self._selector(self.label_selectors))
 
-            for deployment in deployments.items:
+            for deployment in deployments:
                 deployment_name = deployment.metadata.name
                 namespace = deployment.metadata.namespace
 
@@ -445,41 +449,95 @@ class KubernetesInput(InputPlugin):
 
         return metrics
 
-    def _parse_cpu(self, cpu_str: str) -> float:
-        """Parse CPU value to cores"""
-        if not cpu_str or cpu_str == '0':
-            return 0.0
+    def _collect_container_metrics(self) -> List[Metric]:
+        """State, restarts and requested resources of each container"""
+        metrics = []
+        try:
+            for pod in self._list(self.core_client, "pod",
+                                  label_selector=self._selector(self.label_selectors),
+                                  field_selector=self._selector(self.field_selectors)):
+                specs = {c.name: c.resources for c in pod.spec.containers or []}
+                for status in pod.status.container_statuses or []:
+                    resources = specs.get(status.name)
+                    requests = (resources and resources.requests) or {}
+                    limits = (resources and resources.limits) or {}
+                    metrics.append(Metric(
+                        name='kubernetes_container',
+                        tags={'container_name': status.name, 'pod_name': pod.metadata.name,
+                              'namespace': pod.metadata.namespace, 'cluster': 'kubernetes',
+                              'resource_type': 'container', 'image': status.image or 'unknown'},
+                        fields={'ready': int(bool(status.ready)),
+                                'running': int(bool(status.state and status.state.running)),
+                                'restarts': status.restart_count or 0,
+                                'cpu_requests_cores': self._parse_cpu(requests.get('cpu', '0')),
+                                'memory_requests_bytes': self._parse_memory(requests.get('memory', '0')),
+                                'cpu_limits_cores': self._parse_cpu(limits.get('cpu', '0')),
+                                'memory_limits_bytes': self._parse_memory(limits.get('memory', '0'))}))
+        except Exception as e:
+            logging.error(f"Error collecting container metrics: {e}")
+        return metrics
 
-        cpu_str = cpu_str.lower()
+    def _collect_resource_quotas(self) -> List[Metric]:
+        """Hard limit and current use of every resource quota"""
+        metrics = []
+        try:
+            for quota in self._list(self.core_client, "resource_quota"):
+                fields = {}
+                for kind, amounts in (('hard', quota.status.hard), ('used', quota.status.used)):
+                    for resource, amount in (amounts or {}).items():
+                        # Same number format for all: "10", "500m", "4Gi"
+                        fields[f"{kind}_{resource}"] = self._parse_quantity(amount)
+                if fields:
+                    metrics.append(Metric(
+                        name='kubernetes_resource_quota',
+                        tags={'quota_name': quota.metadata.name, 'namespace': quota.metadata.namespace,
+                              'cluster': 'kubernetes', 'resource_type': 'resource_quota'},
+                        fields=fields))
+        except Exception as e:
+            logging.error(f"Error collecting resource quotas: {e}")
+        return metrics
 
-        if cpu_str.endswith('m'):
-            # millicores
-            return float(cpu_str[:-1]) / 1000.0
-        elif cpu_str.endswith('n'):
-            # nanocores
-            return float(cpu_str[:-1]) / 1000000000.0
-        else:
-            # cores
-            return float(cpu_str)
+    def _collect_custom_resources(self) -> List[Metric]:
+        """Number of objects of each configured custom resource"""
+        metrics = []
+        for resource in self.custom_resources:
+            try:
+                group, version, plural = resource.split('/')
+                if self.namespace:
+                    found = self.custom_objects_client.list_namespaced_custom_object(
+                        group, version, self.namespace, plural)
+                else:
+                    found = self.custom_objects_client.list_cluster_custom_object(group, version, plural)
+                metrics.append(Metric(
+                    name='kubernetes_custom_resource',
+                    tags={'resource': plural, 'group': group, 'cluster': 'kubernetes',
+                          'namespace': self.namespace or 'all', 'resource_type': 'custom_resource'},
+                    fields={'count': len(found['items'])}))
+            except Exception as e:
+                logging.error(f"Error collecting custom resource '{resource}' "
+                              f"(expected \"group/version/plural\"): {e}")
+        return metrics
 
-    def _parse_memory(self, memory_str: str) -> int:
-        """Parse memory value to bytes"""
-        if not memory_str or memory_str == '0':
-            return 0
+    @staticmethod
+    def _parse_quantity(quantity: str) -> float:
+        """Kubernetes quantity ("500m", "4Gi", "1e3") as a number. Suffixes are
+        case-sensitive: "m" is a thousandth, "M" a million."""
+        units = {'Ki': 2**10, 'Mi': 2**20, 'Gi': 2**30, 'Ti': 2**40, 'Pi': 2**50, 'Ei': 2**60,
+                 'n': 1e-9, 'u': 1e-6, 'm': 1e-3,
+                 'k': 10**3, 'K': 10**3, 'M': 10**6, 'G': 10**9, 'T': 10**12, 'P': 10**15, 'E': 10**18}
+        quantity = str(quantity or '0')
+        for suffix, factor in units.items():
+            if quantity.endswith(suffix):
+                return float(quantity[:-len(suffix)]) * factor
+        return float(quantity)
 
-        memory_str = memory_str.upper()
+    def _parse_cpu(self, quantity: str) -> float:
+        """CPU quantity in cores"""
+        return self._parse_quantity(quantity)
 
-        multipliers = {
-            'K': 1000, 'M': 1000**2, 'G': 1000**3, 'T': 1000**4,
-            'KI': 1024, 'MI': 1024**2, 'GI': 1024**3, 'TI': 1024**4
-        }
-
-        for suffix, multiplier in multipliers.items():
-            if memory_str.endswith(suffix):
-                return int(float(memory_str[:-len(suffix)]) * multiplier)
-
-        # Assume bytes if no suffix
-        return int(float(memory_str))
+    def _parse_memory(self, quantity: str) -> int:
+        """Memory quantity in bytes"""
+        return int(self._parse_quantity(quantity))
 
     def gather(self) -> List[Metric]:
         """Gather all Kubernetes metrics"""
@@ -497,6 +555,14 @@ class KubernetesInput(InputPlugin):
 
             if self.deployment_metrics:
                 metrics.extend(self._collect_deployment_metrics())
+
+            if self.container_metrics:
+                metrics.extend(self._collect_container_metrics())
+
+            if self.resource_quotas:
+                metrics.extend(self._collect_resource_quotas())
+
+            metrics.extend(self._collect_custom_resources())
 
             logging.debug(f"Collected {len(metrics)} Kubernetes metrics")
 

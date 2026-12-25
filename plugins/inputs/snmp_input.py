@@ -1,14 +1,13 @@
 # plugins/inputs/snmp_input.py
 try:
-    from pysnmp.hlapi import (
+    from pysnmp.hlapi.v3arch.asyncio import (
         SnmpEngine, CommunityData, UdpTransportTarget, ContextData,
-        ObjectType, ObjectIdentity, nextCmd, getCmd
+        ObjectType, ObjectIdentity, get_cmd
     )
-    from pysnmp.error import PySnmpError
+    from pysnmp.proto.rfc1905 import EndOfMibView, NoSuchInstance, NoSuchObject
     SNMP_AVAILABLE = True
 except ImportError:
     SNMP_AVAILABLE = False
-    PySnmpError = Exception
 
 import logging
 from typing import Optional, List
@@ -22,7 +21,7 @@ class SNMPInputPlugin(InputPlugin):
                  fielddrop: Optional[List[str]] = None,
                  fieldpass: Optional[List[str]] = None):
         if not SNMP_AVAILABLE:
-            raise ImportError("pysnmp library not available. Install with: pip install pysnmp")
+            raise ImportError("pysnmp library not available. Install with: pip install 'pysnmp>=7.1'")
 
         self.host = host
         self.community = community
@@ -35,74 +34,36 @@ class SNMPInputPlugin(InputPlugin):
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
 
-    def gather(self) -> list[Metric]:
+    async def gather(self) -> List[Metric]:
+        """Read all OIDs with one SNMP v2c GET"""
+        engine = SnmpEngine()
+        try:
+            target = await UdpTransportTarget.create(
+                (self.host, self.port), timeout=self.timeout, retries=self.retries)
+            error, status, index, var_binds = await get_cmd(
+                engine, CommunityData(self.community), target, ContextData(),
+                *(ObjectType(ObjectIdentity(oid)) for oid in self.oids))
+        except Exception as e:
+            logging.error(f"SNMP request to {self.host}:{self.port} failed: {e}")
+            return []
+        finally:
+            engine.close_dispatcher()
+
+        if error or status:
+            where = f" at {self.oids[int(index) - 1]}" if status and index else ""
+            logging.error(f"SNMP error from {self.host}:{self.port}: {error or status.prettyPrint()}{where}")
+            return []
+
         metrics = []
-
-        for oid in self.oids:
+        for name, value in var_binds:
+            oid = str(name.get_oid()) if hasattr(name, "get_oid") else str(name)
+            if isinstance(value, (NoSuchObject, NoSuchInstance, EndOfMibView)):
+                logging.warning(f"SNMP: {self.host} has no value for {oid}")
+                continue
+            text = value.prettyPrint()
             try:
-                # Create SNMP engine and transport target with proper error handling
-                engine = SnmpEngine()
-                community_data = CommunityData(self.community)
-                transport_target = UdpTransportTarget(
-                    (self.host, self.port),
-                    timeout=self.timeout,
-                    retries=self.retries
-                )
-                context_data = ContextData()
-                object_type = ObjectType(ObjectIdentity(oid))
-
-                # Perform SNMP GET operation
-                error_indication, error_status, error_index, var_binds = next(
-                    getCmd(engine, community_data, transport_target, context_data, object_type)
-                )
-
-                if error_indication:
-                    logging.error(f"SNMP error indication for {oid}: {error_indication}")
-                    continue
-
-                if error_status:
-                    logging.error(f"SNMP error status for {oid}: {error_status.prettyPrint()} at {error_index and var_binds[int(error_index) - 1][0] or '?'}")
-                    continue
-
-                # Process successful response
-                for var_bind in var_binds:
-                    oid_str = str(var_bind[0])
-                    value = var_bind[1]
-
-                    # Convert SNMP value to appropriate Python type
-                    try:
-                        if hasattr(value, 'prettyPrint'):
-                            value_str = value.prettyPrint()
-                        else:
-                            value_str = str(value)
-
-                        # Try to convert to numeric if possible
-                        try:
-                            if '.' in value_str:
-                                numeric_value = float(value_str)
-                            else:
-                                numeric_value = int(value_str)
-                            fields = {"value": numeric_value, "value_str": value_str}
-                        except ValueError:
-                            fields = {"value": value_str}
-
-                        metric = Metric(
-                            name="snmp",
-                            tags={
-                                "host": self.host,
-                                "oid": oid_str,
-                                "community": self.community
-                            },
-                            fields=fields
-                        )
-                        metrics.append(metric)
-
-                    except Exception as e:
-                        logging.error(f"Error processing SNMP value for {oid_str}: {e}")
-
-            except PySnmpError as e:
-                logging.error(f"PySnmp error for OID {oid}: {e}")
-            except Exception as e:
-                logging.error(f"Unexpected error querying SNMP OID {oid}: {e}")
-
+                fields = {"value": float(text) if "." in text else int(text), "value_str": text}
+            except ValueError:
+                fields = {"value": text}
+            metrics.append(Metric(name="snmp", tags={"host": self.host, "oid": oid}, fields=fields))
         return metrics

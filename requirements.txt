@@ -30,7 +30,7 @@ prometheus-client>=0.15.0
 docker>=6.0.0
 
 # Network protocols
-pysnmp>=4.4.12
+pysnmp>=7.1
 aiocoap>=0.4.5
 
 # Configuration hot reload

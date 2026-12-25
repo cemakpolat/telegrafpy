@@ -11,7 +11,8 @@ class AMQPInputPlugin(InputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 max_messages: int = 1000):
         self.queue = queue
         self.host = host
         self.port = port
@@ -22,6 +23,7 @@ class AMQPInputPlugin(InputPlugin):
         self.namedrop = namedrop
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
+        self.max_messages = max_messages  # read at most this many per interval
 
         # Setup connection parameters
         if username and password:
@@ -49,58 +51,32 @@ class AMQPInputPlugin(InputPlugin):
             self.connection = None
             self.channel = None
 
-    def gather(self) -> list[Metric]:
-        if not self.connection or not self.channel:
-            logging.warning("AMQP connection not available")
-            return []
+    def gather(self) -> List[Metric]:
+        """Read the messages waiting in the queue, reconnecting first if needed"""
+        if not self.connection or self.connection.is_closed or not self.channel or self.channel.is_closed:
+            self._initialize_connection()
+            if not self.channel:
+                return []
 
         metrics = []
         try:
-            # Check if connection is still open
-            if self.connection.is_closed:
-                self._initialize_connection()
-                if not self.channel:
-                    return []
-
-            # Get message with timeout
-            method_frame, header_frame, body = self.channel.basic_get(
-                queue=self.queue, auto_ack=False
-            )
-
-            if method_frame:
+            while len(metrics) < self.max_messages:
+                method, _, body = self.channel.basic_get(queue=self.queue, auto_ack=False)
+                if not method:
+                    break  # queue is empty
+                text = body.decode("utf-8", errors="replace")
                 try:
-                    # Try to parse as JSON first
-                    try:
-                        decoded_body = body.decode("utf-8")
-                        data = json.loads(decoded_body)
-                        fields = data if isinstance(data, dict) else {"value": data}
-                    except (json.JSONDecodeError, UnicodeDecodeError):
-                        fields = {"message": body.decode("utf-8", errors='replace')}
-
-                    metric = Metric(
-                        name="amqp",
-                        tags={
-                            "queue": self.queue,
-                            "exchange": method_frame.exchange,
-                            "routing_key": method_frame.routing_key,
-                            "delivery_tag": str(method_frame.delivery_tag)
-                        },
-                        fields=fields
-                    )
-                    metrics.append(metric)
-
-                    # Acknowledge the message
-                    self.channel.basic_ack(method_frame.delivery_tag)
-
-                except Exception as e:
-                    logging.error(f"Error processing AMQP message: {e}")
-                    # Negative acknowledge on error
-                    self.channel.basic_nack(method_frame.delivery_tag, requeue=True)
-
-        except pika.exceptions.AMQPConnectionError:
-            logging.error("AMQP connection lost, attempting to reconnect")
-            self._initialize_connection()
+                    data = json.loads(text)
+                    fields = data if isinstance(data, dict) else {"value": data}
+                except json.JSONDecodeError:
+                    fields = {"message": text}
+                metrics.append(Metric(
+                    name="amqp",
+                    tags={"queue": self.queue, "exchange": method.exchange, "routing_key": method.routing_key},
+                    fields=fields
+                ))
+                self.channel.basic_ack(method.delivery_tag)
         except Exception as e:
-            logging.error(f"Error gathering AMQP metrics: {e}")
-
+            logging.error(f"Error reading AMQP queue {self.queue}, reconnecting at the next interval: {e}")
+            self.connection = self.channel = None
         return metrics

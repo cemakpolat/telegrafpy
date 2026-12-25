@@ -206,10 +206,8 @@ class AWSSecretsManagerBackend(SecretBackend):
             response = client.get_secret_value(SecretId=secret_name)
 
             if 'SecretString' in response:
-                secret_data = json.loads(response['SecretString'])
-
                 if field_name:
-                    value = secret_data.get(field_name)
+                    value = json.loads(response['SecretString']).get(field_name)
                 else:
                     value = response['SecretString']
 

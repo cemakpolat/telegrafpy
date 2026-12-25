@@ -158,12 +158,13 @@ python agent.py --config config/ml.toml
 **What happens**:
 - Collects CPU/RAM metrics every 10 seconds
 - Trains Isolation Forest model on first 100 data points
-- Outputs anomalies with confidence scores
+- Adds an anomaly score to each metric and tags its severity
+- Saves the trained models, so a restart does not start over
 - Updates model every hour
 
 **Expected Output**:
 ```json
-{"name": "cpu_anomaly", "fields": {"anomaly_score": -0.45, "is_anomaly": true, "confidence": 0.89}, "timestamp": 1703123400}
+{"name": "cpu", "fields": {"usage_percent": 97.0, "anomaly_detected": 1, "anomaly_score": -0.12, "anomaly_threshold": -0.3}, "tags": {"anomaly_severity": "warning", "anomaly_type": "statistical"}, "timestamp": 1703123400}
 ```
 
 ### Example 3: Real-time Stream Analytics
@@ -194,21 +195,25 @@ python agent.py --config config/streaming.toml
 # 1. Install web dependencies
 pip install fastapi uvicorn
 
-# 2. Start with web API
+# 2. Set the API key and start with web API
+export TELEGRAFPY_API_KEY=choose-a-secret
 python agent.py --config config/web_api.toml
 
 # 3. Test API (in another terminal)
 curl http://localhost:8080/health
-curl http://localhost:8080/api/metrics/status
-curl http://localhost:8080/api/plugins/status
+curl -H "X-API-Key: $TELEGRAFPY_API_KEY" http://localhost:8080/status
+curl -H "X-API-Key: $TELEGRAFPY_API_KEY" http://localhost:8080/plugins
 ```
 
 **Available Endpoints**:
-- `GET /health` - Basic health check
-- `GET /health/detailed` - Detailed system status
-- `GET /api/metrics/status` - Metrics processing status
-- `GET /api/plugins/status` - All plugin status
-- `POST /api/config/reload` - Reload configuration
+- `GET /health`, `GET /health/detailed` - Health checks (no key needed)
+- `GET /status` - Agent status
+- `GET /plugins` - Configured plugins and their state
+- `GET /metrics` - The agent's own counters, in Prometheus text format
+- `GET /api/extensions/status` - Extension status
+- `GET /api/config/summary` - Configuration sections and plugin names
+
+The API is read-only. To change the configuration, edit the file: the agent reloads it when it is saved.
 
 ### Example 5: AWS Cloud Monitoring
 
@@ -250,12 +255,12 @@ graph TD
     F --> E
 
     E --> G[Calculate Anomaly Score]
-    G --> H{Score < Threshold?}
-    H -->|Yes| I[Normal Metric]
-    H -->|No| J[Anomaly Detected]
+    G --> H{Score < 0?}
+    H -->|No| I[Normal Metric]
+    H -->|Yes| J[Anomaly Detected]
 
     J --> K[Enhanced Metric<br/>+ Anomaly Info]
-    I --> L[Original Metric]
+    I --> L[Metric + Score]
 
     K --> M[Output Pipeline]
     L --> M
@@ -284,6 +289,16 @@ sensitivity = 0.8           # High sensitivity
 training_enabled = true     # Enable online learning
 update_interval = 3600      # Update model hourly
 ```
+
+Settings for all ML processors go in `[extensions.ml]`; a processor's own table wins:
+
+| Setting | Meaning | Per processor |
+|---------|---------|---------------|
+| `models_path` | Folder for trained models, one file per processor | `model_path` (a file) |
+| `auto_training` | Learn from incoming metrics | `training_enabled` |
+| `training_window` | Most recent samples kept per series | `training_window` |
+
+Model files are Python pickles, and loading one can run code. Keep them in a folder that other users cannot write to.
 
 **Use Cases**:
 - Server performance anomaly detection
@@ -332,6 +347,14 @@ aggregation_functions = ["mean", "count", "max"]
 group_by_tags = ["host", "service"]
 ```
 
+Settings for all streaming processors go in `[extensions.streaming]`; a processor's own table wins:
+
+| Setting | Meaning | Per processor |
+|---------|---------|---------------|
+| `default_window_size` | Window length in seconds | `window_size` |
+| `default_processing_interval` | Seconds between checks for finished windows | `processing_interval` |
+| `max_active_windows` | Most windows kept open; beyond it the oldest is sent early | `max_active_windows` |
+
 **Use Cases**:
 - Real-time dashboard feeds
 - Alerting based on windowed metrics
@@ -352,15 +375,18 @@ web_enabled = true
 
 [extensions.web]
 port = 8080
-api_key = "your-secure-key"     # Optional authentication
+host = "127.0.0.1"              # "0.0.0.0" to serve other machines
+api_key = "${secret:env:TELEGRAFPY_API_KEY}"  # read from the environment
 enable_cors = true              # For web dashboard
+request_timeout = 30.0          # answer 504 after this many seconds
 ```
 
+If the variable is not set, the web API does not start. Send the key as `X-API-Key: <key>` or `Authorization: Bearer <key>`.
+
 **Use Cases**:
-- Remote monitoring and management
+- Remote monitoring
 - Integration with custom dashboards
 - Automated health checking
-- Configuration management
 
 ### Cloud Extension
 
@@ -407,6 +433,8 @@ region = "us-east-1"
 auto_discover_resources = true
 resource_types = ["ec2", "rds", "lambda"]
 ```
+
+`[extensions.cloud.aws]` holds the region and credentials for the CloudWatch input. `[extensions.cloud]` takes `default_collection_interval`, `default_period`, `default_delay`, `auto_discover_resources` and `resource_discovery_ttl` (all in seconds, except `auto_discover_resources`). Settings in `[extensions.cloud.inputs.cloudwatch]` win over both.
 
 ## Docker Deployment
 

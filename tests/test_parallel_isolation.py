@@ -200,7 +200,7 @@ def test_agent_keeps_flowing_with_hung_and_failing_plugins(tmp_path, monkeypatch
         agent.initialize_components = initialize
         task = asyncio.create_task(agent.start())
         await asyncio.sleep(1.5)
-        delivered = len(fast.batches)
+        delivered = sum(map(len, fast.batches))  # metrics: batches may be merged
         release.set()
         await agent.stop()
         await task
