@@ -592,8 +592,14 @@ With the agentic extension, which the Kubernetes setup uses, `/health` is `degra
 
 ### Grafana Dashboard
 `docker-compose --profile monitoring up -d` starts Grafana on http://localhost:3000
-(user `admin`) with the InfluxDB data source already set up. It ships no dashboards;
-build your own on the `metrics` bucket.
+(user `admin`) with the InfluxDB data source and a system dashboard: CPU, memory, disk and
+network for each host. It is the start page, and its file is
+`grafana/provisioning/dashboards/system.json`. Put your own dashboards next to it, or save
+them in Grafana.
+
+An agent in a container reports the CPU and memory of the Docker host, but the network and
+disks of its container. Docker gives a new container a new host name; set `hostname:` in
+`docker-compose.yml` to keep one name.
 
 ## ⚡ Performance Tuning
 

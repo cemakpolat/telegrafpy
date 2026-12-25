@@ -1,0 +1,448 @@
+{
+ "uid": "telegrafpy-system",
+ "title": "TelegrafPy: system",
+ "timezone": "browser",
+ "schemaVersion": 38,
+ "refresh": "30s",
+ "time": {
+  "from": "now-1h",
+  "to": "now"
+ },
+ "graphTooltip": 1,
+ "templating": {
+  "list": [
+   {
+    "name": "host",
+    "label": "Host",
+    "type": "query",
+    "datasource": {
+     "type": "influxdb",
+     "uid": "telegrafpy-influxdb"
+    },
+    "query": {
+     "query": "from(bucket: \"metrics\")\n|> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n|> filter(fn: (r) => r._measurement == \"cpu\" or r._measurement == \"ram\")\n|> keep(columns: [\"host\"])\n|> group()\n|> distinct(column: \"host\")"
+    },
+    "refresh": 2,
+    "sort": 1,
+    "multi": true,
+    "includeAll": true,
+    "allValue": ".*",
+    "current": {
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    }
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "CPU now",
+   "description": "All cores together. Highest value of the chosen hosts in the last 2 minutes. \"No data\" means that no agent is reporting.",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "decimals": 0,
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 80
+       },
+       {
+        "color": "red",
+        "value": 95
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "graphMode": "none",
+    "colorMode": "value",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "telegrafpy-influxdb"
+     },
+     "query": "from(bucket: \"metrics\")\n|> range(start: -2m)\n|> filter(fn: (r) => r._measurement == \"cpu\" and r._field == \"usage_percent\" and r.cpu == \"cpu-total\" and r.host =~ /^${host:regex}$/)\n|> last()\n|> group()\n|> max()\n|> keep(columns: [\"_value\"])"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Memory now",
+   "description": "Used memory. Highest value of the chosen hosts in the last 2 minutes. \"No data\" means that no agent is reporting.",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "decimals": 0,
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 80
+       },
+       {
+        "color": "red",
+        "value": 95
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "graphMode": "none",
+    "colorMode": "value",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "telegrafpy-influxdb"
+     },
+     "query": "from(bucket: \"metrics\")\n|> range(start: -2m)\n|> filter(fn: (r) => r._measurement == \"ram\" and r._field == \"percent\" and r.host =~ /^${host:regex}$/)\n|> last()\n|> group()\n|> max()\n|> keep(columns: [\"_value\"])"
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Fullest disk now",
+   "description": "Used space. Highest value of the chosen hosts in the last 2 minutes. \"No data\" means that no agent is reporting.",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "decimals": 0,
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 80
+       },
+       {
+        "color": "red",
+        "value": 90
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "graphMode": "none",
+    "colorMode": "value",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "telegrafpy-influxdb"
+     },
+     "query": "from(bucket: \"metrics\")\n|> range(start: -2m)\n|> filter(fn: (r) => r._measurement == \"disk\" and r._field == \"used_percent\" and r.host =~ /^${host:regex}$/)\n|> last()\n|> group()\n|> max()\n|> keep(columns: [\"_value\"])"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "timeseries",
+   "title": "CPU",
+   "description": "All cores together.",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 12,
+    "h": 9
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "min": 0,
+     "displayName": "${__field.labels.host}",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "spanNulls": false
+     },
+     "max": 100
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "telegrafpy-influxdb"
+     },
+     "query": "from(bucket: \"metrics\")\n|> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n|> filter(fn: (r) => r._measurement == \"cpu\" and r._field == \"usage_percent\" and r.cpu == \"cpu-total\" and r.host =~ /^${host:regex}$/)\n|> group(columns: [\"host\"])\n|> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n|> keep(columns: [\"_time\", \"_value\", \"host\"])"
+    }
+   ],
+   "interval": "10s"
+  },
+  {
+   "id": 5,
+   "type": "timeseries",
+   "title": "Memory",
+   "description": "Used memory.",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 4,
+    "w": 12,
+    "h": 9
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "min": 0,
+     "displayName": "${__field.labels.host}",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "spanNulls": false
+     },
+     "max": 100
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "telegrafpy-influxdb"
+     },
+     "query": "from(bucket: \"metrics\")\n|> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n|> filter(fn: (r) => r._measurement == \"ram\" and r._field == \"percent\" and r.host =~ /^${host:regex}$/)\n|> group(columns: [\"host\"])\n|> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n|> keep(columns: [\"_time\", \"_value\", \"host\"])"
+    }
+   ],
+   "interval": "10s"
+  },
+  {
+   "id": 6,
+   "type": "timeseries",
+   "title": "Disk",
+   "description": "Used space per mount point.",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 13,
+    "w": 12,
+    "h": 9
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "min": 0,
+     "displayName": "${__field.labels.host} ${__field.labels.path}",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "spanNulls": false
+     },
+     "max": 100
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "telegrafpy-influxdb"
+     },
+     "query": "from(bucket: \"metrics\")\n|> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n|> filter(fn: (r) => r._measurement == \"disk\" and r._field == \"used_percent\" and r.host =~ /^${host:regex}$/)\n|> group(columns: [\"host\", \"path\"])\n|> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n|> keep(columns: [\"_time\", \"_value\", \"host\", \"path\"])"
+    }
+   ],
+   "interval": "30s"
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "Network",
+   "description": "All interfaces together, without loopback.",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "telegrafpy-influxdb"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 13,
+    "w": 12,
+    "h": 9
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "Bps",
+     "min": 0,
+     "displayName": "${__field.labels.host} ${__field.labels.direction}",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "spanNulls": false
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "telegrafpy-influxdb"
+     },
+     "query": "from(bucket: \"metrics\")\n|> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n|> filter(fn: (r) => r._measurement == \"network\" and (r._field == \"bytes_recv\" or r._field == \"bytes_sent\") and (not exists r.interface or r.interface !~ /^lo[0-9]*$/) and r.host =~ /^${host:regex}$/)\n|> derivative(unit: 1s, nonNegative: true)\n|> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n|> group(columns: [\"_time\", \"host\", \"_field\"])\n|> sum()\n|> group(columns: [\"host\", \"_field\"])\n|> sort(columns: [\"_time\"])\n|> map(fn: (r) => ({_time: r._time, _value: r._value, host: r.host, direction: if r._field == \"bytes_recv\" then \"received\" else \"sent\"}))\n|> group(columns: [\"host\", \"direction\"])"
+    }
+   ],
+   "interval": "10s"
+  }
+ ]
+}

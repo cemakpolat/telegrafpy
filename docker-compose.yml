@@ -99,6 +99,7 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       - GF_SECURITY_ADMIN_PASSWORD=telegrafpy123
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/etc/grafana/provisioning/dashboards/system.json
       # Used by grafana/provisioning/datasources/influxdb.yml
       - INFLUXDB_TOKEN=${INFLUXDB_TOKEN:-telegrafpy-super-secret-auth-token}
     networks:
