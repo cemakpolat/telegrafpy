@@ -2,7 +2,7 @@
 
 # config/mqtt_http_example.toml
 [inputs.kafka]
-bootstrap_servers = "localhost:9092"
+bootstrap_servers = "127.0.0.1:9092"
 topic = "metrics"
 
 [inputs.redis]
@@ -19,7 +19,7 @@ oids = ["1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.5.0"]
 url = "http://localhost:9090/api/v1/query"
 
 [outputs.kafka]
-bootstrap_servers = "localhost:9092"
+bootstrap_servers = "127.0.0.1:9092"
 topic = "processed_metrics"
 
 [outputs.redis]

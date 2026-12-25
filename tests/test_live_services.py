@@ -3,7 +3,8 @@
 docker run -d -p 5672:5672 rabbitmq:4-alpine
 TEST_AMQP=localhost:5672 pytest tests/test_live_services.py
 
-TEST_AMQP, TEST_KAFKA: host:port. TEST_POSTGRES: host:port, user postgres, password pw."""
+TEST_AMQP, TEST_KAFKA: host:port. TEST_POSTGRES: host:port of a TimescaleDB, user postgres,
+password pw. If Docker opens ports on IPv4 only, use 127.0.0.1: localhost can mean IPv6."""
 
 import os
 import time
@@ -11,7 +12,7 @@ import uuid
 
 import pytest
 
-from base import Metric
+from base import Metric, ReadError
 
 
 def address(variable):
@@ -73,12 +74,14 @@ def test_timescaledb_output_and_database_input():
     table = f"m{uuid.uuid4().hex}"
     output = TimescaleDBOutput(host, port, "postgres", "postgres", "pw", table_name=table)
     assert output.write([Metric("cpu", {"host": "a"}, {"load": 1.5, "n": i}, 1700000000 + i) for i in range(250)]) == 500
-    rows = DatabaseInput(f"postgresql://postgres:pw@{host}:{port}/postgres", queries=[
-        {"name": "check", "query": f"SELECT metric_name, tags->>'host' AS host, count(*) AS n, sum(value) AS total "
-                                   f"FROM {table} GROUP BY 1, 2 ORDER BY 1"},
-        {"name": "broken", "query": "SELECT nope"},
-        {"name": "hyper", "query": f"SELECT count(*) AS n FROM timescaledb_information.hypertables "
-                                   f"WHERE hypertable_name = '{table}'"}]).gather()
+    with pytest.raises(ReadError, match="broken") as error:
+        DatabaseInput(f"postgresql://postgres:pw@{host}:{port}/postgres", queries=[
+            {"name": "check", "query": f"SELECT metric_name, tags->>'host' AS host, count(*) AS n, sum(value) AS total "
+                                       f"FROM {table} GROUP BY 1, 2 ORDER BY 1"},
+            {"name": "broken", "query": "SELECT nope"},
+            {"name": "hyper", "query": f"SELECT count(*) AS n FROM timescaledb_information.hypertables "
+                                       f"WHERE hypertable_name = '{table}'"}]).gather()
+    rows = error.value.metrics  # the other queries are still delivered
     assert [m.fields for m in rows] == [{"n": 250, "total": 375.0}, {"n": 250, "total": 31125.0}, {"n": 1}]
     assert rows[0].tags["host"] == "a"
     output.close()

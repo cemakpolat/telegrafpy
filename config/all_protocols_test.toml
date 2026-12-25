@@ -48,7 +48,7 @@ ping_timeout = 10
 
 # Message Queue Inputs
 [inputs.kafka]
-bootstrap_servers = "localhost:9092"
+bootstrap_servers = "127.0.0.1:9092"
 topic = "metrics"
 group_id = "telegrafpy-test"
 timeout_ms = 1000
@@ -157,7 +157,7 @@ db = 1
 
 # Message Queue Outputs
 [outputs.kafka]
-bootstrap_servers = "localhost:9092"
+bootstrap_servers = "127.0.0.1:9092"
 topic = "processed_metrics"
 
 # Monitoring Outputs
