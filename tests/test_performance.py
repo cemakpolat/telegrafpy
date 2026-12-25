@@ -242,8 +242,8 @@ class PerformanceTestSuite:
         """Test circuit breaker behavior under failures"""
         logger.info("Testing circuit breaker functionality...")
 
-        # Create output that fails frequently
-        failing_output = MockOutputPlugin("failing_output", delay=0.01, fail_rate=0.8)
+        # One output always fails: the breaker needs 5 failures in a row
+        failing_output = MockOutputPlugin("failing_output", delay=0.01, fail_rate=1.0)
         healthy_output = MockOutputPlugin("healthy_output", delay=0.01, fail_rate=0.0)
 
         output_manager = AsyncOutputManager(

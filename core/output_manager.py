@@ -328,7 +328,12 @@ class AsyncOutputManager:
             with open(self._file(slot), encoding="utf-8") as f:
                 metrics = [Metric(*json.loads(line)) for line in f]
         except (OSError, ValueError, TypeError) as e:
-            logging.error(f"Output {slot.name}: cannot read the saved metrics in {self._file(slot)}: {e}")
+            aside = self._file(slot).with_suffix(f".unreadable-{int(time.time())}")
+            logging.error(f"Output {slot.name}: cannot read the saved metrics, keeping them in {aside}: {e}")
+            try:
+                os.replace(self._file(slot), aside)  # or the next save would overwrite them
+            except OSError as e:
+                logging.error(f"Output {slot.name}: cannot rename {self._file(slot)}: {e}")
             return
         slot.saved = True
         logging.info(f"Output {slot.name}: {len(metrics)} undelivered metrics loaded, they are sent first")

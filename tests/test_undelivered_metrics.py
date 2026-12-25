@@ -446,7 +446,9 @@ def test_removed_output_and_unusable_files(tmp_path, caplog):
     assert server.got == [1] and not file.exists()  # the last attempt at shutdown delivered it
 
     file.write_text("not json\n")
-    assert managed(nothing, Server(), undelivered_path=str(tmp_path)) == 0 and file.exists()
+    assert managed(nothing, Server(), undelivered_path=str(tmp_path)) == 0
+    aside, = tmp_path.iterdir()  # kept, but not where the next save would overwrite it
+    assert aside != file and aside.read_text() == "not json\n"
     assert "cannot read the saved metrics" in caplog.text
     file.write_text("")
     managed(nothing, Server(), undelivered_path=str(file))  # a file instead of a folder
