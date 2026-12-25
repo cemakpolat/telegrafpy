@@ -257,6 +257,36 @@ def test_aws_secrets_may_be_plain_text_or_json(monkeypatch):
     assert backend.get_secret("db:password") == "x1"
 
 
+def test_kafka_input_connects_late_and_reports_failed_reads(monkeypatch):
+    kafka_input = pytest.importorskip("plugins.inputs.kafka_input")
+    message = SimpleNamespace(topic="t", partition=0, value={"v": 1})
+    polls = iter([{}, OSError("broker gone"), {"t-0": [message, SimpleNamespace(value=None)]}])
+    state = {"up": False, "created": 0}
+
+    def poll(timeout_ms):
+        result = next(polls)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    def consumer(*args, **kwargs):
+        if not state["up"]:
+            raise OSError("no broker")
+        state["created"] += 1
+        return SimpleNamespace(poll=poll)
+
+    monkeypatch.setattr(kafka_input, "KafkaConsumer", consumer)
+    source = kafka_input.KafkaInputPlugin("broker:9092", "t")
+    with pytest.raises(ReadError, match="no broker"):
+        source.gather()
+    state["up"] = True
+    assert source.gather() == []
+    with pytest.raises(ReadError, match="broker gone"):
+        source.gather()
+    assert [m.fields for m in source.gather()] == [{"v": 1}]
+    assert state["created"] == 1  # the same consumer goes on, so no message is skipped
+
+
 def test_kafka_output_connects_late_and_reports_undelivered_metrics(monkeypatch):
     kafka_output = pytest.importorskip("plugins.outputs.kafka_output")
     from base import Metric

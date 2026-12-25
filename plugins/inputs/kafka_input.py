@@ -1,10 +1,9 @@
 # plugins/inputs/kafka_input.py
 from kafka import KafkaConsumer
-from kafka.errors import KafkaError
 import json
 import logging
 from typing import Optional, List
-from base import Metric, InputPlugin
+from base import Metric, InputPlugin, ReadError
 
 class KafkaInputPlugin(InputPlugin):
     def __init__(self, bootstrap_servers: str, topic: str, group_id: str = "telegrafpy", timeout_ms: int = 1000,
@@ -25,7 +24,10 @@ class KafkaInputPlugin(InputPlugin):
         self.namedrop = namedrop
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
-        self._initialize_consumer()
+        try:
+            self._initialize_consumer()
+        except ReadError as e:
+            logging.error(f"{e}, will retry")  # gather() connects again
 
     def _initialize_consumer(self):
         try:
@@ -42,8 +44,8 @@ class KafkaInputPlugin(InputPlugin):
             )
             logging.info(f"Kafka consumer initialized for topic: {self.topic}")
         except Exception as e:
-            logging.error(f"Failed to initialize Kafka consumer: {e}")
             self.consumer = None
+            raise ReadError(f"No connection to Kafka at {self.bootstrap_servers}: {str(e) or repr(e)}") from e
 
     def _deserialize_value(self, value):
         try:
@@ -54,46 +56,25 @@ class KafkaInputPlugin(InputPlugin):
         except (json.JSONDecodeError, UnicodeDecodeError):
             return {"raw_value": value.decode("utf-8", errors='replace')}
 
-    def gather(self) -> list[Metric]:
+    def gather(self) -> List[Metric]:
+        """Read the messages that arrived since the last call, reconnecting first if needed"""
         if not self.consumer:
-            self._initialize_consumer()  # broker was unreachable earlier, e.g. at startup
-        if not self.consumer:
-            return []
-
-        metrics = []
-        try:
-            # Use poll to get messages with timeout
-            message_batch = self.consumer.poll(timeout_ms=self.timeout_ms)
-
-            for topic_partition, messages in message_batch.items():
-                for message in messages:
-                    try:
-                        # Handle different data types
-                        data = message.value
-                        if data is None:
-                            continue
-
-                        # Create metric with comprehensive metadata
-                        metric = Metric(
-                            name="kafka",
-                            tags={
-                                "topic": message.topic,
-                                "partition": str(message.partition)
-                            },
-                            fields=data if isinstance(data, dict) else {"value": data}
-                        )
-                        metrics.append(metric)
-                    except Exception as e:
-                        logging.error(f"Error processing Kafka message: {e}")
-
-        except KafkaError as e:
-            logging.error(f"Kafka error: {e}")
-            # Try to reinitialize consumer on error
             self._initialize_consumer()
-        except Exception as e:
-            logging.error(f"Error gathering Kafka metrics: {e}")
 
-        return metrics
+        try:
+            batches = self.consumer.poll(timeout_ms=self.timeout_ms)
+        except Exception as e:
+            # Keep the consumer: it reconnects by itself and continues where it stopped
+            raise ReadError(f"Error reading Kafka topic {self.topic}: {str(e) or repr(e)}") from e
+
+        return [
+            Metric(
+                name="kafka",
+                tags={"topic": message.topic, "partition": str(message.partition)},
+                fields=message.value if isinstance(message.value, dict) else {"value": message.value}
+            )
+            for messages in batches.values() for message in messages if message.value is not None
+        ]
 
     def close(self):
         """Leave the consumer group, so its partitions are reassigned at once"""

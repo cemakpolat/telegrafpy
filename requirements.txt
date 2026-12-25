@@ -11,7 +11,7 @@ requests>=2.25.0
 websockets>=10.0
 
 # Message queues
-kafka-python>=2.0.2
+kafka-python>=3.0.13  # older versions hide a lost broker from poll()
 pika>=1.2.0
 
 # Databases
