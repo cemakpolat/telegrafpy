@@ -24,3 +24,7 @@ spec:
       port: 8765
       targetPort: 8765
       protocol: TCP
+    - name: mcp
+      port: 8081
+      targetPort: 8081
+      protocol: TCP

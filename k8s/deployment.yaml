@@ -41,6 +41,9 @@ spec:
             - name: nl-websocket
               containerPort: 8765
               protocol: TCP
+            - name: mcp
+              containerPort: 8081
+              protocol: TCP
 
           env:
             - name: ANTHROPIC_API_KEY

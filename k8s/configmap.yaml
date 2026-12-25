@@ -50,6 +50,11 @@ data:
     api_host = "0.0.0.0"
     api_key_required = true
 
+    # Read-only MCP server for external agents such as Claude Code; same key
+    mcp_enabled = true
+    mcp_host = "0.0.0.0"
+    mcp_port = 8081
+
     human_gate_risk_level = "HIGH"
     gate_timeout_secs = 120
 

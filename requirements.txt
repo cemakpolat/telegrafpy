@@ -59,6 +59,7 @@ uvicorn[standard]>=0.20.0
 
 # Agentic Extension
 anthropic>=0.25.0
+mcp>=2,<3  # MCP server (mcp_enabled)
 
 # Streaming Extension (uses core dependencies)
 # Uses: threading, asyncio, collections (built-in)
