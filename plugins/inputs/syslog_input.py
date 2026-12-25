@@ -3,7 +3,7 @@ import socket
 import re
 import logging
 from typing import Optional, List
-from base import Metric, InputPlugin
+from base import Metric, InputPlugin, ReadError
 
 
 class SyslogInputPlugin(InputPlugin):
@@ -17,11 +17,15 @@ class SyslogInputPlugin(InputPlugin):
         self.buffer_size = buffer_size
         self.timeout = timeout
         self.sock = None
+        self.closed = False
         self.namespace = namespace
         self.namedrop = namedrop
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
-        self._initialize_socket()
+        try:
+            self._initialize_socket()
+        except ReadError as e:
+            logging.error(f"{e}; trying again at every interval")
 
         # RFC3164 syslog pattern for parsing
         self.syslog_pattern = re.compile(
@@ -30,18 +34,19 @@ class SyslogInputPlugin(InputPlugin):
 
     def _initialize_socket(self):
         """Initialize UDP socket for syslog reception"""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            self.sock.settimeout(self.timeout)
+            sock.settimeout(self.timeout)
 
             # Allow socket reuse
-            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 
-            self.sock.bind((self.host, self.port))
-            logging.info(f"Syslog input listening on {self.host}:{self.port}")
+            sock.bind((self.host, self.port))
         except Exception as e:
-            logging.error(f"Failed to initialize syslog socket: {e}")
-            self.sock = None
+            sock.close()
+            raise ReadError(f"Syslog input cannot listen on {self.host}:{self.port}: {e}") from e
+        self.sock = sock
+        logging.info(f"Syslog input listening on {self.host}:{self.port}")
 
     def _parse_syslog_message(self, message: str, source_ip: str):
         """Parse RFC3164 syslog message format"""
@@ -75,9 +80,10 @@ class SyslogInputPlugin(InputPlugin):
             }
 
     def gather(self) -> list[Metric]:
-        if not self.sock:
-            logging.warning("Syslog socket not initialized")
+        if self.closed:
             return []
+        if not self.sock:
+            self._initialize_socket()
 
         metrics = []
         # ponytail: one gather drains up to max_messages datagrams; a dedicated
@@ -120,15 +126,18 @@ class SyslogInputPlugin(InputPlugin):
             # Timeout is normal: nothing (more) to read
             pass
         except Exception as e:
-            logging.error(f"Error receiving syslog message: {e}")
-            # Try to reinitialize socket on error
-            self.sock.close()
-            self._initialize_socket()
+            # Start over with a new socket at the next interval
+            sock, self.sock = self.sock, None
+            if sock:
+                sock.close()
+            if not self.closed:
+                raise ReadError(f"Error receiving syslog messages: {e}", metrics) from e
 
         return metrics
 
     def close(self):
         """Release the port"""
+        self.closed = True
         sock, self.sock = self.sock, None
         if sock:
             sock.close()

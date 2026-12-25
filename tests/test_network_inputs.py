@@ -12,13 +12,17 @@ from types import SimpleNamespace
 
 import pytest
 
+from base import ReadError
 from core.secret_manager import AWSSecretsManagerBackend, FileSecretBackend, SecretConfig, SecretManager
 
 
 def free_port(kind=socket.SOCK_STREAM):
-    with socket.socket(socket.AF_INET, kind) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    while True:
+        with socket.socket(socket.AF_INET, kind) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        if port <= 65535 - 3000:  # aiocoap listens on port + 3000 as well
+            return port
 
 
 def test_snmp_reads_values_from_a_real_agent(caplog):
@@ -38,18 +42,18 @@ def test_snmp_reads_values_from_a_real_agent(caplog):
         try:
             oids = ["1.3.6.1.2.1.1.3.0", "1.3.6.1.2.1.1.1.0", "1.3.6.1.4.1.99999.1.0"]
             good = await SNMPInputPlugin("127.0.0.1", "s3cret", oids, port, timeout=2, retries=0).gather()
-            bad = await SNMPInputPlugin("127.0.0.1", "wrong", oids, port, timeout=0.3, retries=0).gather()
-            return good, bad
+            with pytest.raises(ReadError, match="No SNMP response"):
+                await SNMPInputPlugin("127.0.0.1", "wrong", oids, port, timeout=0.3, retries=0).gather()
+            return good
         finally:
             agent.close_dispatcher()
 
-    good, bad = asyncio.run(run())
+    good = asyncio.run(run())
     assert [m.tags["oid"] for m in good] == ["1.3.6.1.2.1.1.3.0", "1.3.6.1.2.1.1.1.0"]
     assert isinstance(good[0].fields["value"], int)  # uptime
     assert isinstance(good[1].fields["value"], str)  # description
     assert "no value for 1.3.6.1.4.1.99999.1.0" in caplog.text
     assert "s3cret" not in str([m.tags for m in good])  # the community is a password
-    assert bad == []
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="aiocoap has no server transport on Windows")
@@ -105,7 +109,8 @@ def test_amqp_drains_the_queue_and_recovers_from_a_broker_that_was_down(monkeypa
 
     monkeypatch.setattr(pika, "BlockingConnection", connect)
     plugin = AMQPInputPlugin("q", max_messages=3)
-    assert plugin.gather() == []
+    with pytest.raises(ReadError, match="No connection to AMQP broker"):
+        plugin.gather()
     up.append(True)
     first = plugin.gather()
     assert [m.fields for m in first] == [{"temp": 1}, {"value": 7}, {"message": "not json"}]
@@ -192,7 +197,7 @@ def k8s(monkeypatch):
 
 
 def test_kubernetes_metrics(k8s):
-    metrics, _ = k8s(custom_resources=["example.com/v1/widgets", "malformed"])
+    metrics, _ = k8s(custom_resources=["example.com/v1/widgets"])
     assert metrics["kubernetes_node"].fields["capacity_memory_bytes"] == 16 * 2**30
     assert metrics["kubernetes_pod"].fields["cpu_requests_cores"] == 0.25
     assert metrics["kubernetes_pod"].tags["label_app"] == "shop" and "label_secret" not in metrics["kubernetes_pod"].tags
@@ -202,6 +207,12 @@ def test_kubernetes_metrics(k8s):
         "hard_requests.cpu": 10, "hard_pods": 50, "used_requests.cpu": 1.5, "used_pods": 7}
     assert metrics["kubernetes_deployment"].fields["health_percentage"] == 75
     assert metrics["kubernetes_custom_resource"].fields == {"count": 2}
+
+
+def test_kubernetes_reports_what_could_not_be_read(k8s):
+    with pytest.raises(ReadError, match="'malformed'") as failure:
+        k8s(custom_resources=["malformed", "example.com/v1/widgets"])
+    assert {"kubernetes_pod", "kubernetes_custom_resource"} <= {m.name for m in failure.value.metrics}
 
 
 def test_kubernetes_settings_select_what_is_collected(k8s):

@@ -8,7 +8,7 @@ import time
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta
 
-from base import Metric
+from base import Metric, read_result
 from ..base import CloudInput, CloudMetric, MetricAggregationType
 from ..providers.aws import AWSCloudProvider
 
@@ -114,7 +114,7 @@ class CloudWatchInput(CloudInput):
 
     def collect_cloud_metrics(self) -> List[CloudMetric]:
         """Collect metrics from CloudWatch"""
-        cloud_metrics = []
+        cloud_metrics, errors = [], []
 
         # Auto-discover resources if enabled
         if self.auto_discover_resources:
@@ -130,9 +130,11 @@ class CloudWatchInput(CloudInput):
                 cloud_metrics.extend(metrics)
             except Exception as e:
                 logging.error(f"Error collecting metric {metric_config.get('metric_name', 'unknown')}: {e}")
+                cloud_metrics.extend(getattr(e, "metrics", []))
+                errors.append(str(e) or repr(e))
 
         logging.debug(f"Collected {len(cloud_metrics)} CloudWatch metrics")
-        return cloud_metrics
+        return read_result(cloud_metrics, errors)
 
     def _collect_metric(self, metric_config: Dict[str, Any], start_time: float, end_time: float) -> List[CloudMetric]:
         """Collect a specific metric"""
@@ -141,7 +143,7 @@ class CloudWatchInput(CloudInput):
         dimensions = metric_config.get('dimensions', {})
         statistics = metric_config.get('statistics', ['Average'])
 
-        cloud_metrics = []
+        cloud_metrics, errors = [], []
 
         # If dimensions are empty, discover resources to get specific dimensions
         if not dimensions and self.auto_discover_resources:
@@ -169,9 +171,9 @@ class CloudWatchInput(CloudInput):
                     cloud_metrics.extend(metrics)
 
                 except Exception as e:
-                    logging.error(f"Error collecting {namespace}/{metric_name}: {e}")
+                    errors.append(f"{namespace}/{metric_name}: {e}")
 
-        return cloud_metrics
+        return read_result(cloud_metrics, errors)
 
     def _get_dimensions_for_namespace(self, namespace: str) -> List[Dict[str, str]]:
         """Get dimensions for a namespace based on discovered resources"""

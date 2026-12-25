@@ -4,7 +4,7 @@ import threading
 import logging
 import ssl
 from typing import Optional, List
-from base import Metric, InputPlugin
+from base import Metric, InputPlugin, ReadError
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +43,7 @@ class MQTTInputPlugin(InputPlugin):
         self.metrics = []
         self.metrics_lock = threading.Lock()
         self.connected = False
+        self.error = ""  # why there is no connection, set once connecting failed
 
         # Set up MQTT client with optional client_id
         if client_id:
@@ -85,6 +86,7 @@ class MQTTInputPlugin(InputPlugin):
             self.client.connect(self.broker, self.port, self.keepalive)
             logger.info(f"MQTT client connecting to {self.broker}:{self.port}")
         except Exception as e:
+            self.error = str(e) or repr(e)
             logger.error(f"Failed to connect to MQTT broker {self.broker}:{self.port}, will keep retrying: {e}")
         # Started even when the first connect failed: paho's loop thread reconnects with backoff
         self.client.loop_start()
@@ -92,16 +94,19 @@ class MQTTInputPlugin(InputPlugin):
     def on_connect(self, client, userdata, flags, rc):
         if rc == 0:
             self.connected = True
+            self.error = ""
             # Support wildcards in topic (+ for single level, # for multi-level)
             client.subscribe(self.topic, self.qos)
             logger.info(f"Connected to MQTT broker, subscribed to {self.topic}")
         else:
             self.connected = False
+            self.error = mqtt.connack_string(rc)
             logger.error(f"Failed to connect to MQTT broker, return code {rc}")
 
     def on_disconnect(self, client, userdata, rc):
         self.connected = False
         if rc != 0:
+            self.error = self.error or "connection lost"
             logger.warning(f"Unexpected disconnection from MQTT broker, return code {rc}")
         else:
             logger.info("Disconnected from MQTT broker")
@@ -165,8 +170,10 @@ class MQTTInputPlugin(InputPlugin):
             metrics = self.metrics.copy()
             self.metrics.clear()
 
-        # Apply filters
-        return self._apply_filters(metrics)
+        metrics = self._apply_filters(metrics)
+        if self.error:
+            raise ReadError(f"No connection to MQTT broker {self.broker}:{self.port}: {self.error}", metrics)
+        return metrics if metrics or self.connected else None  # None: still connecting
 
     def close(self):
         """Clean shutdown of MQTT client"""

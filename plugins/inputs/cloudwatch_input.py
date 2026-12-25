@@ -7,7 +7,7 @@ Collects metrics from AWS CloudWatch for EC2, RDS, Lambda, and other services
 import logging
 import threading
 from typing import Optional, List, Dict, Any
-from base import Metric, InputPlugin
+from base import read_result, Metric, InputPlugin
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +113,7 @@ class CloudWatchInput(InputPlugin):
                     session = boto3.Session(region_name=self.aws_region)
 
                 # No connectivity probe here: missing credentials or an unreachable
-                # endpoint are logged by gather() instead of killing the input at startup.
+                # endpoint are reported by gather() instead of killing the input at startup.
                 self._client = session.client('cloudwatch')
                 logger.info(f"CloudWatchInput initialized for region {self.aws_region}")
 
@@ -132,25 +132,21 @@ class CloudWatchInput(InputPlugin):
         if not self._client:
             return metrics
 
-        try:
-            for namespace in self.namespaces:
-                if namespace not in self.SUPPORTED_NAMESPACES:
-                    continue
+        for namespace in self.namespaces:
+            if namespace not in self.SUPPORTED_NAMESPACES:
+                continue
 
-                paginator = self._client.get_paginator('list_metrics')
-                page_iterator = paginator.paginate(
-                    Namespace=namespace,
-                    Dimensions=[
-                        {'Name': k, 'Value': v}
-                        for k, v in self.dimensions.items()
-                    ] if self.dimensions else [],
-                )
+            paginator = self._client.get_paginator('list_metrics')
+            page_iterator = paginator.paginate(
+                Namespace=namespace,
+                Dimensions=[
+                    {'Name': k, 'Value': v}
+                    for k, v in self.dimensions.items()
+                ] if self.dimensions else [],
+            )
 
-                for page in page_iterator:
-                    metrics.extend(page.get('Metrics', []))
-
-        except Exception as e:
-            logger.error(f"Error listing CloudWatch metrics: {e}")
+            for page in page_iterator:
+                metrics.extend(page.get('Metrics', []))
 
         return metrics
 
@@ -162,49 +158,45 @@ class CloudWatchInput(InputPlugin):
         if not self._client:
             return metrics
 
-        try:
-            import datetime
+        import datetime
 
-            end_time = datetime.datetime.utcnow()
-            start_time = end_time - datetime.timedelta(seconds=self.period)
+        end_time = datetime.datetime.utcnow()
+        start_time = end_time - datetime.timedelta(seconds=self.period)
 
-            response = self._client.get_metric_statistics(
-                Namespace=namespace,
-                MetricName=metric_name,
-                Dimensions=dimensions,
-                StartTime=start_time,
-                EndTime=end_time,
-                Period=self.period,
-                Statistics=self.stat_names,
-            )
+        response = self._client.get_metric_statistics(
+            Namespace=namespace,
+            MetricName=metric_name,
+            Dimensions=dimensions,
+            StartTime=start_time,
+            EndTime=end_time,
+            Period=self.period,
+            Statistics=self.stat_names,
+        )
 
-            datapoints = response.get('Datapoints', [])
-            if datapoints:
-                # Use the latest datapoint
-                latest = sorted(datapoints, key=lambda x: x['Timestamp'])[-1]
+        datapoints = response.get('Datapoints', [])
+        if datapoints:
+            # Use the latest datapoint
+            latest = sorted(datapoints, key=lambda x: x['Timestamp'])[-1]
 
-                # Build tags from dimensions
-                tags = {"namespace": namespace, "metric_name": metric_name}
-                for dim in dimensions:
-                    tags[dim.get('Name', '').lower()] = dim.get('Value', '')
+            # Build tags from dimensions
+            tags = {"namespace": namespace, "metric_name": metric_name}
+            for dim in dimensions:
+                tags[dim.get('Name', '').lower()] = dim.get('Value', '')
 
-                # Extract statistics as fields
-                fields = {}
-                for stat in self.stat_names:
-                    if stat in latest:
-                        field_name = stat.lower().replace(' ', '_')
-                        fields[field_name] = latest[stat]
+            # Extract statistics as fields
+            fields = {}
+            for stat in self.stat_names:
+                if stat in latest:
+                    field_name = stat.lower().replace(' ', '_')
+                    fields[field_name] = latest[stat]
 
-                if fields:
-                    metric = Metric(
-                        name="cloudwatch_metrics",
-                        tags=tags,
-                        fields=fields,
-                    )
-                    metrics.append(metric)
-
-        except Exception as e:
-            logger.error(f"Error getting metrics for {namespace}/{metric_name}: {e}")
+            if fields:
+                metric = Metric(
+                    name="cloudwatch_metrics",
+                    tags=tags,
+                    fields=fields,
+                )
+                metrics.append(metric)
 
         return metrics
 
@@ -221,30 +213,23 @@ class CloudWatchInput(InputPlugin):
             if self._cached_metrics and (current_time - self._last_metrics_time) < self.cache_ttl:
                 return self._cached_metrics
 
-            metrics = []
+            metrics, errors = [], []
 
-            try:
-                # List available metrics
-                available_metrics = self._list_metrics()
+            # Get statistics for each metric
+            for metric_info in self._list_metrics()[:100]:  # Limit to prevent API throttling
+                namespace = metric_info.get('Namespace')
+                metric_name = metric_info.get('MetricName')
+                dimensions = metric_info.get('Dimensions', [])
 
-                # Get statistics for each metric
-                for metric_info in available_metrics[:100]:  # Limit to prevent API throttling
-                    namespace = metric_info.get('Namespace')
-                    metric_name = metric_info.get('MetricName')
-                    dimensions = metric_info.get('Dimensions', [])
+                if namespace and metric_name:
+                    try:
+                        metrics.extend(self._get_metric_statistics(namespace, metric_name, dimensions))
+                    except Exception as e:
+                        logger.error(f"Error getting metrics for {namespace}/{metric_name}: {e}")
+                        errors.append(f"{namespace}/{metric_name}: {e}")
 
-                    if namespace and metric_name:
-                        metric_stats = self._get_metric_statistics(namespace, metric_name, dimensions)
-                        metrics.extend(metric_stats)
+            # Update cache
+            self._cached_metrics = metrics
+            self._last_metrics_time = current_time
 
-                # Update cache
-                self._cached_metrics = metrics
-                self._last_metrics_time = current_time
-
-            except Exception as e:
-                logger.error(f"Error gathering CloudWatch metrics: {e}")
-                # Return cached metrics on error if available
-                if self._cached_metrics:
-                    return self._cached_metrics
-
-            return metrics
+            return read_result(metrics, errors)

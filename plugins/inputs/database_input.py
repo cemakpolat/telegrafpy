@@ -7,7 +7,7 @@ Executes custom SQL queries against PostgreSQL and MySQL databases
 import logging
 import threading
 from typing import Optional, List, Dict, Any
-from base import Metric, InputPlugin
+from base import Metric, InputPlugin, ReadError, read_result
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +70,10 @@ class DatabaseInput(InputPlugin):
             raise ValueError(f"Unsupported db_type: {self.db_type}. Use 'postgresql' or 'mysql'")
 
         # Initialize connection pool
-        self._initialize_pool()
+        try:
+            self._initialize_pool()
+        except ReadError as e:
+            logger.error(f"{e}; trying again at every interval")
 
         if self.queries:
             logger.info(f"DatabaseInput initialized with {len(self.queries)} queries")
@@ -96,9 +99,6 @@ class DatabaseInput(InputPlugin):
                 except ImportError:
                     logger.error("psycopg2 not installed. Install with: pip install psycopg2-binary")
                     raise
-                except Exception as e:
-                    logger.error(f"Failed to create PostgreSQL connection pool: {e}")
-                    raise
 
             else:  # MySQL
                 try:
@@ -119,13 +119,10 @@ class DatabaseInput(InputPlugin):
                 except ImportError:
                     logger.error("mysql-connector-python not installed. Install with: pip install mysql-connector-python")
                     raise
-                except Exception as e:
-                    logger.error(f"Failed to create MySQL connection pool: {e}")
-                    raise
 
         except Exception as e:
-            logger.error(f"Failed to initialize database connection pool: {e}")
             self._pool = None
+            raise ReadError(f"No connection to the database: {e}") from e
 
     def _parse_mysql_connection_string(self, conn_str: str) -> Dict[str, Any]:
         """Parse MySQL connection string."""
@@ -160,10 +157,6 @@ class DatabaseInput(InputPlugin):
         """Execute a single query and extract metrics."""
         metrics = []
 
-        if not self._pool:
-            logger.warning("Database connection pool not available")
-            return metrics
-
         conn = None
         try:
             # psycopg2 pools hand out connections with getconn()/putconn(),
@@ -176,10 +169,7 @@ class DatabaseInput(InputPlugin):
 
             # Set timeout
             if self.db_type == "postgresql":
-                try:
-                    cursor.execute(f"SET statement_timeout = {self.query_timeout * 1000}")
-                except Exception:
-                    pass  # Some postgres versions don't support this
+                cursor.execute(f"SET statement_timeout = {self.query_timeout * 1000}")
 
             # Execute query
             query = query_config.get('query', '')
@@ -218,15 +208,16 @@ class DatabaseInput(InputPlugin):
 
             cursor.close()
 
-        except Exception as e:
-            logger.error(f"Error executing query {query_config.get('name', 'unknown')}: {e}")
-
         finally:
             if conn:
                 try:
                     # End the transaction: a failed query would otherwise leave the
                     # pooled connection unusable ("current transaction is aborted")
                     conn.rollback()
+                except Exception as e:
+                    logger.debug(f"Connection is gone: {e}")
+                try:
+                    # Also when it is gone, or it would occupy its place in the pool forever
                     if self.db_type == "postgresql":
                         self._pool.putconn(conn)
                     else:
@@ -242,17 +233,21 @@ class DatabaseInput(InputPlugin):
             if not self._pool:
                 # Database was unreachable earlier (e.g. at startup): try again
                 self._initialize_pool()
-            if not self._pool:
-                return []
 
-            metrics = []
-
+            metrics, errors = [], []
             for query_config in self.queries:
                 try:
-                    query_metrics = self._execute_query(query_config)
-                    metrics.extend(query_metrics)
+                    metrics.extend(self._execute_query(query_config))
                 except Exception as e:
-                    logger.error(f"Error processing query {query_config.get('name', 'unknown')}: {e}")
-                    continue
+                    error = f"query {query_config.get('name', 'unknown')}: {str(e).strip()}"
+                    logger.error(f"Database {error}")
+                    errors.append(error)
 
-            return metrics
+            return read_result(metrics, errors)
+
+    def close(self):
+        """Close the connections"""
+        with self._lock:
+            pool, self._pool = self._pool, None
+            if pool and self.db_type == "postgresql":
+                pool.closeall()

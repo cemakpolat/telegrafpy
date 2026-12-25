@@ -26,54 +26,41 @@ class Http_apiInputPlugin(InputPlugin):
         self.fieldpass = fieldpass
 
     def gather(self) -> list[Metric]:
-        try:
-            # requests.get / requests.post / ... chosen by the configured method
-            response = getattr(requests, self.method)(
-                self.url,
-                timeout=self.timeout,
-                headers=self.headers,
-                auth=self.auth
-            )
-            response.raise_for_status()
+        # requests.get / requests.post / ... chosen by the configured method
+        response = getattr(requests, self.method)(
+            self.url,
+            timeout=self.timeout,
+            headers=self.headers,
+            auth=self.auth
+        )
+        response.raise_for_status()
 
-            # Handle different content types
-            content_type = response.headers.get('content-type', '').lower()
+        # Handle different content types
+        content_type = response.headers.get('content-type', '').lower()
 
-            if 'text/plain' in content_type:
-                data = {"value": response.text.strip()}
-            else:
-                # Try JSON first (even when declared as JSON it may be malformed), fall back to text
-                try:
-                    data = response.json()
-                except ValueError:
-                    data = {"value": response.text}
+        if 'text/plain' in content_type:
+            data = {"value": response.text.strip()}
+        else:
+            # Try JSON first (even when declared as JSON it may be malformed), fall back to text
+            try:
+                data = response.json()
+            except ValueError:
+                data = {"value": response.text}
 
-            # Create metrics - handle both single metrics and arrays
-            metrics = []
-            if isinstance(data, list):
-                for i, item in enumerate(data):
-                    metrics.append(Metric(
-                        name="http_api",
-                        tags={"url": self.url, "index": str(i)},
-                        fields=item if isinstance(item, dict) else {"value": item}
-                    ))
-            else:
+        # Create metrics - handle both single metrics and arrays
+        metrics = []
+        if isinstance(data, list):
+            for i, item in enumerate(data):
                 metrics.append(Metric(
                     name="http_api",
-                    tags={"url": self.url, "status_code": str(response.status_code)},
-                    fields=data if isinstance(data, dict) else {"value": data}
+                    tags={"url": self.url, "index": str(i)},
+                    fields=item if isinstance(item, dict) else {"value": item}
                 ))
+        else:
+            metrics.append(Metric(
+                name="http_api",
+                tags={"url": self.url, "status_code": str(response.status_code)},
+                fields=data if isinstance(data, dict) else {"value": data}
+            ))
 
-            return metrics
-        except requests.exceptions.Timeout:
-            logging.error(f"Timeout fetching data from HTTP API: {self.url}")
-            return []
-        except requests.exceptions.ConnectionError:
-            logging.error(f"Connection error fetching data from HTTP API: {self.url}")
-            return []
-        except requests.exceptions.HTTPError as e:
-            logging.error(f"HTTP error fetching data from API: {e}")
-            return []
-        except Exception as e:
-            logging.error(f"Error fetching data from HTTP API: {e}")
-            return []
+        return metrics

@@ -11,7 +11,7 @@ except ImportError:
 
 import logging
 from typing import Optional, List
-from base import Metric, InputPlugin
+from base import Metric, InputPlugin, ReadError
 
 class SNMPInputPlugin(InputPlugin):
     def __init__(self, host: str, community: str, oids: list, port: int = 161,
@@ -44,15 +44,13 @@ class SNMPInputPlugin(InputPlugin):
                 engine, CommunityData(self.community), target, ContextData(),
                 *(ObjectType(ObjectIdentity(oid)) for oid in self.oids))
         except Exception as e:
-            logging.error(f"SNMP request to {self.host}:{self.port} failed: {e}")
-            return []
+            raise ReadError(f"SNMP request to {self.host}:{self.port} failed: {e}") from e
         finally:
             engine.close_dispatcher()
 
         if error or status:
             where = f" at {self.oids[int(index) - 1]}" if status and index else ""
-            logging.error(f"SNMP error from {self.host}:{self.port}: {error or status.prettyPrint()}{where}")
-            return []
+            raise ReadError(f"SNMP error from {self.host}:{self.port}: {error or status.prettyPrint()}{where}")
 
         metrics = []
         for name, value in var_binds:

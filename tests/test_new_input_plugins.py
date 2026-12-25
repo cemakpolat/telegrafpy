@@ -12,7 +12,7 @@ from typing import List
 # Add project root to path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from base import Metric
+from base import Metric, ReadError
 from plugins.inputs.gpu_input import GPUInput
 from plugins.inputs.logs_input import LogsInput
 from plugins.inputs.process_input import ProcessInput
@@ -107,9 +107,12 @@ class TestLogsInput(unittest.TestCase):
         )
 
     def test_gather_returns_list(self):
-        """Test that gather returns a list."""
-        metrics = self.logs_input.gather()
-        self.assertIsInstance(metrics, list)
+        """Test that gather returns a list, and raises without a log file."""
+        self.logs_input.syslog_path = os.devnull
+        self.assertEqual(self.logs_input.gather(), [])
+        self.logs_input.syslog_path = "/nonexistent/syslog"
+        with self.assertRaises(FileNotFoundError):
+            self.logs_input.gather()
 
 
 class TestProcessInput(unittest.TestCase):
@@ -246,15 +249,15 @@ class TestDatabaseInput(unittest.TestCase):
         self.assertEqual(config['port'], 3306)
         self.assertEqual(config['database'], 'mydb')
 
-    def test_gather_returns_list(self):
-        """Test that gather returns a list when no pool."""
+    def test_gather_raises_without_connection(self):
+        """Test that gather raises when there is no pool."""
         db_input = DatabaseInput(
             connection_string="localhost",
             db_type="mysql"
         )
         db_input._pool = None
-        metrics = db_input.gather()
-        self.assertEqual(len(metrics), 0)
+        with self.assertRaises(ReadError):
+            db_input.gather()
 
 
 class TestAPMInput(unittest.TestCase):

@@ -10,7 +10,7 @@ import re
 import threading
 import time
 from typing import Optional, List, Dict, Any
-from base import Metric, InputPlugin
+from base import Metric, InputPlugin, ReadError
 
 logger = logging.getLogger(__name__)
 
@@ -108,38 +108,80 @@ class LogsInput(InputPlugin):
         """Gather metrics from systemd journal."""
         metrics = []
 
-        try:
-            import subprocess
+        import subprocess
 
-            # Build journalctl command
-            # --show-cursor appends a "-- cursor: <cursor>" line we resume from next time
-            cmd = ["journalctl", "--output=short-precise", "--no-pager", "--show-cursor"]
+        # Build journalctl command
+        # --show-cursor appends a "-- cursor: <cursor>" line we resume from next time
+        cmd = ["journalctl", "--output=short-precise", "--no-pager", "--show-cursor"]
 
-            if self.journald_unit:
-                cmd.extend(["-u", self.journald_unit])
+        if self.journald_unit:
+            cmd.extend(["-u", self.journald_unit])
 
-            # Start from cursor if available
-            if self._cursor:
-                cmd.extend(["--after-cursor", self._cursor])
-            else:
-                # Start from recent entries
-                cmd.extend(["-n", "100"])
+        # Start from cursor if available
+        if self._cursor:
+            cmd.extend(["--after-cursor", self._cursor])
+        else:
+            # Start from recent entries
+            cmd.extend(["-n", "100"])
 
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
 
-            if result.returncode != 0:
-                logger.error(f"journalctl failed: {result.stderr}")
-                return metrics
+        if result.returncode != 0:
+            raise ReadError(f"journalctl failed: {result.stderr.strip()}")
 
-            # Parse output
-            lines = result.stdout.strip().split('\n')
-            for line in lines:
-                if not line.strip():
-                    continue
+        # Parse output
+        lines = result.stdout.strip().split('\n')
+        for line in lines:
+            if not line.strip():
+                continue
 
-                # Remember where we stopped so the next gather only sees new entries
-                if line.startswith("-- cursor: "):
-                    self._cursor = line[len("-- cursor: "):].strip()
+            # Remember where we stopped so the next gather only sees new entries
+            if line.startswith("-- cursor: "):
+                self._cursor = line[len("-- cursor: "):].strip()
+                continue
+
+            severity = self._parse_severity(line)
+            app_name = self._extract_app_name(line)
+            msg_len = len(line)
+
+            if severity:
+                self._severity_counts[severity] += 1
+                self._app_counts[app_name] = self._app_counts.get(app_name, 0) + 1
+
+        # Create aggregated metrics
+        if any(self._severity_counts.values()):
+            metric = Metric(
+                name="log_events",
+                tags={"source": "journald", "unit": self.journald_unit or "all"},
+                fields={
+                    "error_count": self._severity_counts['ERROR'],
+                    "warning_count": self._severity_counts['WARN'],
+                    "info_count": self._severity_counts['INFO'],
+                    "total_events": sum(self._severity_counts.values()),
+                },
+            )
+            metrics.append(metric)
+
+            # Reset counts for next interval
+            self._severity_counts = {'ERROR': 0, 'WARN': 0, 'INFO': 0}
+
+        return metrics
+
+    def _gather_syslog(self) -> List[Metric]:
+        """Gather metrics from syslog file."""
+        metrics = []
+
+        # File was rotated/truncated: start again from the top
+        if os.path.getsize(self.syslog_path) < self._syslog_position:
+            self._syslog_position = 0
+
+        with open(self.syslog_path, 'r') as f:
+            # Seek to last position
+            f.seek(self._syslog_position)
+
+            for line in f:
+                line = line.strip()
+                if not line:
                     continue
 
                 severity = self._parse_severity(line)
@@ -148,91 +190,28 @@ class LogsInput(InputPlugin):
 
                 if severity:
                     self._severity_counts[severity] += 1
-                    self._app_counts[app_name] = self._app_counts.get(app_name, 0) + 1
 
-            # Create aggregated metrics
-            if any(self._severity_counts.values()):
-                metric = Metric(
-                    name="log_events",
-                    tags={"source": "journald", "unit": self.journald_unit or "all"},
-                    fields={
-                        "error_count": self._severity_counts['ERROR'],
-                        "warning_count": self._severity_counts['WARN'],
-                        "info_count": self._severity_counts['INFO'],
-                        "total_events": sum(self._severity_counts.values()),
-                    },
-                )
-                metrics.append(metric)
+                self._app_counts[app_name] = self._app_counts.get(app_name, 0) + 1
 
-                # Reset counts for next interval
-                self._severity_counts = {'ERROR': 0, 'WARN': 0, 'INFO': 0}
+            # Save new position
+            self._syslog_position = f.tell()
 
-        except ImportError:
-            logger.warning("subprocess module not available for journalctl")
-        except subprocess.TimeoutExpired:
-            logger.error("journalctl command timed out")
-        except FileNotFoundError:
-            logger.warning("journalctl not found (systemd not available?)")
-        except Exception as e:
-            logger.error(f"Error gathering journald metrics: {e}")
+        # Create aggregated metrics
+        if any(self._severity_counts.values()):
+            metric = Metric(
+                name="log_events",
+                tags={"source": "syslog", "file": os.path.basename(self.syslog_path)},
+                fields={
+                    "error_count": self._severity_counts['ERROR'],
+                    "warning_count": self._severity_counts['WARN'],
+                    "info_count": self._severity_counts['INFO'],
+                    "total_events": sum(self._severity_counts.values()),
+                },
+            )
+            metrics.append(metric)
 
-        return metrics
-
-    def _gather_syslog(self) -> List[Metric]:
-        """Gather metrics from syslog file."""
-        metrics = []
-
-        try:
-            if not os.path.exists(self.syslog_path):
-                logger.warning(f"Syslog file not found: {self.syslog_path}")
-                return metrics
-
-            # File was rotated/truncated: start again from the top
-            if os.path.getsize(self.syslog_path) < self._syslog_position:
-                self._syslog_position = 0
-
-            with open(self.syslog_path, 'r') as f:
-                # Seek to last position
-                f.seek(self._syslog_position)
-
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-
-                    severity = self._parse_severity(line)
-                    app_name = self._extract_app_name(line)
-                    msg_len = len(line)
-
-                    if severity:
-                        self._severity_counts[severity] += 1
-
-                    self._app_counts[app_name] = self._app_counts.get(app_name, 0) + 1
-
-                # Save new position
-                self._syslog_position = f.tell()
-
-            # Create aggregated metrics
-            if any(self._severity_counts.values()):
-                metric = Metric(
-                    name="log_events",
-                    tags={"source": "syslog", "file": os.path.basename(self.syslog_path)},
-                    fields={
-                        "error_count": self._severity_counts['ERROR'],
-                        "warning_count": self._severity_counts['WARN'],
-                        "info_count": self._severity_counts['INFO'],
-                        "total_events": sum(self._severity_counts.values()),
-                    },
-                )
-                metrics.append(metric)
-
-                # Reset counts for next interval
-                self._severity_counts = {'ERROR': 0, 'WARN': 0, 'INFO': 0}
-
-        except IOError as e:
-            logger.error(f"Error reading syslog file {self.syslog_path}: {e}")
-        except Exception as e:
-            logger.error(f"Error gathering syslog metrics: {e}")
+            # Reset counts for next interval
+            self._severity_counts = {'ERROR': 0, 'WARN': 0, 'INFO': 0}
 
         return metrics
 

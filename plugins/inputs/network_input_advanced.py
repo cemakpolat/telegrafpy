@@ -8,7 +8,7 @@ import logging
 import threading
 import time
 from typing import Optional, List, Dict, Any
-from base import Metric, InputPlugin
+from base import Metric, InputPlugin, ReadError
 
 logger = logging.getLogger(__name__)
 
@@ -78,8 +78,7 @@ class NetworkInput(InputPlugin):
                 try:
                     return list(self._psutil.net_if_stats().keys())
                 except Exception as e:
-                    logger.warning(f"Failed to get interface list from psutil: {e}")
-                    return []
+                    raise ReadError(f"Failed to get interface list from psutil: {e}") from e
             else:
                 # Try to read from /proc/net/dev
                 try:
@@ -92,8 +91,7 @@ class NetworkInput(InputPlugin):
                                     interfaces.append(line.split(':')[0].strip())
                     return interfaces
                 except Exception as e:
-                    logger.warning(f"Failed to get interface list from /proc/net: {e}")
-                    return []
+                    raise ReadError(f"Failed to get interface list from /proc/net: {e}") from e
         else:
             return self.interfaces
 
@@ -101,62 +99,58 @@ class NetworkInput(InputPlugin):
         """Gather network metrics using psutil."""
         metrics = []
 
-        try:
-            interfaces = self._get_interfaces_to_monitor()
+        interfaces = self._get_interfaces_to_monitor()
 
-            if not interfaces:
-                logger.warning("No network interfaces found or configured")
-                return metrics
+        if not interfaces:
+            logger.warning("No network interfaces found or configured")
+            return metrics
 
-            io_counters = self._psutil.net_io_counters(pernic=True)
+        io_counters = self._psutil.net_io_counters(pernic=True)
 
-            for iface in interfaces:
-                if iface not in io_counters:
-                    continue
+        for iface in interfaces:
+            if iface not in io_counters:
+                continue
 
-                stats = io_counters[iface]
+            stats = io_counters[iface]
 
-                fields = {
+            fields = {
+                'bytes_sent': stats.bytes_sent,
+                'bytes_recv': stats.bytes_recv,
+                'packets_sent': stats.packets_out,
+                'packets_recv': stats.packets_in,
+                'errors_in': stats.errin,
+                'errors_out': stats.errout,
+                'dropped_in': stats.dropin,
+                'dropped_out': stats.dropout,
+            }
+
+            # Compute rates if configured
+            if self.compute_rates:
+                current_time = time.time()
+                if iface in self._last_stats and self._last_read_time > 0:
+                    last = self._last_stats[iface]
+                    time_delta = current_time - self._last_read_time
+
+                    if time_delta > 0:
+                        fields['bytes_sent_per_sec'] = (stats.bytes_sent - last['bytes_sent']) / time_delta
+                        fields['bytes_recv_per_sec'] = (stats.bytes_recv - last['bytes_recv']) / time_delta
+                        fields['packets_sent_per_sec'] = (stats.packets_out - last['packets_sent']) / time_delta
+                        fields['packets_recv_per_sec'] = (stats.packets_in - last['packets_recv']) / time_delta
+
+                self._last_stats[iface] = {
                     'bytes_sent': stats.bytes_sent,
                     'bytes_recv': stats.bytes_recv,
                     'packets_sent': stats.packets_out,
                     'packets_recv': stats.packets_in,
-                    'errors_in': stats.errin,
-                    'errors_out': stats.errout,
-                    'dropped_in': stats.dropin,
-                    'dropped_out': stats.dropout,
                 }
+                self._last_read_time = current_time
 
-                # Compute rates if configured
-                if self.compute_rates:
-                    current_time = time.time()
-                    if iface in self._last_stats and self._last_read_time > 0:
-                        last = self._last_stats[iface]
-                        time_delta = current_time - self._last_read_time
-
-                        if time_delta > 0:
-                            fields['bytes_sent_per_sec'] = (stats.bytes_sent - last['bytes_sent']) / time_delta
-                            fields['bytes_recv_per_sec'] = (stats.bytes_recv - last['bytes_recv']) / time_delta
-                            fields['packets_sent_per_sec'] = (stats.packets_out - last['packets_sent']) / time_delta
-                            fields['packets_recv_per_sec'] = (stats.packets_in - last['packets_recv']) / time_delta
-
-                    self._last_stats[iface] = {
-                        'bytes_sent': stats.bytes_sent,
-                        'bytes_recv': stats.bytes_recv,
-                        'packets_sent': stats.packets_out,
-                        'packets_recv': stats.packets_in,
-                    }
-                    self._last_read_time = current_time
-
-                metric = Metric(
-                    name="network_interface",
-                    tags={"interface": iface},
-                    fields=fields,
-                )
-                metrics.append(metric)
-
-        except Exception as e:
-            logger.error(f"Error gathering network metrics with psutil: {e}")
+            metric = Metric(
+                name="network_interface",
+                tags={"interface": iface},
+                fields=fields,
+            )
+            metrics.append(metric)
 
         return metrics
 
@@ -164,82 +158,78 @@ class NetworkInput(InputPlugin):
         """Gather network metrics from /proc/net/dev (Linux fallback)."""
         metrics = []
 
-        try:
-            import os
+        import os
 
-            if not os.path.exists('/proc/net/dev'):
-                logger.warning("/proc/net/dev not found")
-                return metrics
+        if not os.path.exists('/proc/net/dev'):
+            logger.warning("/proc/net/dev not found")
+            return metrics
 
-            interfaces = self._get_interfaces_to_monitor()
+        interfaces = self._get_interfaces_to_monitor()
 
-            with open('/proc/net/dev', 'r') as f:
-                lines = f.readlines()
+        with open('/proc/net/dev', 'r') as f:
+            lines = f.readlines()
 
-            # Skip header lines
-            for line in lines[2:]:
-                parts = line.split()
-                if ':' not in line:
-                    continue
+        # Skip header lines
+        for line in lines[2:]:
+            parts = line.split()
+            if ':' not in line:
+                continue
 
-                iface_name = line.split(':')[0].strip()
+            iface_name = line.split(':')[0].strip()
 
-                # Check if this interface should be monitored
-                if interfaces and iface_name not in interfaces:
-                    continue
+            # Check if this interface should be monitored
+            if interfaces and iface_name not in interfaces:
+                continue
 
-                # Parse fields: bytes_recv, packets_recv, errin, dropin, fifo, frame,
-                #               compressed, multicast, bytes_sent, packets_sent, errout,
-                #               dropout, fifo, colls, carrier, compressed
-                if len(parts) < 16:
-                    continue
+            # Parse fields: bytes_recv, packets_recv, errin, dropin, fifo, frame,
+            #               compressed, multicast, bytes_sent, packets_sent, errout,
+            #               dropout, fifo, colls, carrier, compressed
+            if len(parts) < 16:
+                continue
 
-                try:
-                    fields = {
-                        'bytes_recv': int(parts[1]),
-                        'packets_recv': int(parts[2]),
-                        'errors_in': int(parts[3]),
-                        'dropped_in': int(parts[4]),
-                        'bytes_sent': int(parts[9]),
-                        'packets_sent': int(parts[10]),
-                        'errors_out': int(parts[11]),
-                        'dropped_out': int(parts[12]),
+            try:
+                fields = {
+                    'bytes_recv': int(parts[1]),
+                    'packets_recv': int(parts[2]),
+                    'errors_in': int(parts[3]),
+                    'dropped_in': int(parts[4]),
+                    'bytes_sent': int(parts[9]),
+                    'packets_sent': int(parts[10]),
+                    'errors_out': int(parts[11]),
+                    'dropped_out': int(parts[12]),
+                }
+
+                # Compute rates if configured
+                if self.compute_rates:
+                    current_time = time.time()
+                    if iface_name in self._last_stats and self._last_read_time > 0:
+                        last = self._last_stats[iface_name]
+                        time_delta = current_time - self._last_read_time
+
+                        if time_delta > 0:
+                            fields['bytes_sent_per_sec'] = (fields['bytes_sent'] - last['bytes_sent']) / time_delta
+                            fields['bytes_recv_per_sec'] = (fields['bytes_recv'] - last['bytes_recv']) / time_delta
+                            fields['packets_sent_per_sec'] = (fields['packets_sent'] - last['packets_sent']) / time_delta
+                            fields['packets_recv_per_sec'] = (fields['packets_recv'] - last['packets_recv']) / time_delta
+
+                    self._last_stats[iface_name] = {
+                        'bytes_sent': fields['bytes_sent'],
+                        'bytes_recv': fields['bytes_recv'],
+                        'packets_sent': fields['packets_sent'],
+                        'packets_recv': fields['packets_recv'],
                     }
+                    self._last_read_time = current_time
 
-                    # Compute rates if configured
-                    if self.compute_rates:
-                        current_time = time.time()
-                        if iface_name in self._last_stats and self._last_read_time > 0:
-                            last = self._last_stats[iface_name]
-                            time_delta = current_time - self._last_read_time
+                metric = Metric(
+                    name="network_interface",
+                    tags={"interface": iface_name},
+                    fields=fields,
+                )
+                metrics.append(metric)
 
-                            if time_delta > 0:
-                                fields['bytes_sent_per_sec'] = (fields['bytes_sent'] - last['bytes_sent']) / time_delta
-                                fields['bytes_recv_per_sec'] = (fields['bytes_recv'] - last['bytes_recv']) / time_delta
-                                fields['packets_sent_per_sec'] = (fields['packets_sent'] - last['packets_sent']) / time_delta
-                                fields['packets_recv_per_sec'] = (fields['packets_recv'] - last['packets_recv']) / time_delta
-
-                        self._last_stats[iface_name] = {
-                            'bytes_sent': fields['bytes_sent'],
-                            'bytes_recv': fields['bytes_recv'],
-                            'packets_sent': fields['packets_sent'],
-                            'packets_recv': fields['packets_recv'],
-                        }
-                        self._last_read_time = current_time
-
-                    metric = Metric(
-                        name="network_interface",
-                        tags={"interface": iface_name},
-                        fields=fields,
-                    )
-                    metrics.append(metric)
-
-                except (ValueError, IndexError) as e:
-                    logger.debug(f"Error parsing interface {iface_name}: {e}")
-                    continue
-
-        except Exception as e:
-            logger.error(f"Error gathering network metrics from /proc/net: {e}")
+            except (ValueError, IndexError) as e:
+                logger.debug(f"Error parsing interface {iface_name}: {e}")
+                continue
 
         return metrics
 

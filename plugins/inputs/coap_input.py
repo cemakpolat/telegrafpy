@@ -6,7 +6,7 @@ import logging
 from typing import Optional, List
 from aiocoap import Context, Message, GET, POST
 from aiocoap.error import Error as CoAPError
-from base import Metric, InputPlugin
+from base import Metric, InputPlugin, ReadError
 
 class CoAPInputPlugin(InputPlugin):
     def __init__(self, uri: str, request_interval: int = 5, timeout: int = 10, method: str = "GET",
@@ -38,7 +38,7 @@ class CoAPInputPlugin(InputPlugin):
     async def gather(self) -> list[Metric]:
         current_time = time.time()
         if current_time - self.last_request_time < self.request_interval:
-            return []  # Skip if the request interval hasn't passed
+            return None  # not due yet
 
         self.last_request_time = current_time
 
@@ -61,8 +61,7 @@ class CoAPInputPlugin(InputPlugin):
                     timeout=self.timeout
                 )
             except asyncio.TimeoutError:
-                logging.warning(f"CoAP request timeout for {self.uri}")
-                return []
+                raise ReadError(f"CoAP request to {self.uri} timed out") from None
 
             # Process response
             if response.code.is_successful():
@@ -105,17 +104,11 @@ class CoAPInputPlugin(InputPlugin):
                     return [metric]
 
             else:
-                logging.error(f"CoAP request failed with code: {response.code}")
-                return []
+                raise ReadError(f"CoAP request to {self.uri} failed with code {response.code}")
 
         except CoAPError as e:
-            logging.error(f"CoAP protocol error for {self.uri}: {e}")
-            # Reset context on protocol errors
-            self.context = None
-            return []
-        except OSError as e:
-            logging.error(f"Network error connecting to CoAP endpoint {self.uri}: {e}")
-            return []
-        except Exception as e:
-            logging.error(f"Error fetching data from CoAP endpoint {self.uri}: {e}")
-            return []
+            # Start over with a new context
+            context, self.context = self.context, None
+            if context:
+                await context.shutdown()
+            raise ReadError(f"CoAP request to {self.uri} failed: {str(e) or repr(e)}") from e

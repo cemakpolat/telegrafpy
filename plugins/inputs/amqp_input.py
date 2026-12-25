@@ -3,7 +3,7 @@ import pika
 import json
 import logging
 from typing import Optional, List
-from base import Metric, InputPlugin
+from base import Metric, InputPlugin, ReadError
 
 class AMQPInputPlugin(InputPlugin):
     def __init__(self, queue: str, host: str = "localhost", port: int = 5672,
@@ -36,7 +36,10 @@ class AMQPInputPlugin(InputPlugin):
                 host=host, port=port, virtual_host=vhost
             )
 
-        self._initialize_connection()
+        try:
+            self._initialize_connection()
+        except Exception as e:
+            logging.error(f"{e}; trying again at every interval")
 
     def _initialize_connection(self):
         try:
@@ -47,16 +50,14 @@ class AMQPInputPlugin(InputPlugin):
             self.channel.queue_declare(queue=self.queue, durable=True)
             logging.info(f"AMQP connection established, queue: {self.queue}")
         except Exception as e:
-            logging.error(f"Failed to initialize AMQP connection: {e}")
             self.connection = None
             self.channel = None
+            raise ReadError(f"No connection to AMQP broker {self.host}:{self.port}: {str(e) or repr(e)}") from e
 
     def gather(self) -> List[Metric]:
         """Read the messages waiting in the queue, reconnecting first if needed"""
         if not self.connection or self.connection.is_closed or not self.channel or self.channel.is_closed:
             self._initialize_connection()
-            if not self.channel:
-                return []
 
         metrics = []
         try:
@@ -77,8 +78,8 @@ class AMQPInputPlugin(InputPlugin):
                 ))
                 self.channel.basic_ack(method.delivery_tag)
         except Exception as e:
-            logging.error(f"Error reading AMQP queue {self.queue}, reconnecting at the next interval: {e}")
-            self.connection = self.channel = None
+            self.connection = self.channel = None  # reconnect at the next interval
+            raise ReadError(f"Error reading AMQP queue {self.queue}: {str(e) or repr(e)}", metrics) from e
         return metrics
 
     def close(self):

@@ -27,7 +27,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from base import Metric, WriteError  # noqa: E402
+from base import Metric, ReadError, WriteError  # noqa: E402
 from core.plugin_manager import PluginManager  # noqa: E402
 
 PM = PluginManager(enable_health_checks=False)
@@ -716,8 +716,10 @@ def test_database_input_postgresql(monkeypatch):
 
     plugin = make(DatabaseInput, connection_string="postgresql://u:p@localhost/db", db_type="postgresql",
                   queries=QUERIES + [{"name": "bad", "query": "SELECT broken"}], query_timeout=3)
-    # the database was down at startup; the next gather connects
-    shop, logs = plugin.gather()
+    # the database was down at startup; the next gather connects. One of the queries fails
+    with pytest.raises(ReadError, match="query bad: relation does not exist") as failure:
+        plugin.gather()
+    shop, logs = failure.value.metrics
     assert factory.call_count == 2
     assert (shop.name, shop.tags, shop.fields) == (
         "pg_activity", {"metric_name": "pg_activity", "datname": "shop"},

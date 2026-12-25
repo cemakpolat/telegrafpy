@@ -118,25 +118,21 @@ class PrometheusInputPlugin(InputPlugin):
         """Parse Prometheus JSON query API response"""
         metrics = []
 
-        try:
-            # Handle query API response format
-            if 'data' in data and 'result' in data['data']:
-                for result in data['data']['result']:
-                    metric_name = result.get('metric', {}).get('__name__', 'prometheus_query')
-                    tags = {k: v for k, v in result.get('metric', {}).items() if k != '__name__'}
+        # Handle query API response format
+        if 'data' in data and 'result' in data['data']:
+            for result in data['data']['result']:
+                metric_name = result.get('metric', {}).get('__name__', 'prometheus_query')
+                tags = {k: v for k, v in result.get('metric', {}).items() if k != '__name__'}
 
-                    # Extract value
-                    value_data = result.get('value', [])
-                    if len(value_data) >= 2:
-                        value = float(value_data[1])
-                        metrics.append(Metric(
-                            name=metric_name,
-                            tags=tags,
-                            fields={"value": value}
-                        ))
-
-        except Exception as e:
-            logger.error(f"Error parsing Prometheus JSON: {e}")
+                # Extract value
+                value_data = result.get('value', [])
+                if len(value_data) >= 2:
+                    value = float(value_data[1])
+                    metrics.append(Metric(
+                        name=metric_name,
+                        tags=tags,
+                        fields={"value": value}
+                    ))
 
         return metrics
 
@@ -169,49 +165,39 @@ class PrometheusInputPlugin(InputPlugin):
     def gather(self) -> list[Metric]:
         metrics = []
 
-        try:
-            # Prepare request headers
-            headers = {}
-            if self.bearer_token:
-                headers['Authorization'] = f'Bearer {self.bearer_token}'
+        # Prepare request headers
+        headers = {}
+        if self.bearer_token:
+            headers['Authorization'] = f'Bearer {self.bearer_token}'
 
-            # Prepare authentication
-            auth = None
-            if self.username and self.password:
-                auth = (self.username, self.password)
+        # Prepare authentication
+        auth = None
+        if self.username and self.password:
+            auth = (self.username, self.password)
 
-            # Make request
-            response = requests.get(
-                self.url,
-                headers=headers,
-                auth=auth,
-                timeout=self.timeout
-            )
-            response.raise_for_status()
+        # Make request
+        response = requests.get(
+            self.url,
+            headers=headers,
+            auth=auth,
+            timeout=self.timeout
+        )
+        response.raise_for_status()
 
-            # Determine content type and parse accordingly
-            content_type = response.headers.get('Content-Type', '')
+        # Determine content type and parse accordingly
+        content_type = response.headers.get('Content-Type', '')
 
-            if 'application/json' in content_type:
-                # Parse as JSON (query API)
-                data = response.json()
-                metrics = self._parse_prometheus_json(data)
-                logger.debug(f"Parsed {len(metrics)} metrics from Prometheus JSON")
+        if 'application/json' in content_type:
+            # Parse as JSON (query API)
+            data = response.json()
+            metrics = self._parse_prometheus_json(data)
+            logger.debug(f"Parsed {len(metrics)} metrics from Prometheus JSON")
 
-            else:
-                # Parse as text format (scrape endpoint)
-                text = response.text
-                metrics = self._parse_prometheus_text(text)
-                logger.debug(f"Parsed {len(metrics)} metrics from Prometheus text format")
-
-        except requests.exceptions.Timeout:
-            logger.error(f"Timeout fetching Prometheus metrics from {self.url}")
-        except requests.exceptions.ConnectionError as e:
-            logger.error(f"Connection error fetching Prometheus metrics: {e}")
-        except requests.exceptions.HTTPError as e:
-            logger.error(f"HTTP error fetching Prometheus metrics: {e}")
-        except Exception as e:
-            logger.error(f"Unexpected error in Prometheus gather: {e}")
+        else:
+            # Parse as text format (scrape endpoint)
+            text = response.text
+            metrics = self._parse_prometheus_text(text)
+            logger.debug(f"Parsed {len(metrics)} metrics from Prometheus text format")
 
         # Apply filters
         return self._apply_filters(metrics)

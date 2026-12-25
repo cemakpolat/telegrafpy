@@ -105,8 +105,8 @@ class TestInputPlugins:
 
         # Test timeout handling
         mock_get.side_effect = Exception("Connection timeout")
-        metrics = plugin.gather()
-        assert len(metrics) == 0  # Should return empty on error
+        with pytest.raises(Exception, match="Connection timeout"):
+            plugin.gather()
 
     def test_websocket_input_async_handling(self):
         """Test WebSocket input async context management"""

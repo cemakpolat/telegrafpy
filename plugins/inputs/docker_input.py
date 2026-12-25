@@ -2,7 +2,7 @@
 import docker
 import logging
 from typing import Optional, List
-from base import Metric, InputPlugin
+from base import read_result, Metric, InputPlugin
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +84,7 @@ class DockerInputPlugin(InputPlugin):
 
         cpu_count = cpu_stats.get('online_cpus', 0)
         if cpu_count == 0:
-            cpu_count = len(cpu_usage.get('percpu_usage', []))
+            cpu_count = len(cpu_usage.get('percpu_usage') or [])
         if cpu_count == 0:
             cpu_count = 1
 
@@ -160,8 +160,8 @@ class DockerInputPlugin(InputPlugin):
         """Parse block I/O statistics from container stats"""
         blkio_stats = stats.get('blkio_stats', {})
 
-        io_service_bytes = blkio_stats.get('io_service_bytes_recursive', [])
-        io_serviced = blkio_stats.get('io_serviced_recursive', [])
+        io_service_bytes = blkio_stats.get('io_service_bytes_recursive') or []  # null with cgroup v2
+        io_serviced = blkio_stats.get('io_serviced_recursive') or []
 
         read_bytes = 0
         write_bytes = 0
@@ -218,105 +218,105 @@ class DockerInputPlugin(InputPlugin):
         return filtered
 
     def gather(self) -> list[Metric]:
-        metrics = []
+        metrics, errors = [], []
 
-        try:
-            # Get all containers
-            containers = self.client.containers.list(all=True)
+        # Get all containers
+        containers = self.client.containers.list(all=True)
 
-            for container in containers:
-                try:
-                    # Check if container should be included
-                    if not self._should_include_container(container):
-                        continue
-
-                    # Get container attributes
-                    container.reload()  # Refresh container data
-
-                    tags = {
-                        'container_id': container.id[:12],
-                        'container_name': container.name,
-                        'container_image': container.image.tags[0] if container.image.tags else container.image.id[:12],
-                        'container_status': container.status,
-                    }
-
-                    # Add container state metric
-                    state_value = 1 if container.status == 'running' else 0
-                    metrics.append(Metric(
-                        name='docker_container_state',
-                        tags=tags,
-                        fields={'running': state_value}
-                    ))
-
-                    # Only get stats for running containers
-                    if container.status == 'running':
-                        try:
-                            # Get stats (non-blocking, single snapshot)
-                            stats = container.stats(stream=False, decode=True)
-
-                            # Parse CPU stats
-                            cpu_fields = self._parse_cpu_stats(stats)
-                            metrics.append(Metric(
-                                name='docker_container_cpu',
-                                tags=tags,
-                                fields=cpu_fields
-                            ))
-
-                            # Parse memory stats
-                            memory_fields = self._parse_memory_stats(stats)
-                            metrics.append(Metric(
-                                name='docker_container_mem',
-                                tags=tags,
-                                fields=memory_fields
-                            ))
-
-                            # Parse network stats
-                            network_fields = self._parse_network_stats(stats)
-                            metrics.append(Metric(
-                                name='docker_container_net',
-                                tags=tags,
-                                fields=network_fields
-                            ))
-
-                            # Parse block I/O stats
-                            blkio_fields = self._parse_blkio_stats(stats)
-                            metrics.append(Metric(
-                                name='docker_container_blkio',
-                                tags=tags,
-                                fields=blkio_fields
-                            ))
-
-                        except Exception as e:
-                            logger.error(f"Error getting stats for container {container.name}: {e}")
-
-                except Exception as e:
-                    logger.error(f"Error processing container {container.id}: {e}")
-
-            # Gather Docker system info
+        for container in containers:
             try:
-                info = self.client.info()
-                system_tags = {'engine_host': info.get('Name', 'unknown')}
+                # Check if container should be included
+                if not self._should_include_container(container):
+                    continue
 
+                # Get container attributes
+                container.reload()  # Refresh container data
+
+                tags = {
+                    'container_id': container.id[:12],
+                    'container_name': container.name,
+                    'container_image': container.image.tags[0] if container.image.tags else container.image.id[:12],
+                    'container_status': container.status,
+                }
+
+                # Add container state metric
+                state_value = 1 if container.status == 'running' else 0
                 metrics.append(Metric(
-                    name='docker_system',
-                    tags=system_tags,
-                    fields={
-                        'containers': info.get('Containers', 0),
-                        'containers_running': info.get('ContainersRunning', 0),
-                        'containers_paused': info.get('ContainersPaused', 0),
-                        'containers_stopped': info.get('ContainersStopped', 0),
-                        'images': info.get('Images', 0),
-                        'n_cpus': info.get('NCPU', 0),
-                        'mem_total': info.get('MemTotal', 0),
-                    }
+                    name='docker_container_state',
+                    tags=tags,
+                    fields={'running': state_value}
                 ))
+
+                # Only get stats for running containers
+                if container.status == 'running':
+                    try:
+                        # Get stats (non-blocking, single snapshot)
+                        stats = container.stats(stream=False)
+
+                        # Parse CPU stats
+                        cpu_fields = self._parse_cpu_stats(stats)
+                        metrics.append(Metric(
+                            name='docker_container_cpu',
+                            tags=tags,
+                            fields=cpu_fields
+                        ))
+
+                        # Parse memory stats
+                        memory_fields = self._parse_memory_stats(stats)
+                        metrics.append(Metric(
+                            name='docker_container_mem',
+                            tags=tags,
+                            fields=memory_fields
+                        ))
+
+                        # Parse network stats
+                        network_fields = self._parse_network_stats(stats)
+                        metrics.append(Metric(
+                            name='docker_container_net',
+                            tags=tags,
+                            fields=network_fields
+                        ))
+
+                        # Parse block I/O stats
+                        blkio_fields = self._parse_blkio_stats(stats)
+                        metrics.append(Metric(
+                            name='docker_container_blkio',
+                            tags=tags,
+                            fields=blkio_fields
+                        ))
+
+                    except docker.errors.NotFound:
+                        continue  # removed meanwhile
+                    except Exception as e:
+                        logger.error(f"Error getting stats for container {container.name}: {e}")
+                        errors.append(f"container {container.name}: {e}")
+
+            except docker.errors.NotFound:
+                continue  # removed since the list was read
             except Exception as e:
-                logger.error(f"Error getting Docker system info: {e}")
+                logger.error(f"Error processing container {container.id}: {e}")
+                errors.append(f"container {container.id[:12]}: {e}")
 
-        except docker.errors.DockerException as e:
-            logger.error(f"Docker error during gather: {e}")
+        # Gather Docker system info
+        try:
+            info = self.client.info()
+            system_tags = {'engine_host': info.get('Name', 'unknown')}
+
+            metrics.append(Metric(
+                name='docker_system',
+                tags=system_tags,
+                fields={
+                    'containers': info.get('Containers', 0),
+                    'containers_running': info.get('ContainersRunning', 0),
+                    'containers_paused': info.get('ContainersPaused', 0),
+                    'containers_stopped': info.get('ContainersStopped', 0),
+                    'images': info.get('Images', 0),
+                    'n_cpus': info.get('NCPU', 0),
+                    'mem_total': info.get('MemTotal', 0),
+                }
+            ))
         except Exception as e:
-            logger.error(f"Unexpected error in Docker gather: {e}")
+            logger.error(f"Error getting Docker system info: {e}")
+            errors.append(f"system info: {e}")
 
-        # Apply filters
-        return self._apply_filters(metrics)
+        return read_result(self._apply_filters(metrics), errors)

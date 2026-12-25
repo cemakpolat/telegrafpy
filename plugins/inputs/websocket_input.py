@@ -5,7 +5,7 @@ import json
 import logging
 import threading
 from typing import Optional, List
-from base import Metric, InputPlugin
+from base import Metric, InputPlugin, ReadError
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +40,7 @@ class WebSocketInputPlugin(InputPlugin):
         self.buffer_lock = threading.Lock()
         self.connection = None
         self.connected = False
+        self.error = ""  # why there is no connection, set once connecting failed
         self.reconnect_attempts = 0
         self.max_reconnect_attempts = 5
         self._closing = False
@@ -80,6 +81,7 @@ class WebSocketInputPlugin(InputPlugin):
                 ) as websocket:
                     self.connection = websocket
                     self.connected = True
+                    self.error = ""
                     self.reconnect_attempts = 0
                     logger.info(f"Connected to WebSocket: {self.uri}")
 
@@ -110,9 +112,11 @@ class WebSocketInputPlugin(InputPlugin):
                     await asyncio.sleep(1.0)
 
             except websockets.exceptions.InvalidURI:
+                self.error = "invalid URI"
                 logger.error(f"Invalid WebSocket URI: {self.uri}")
                 break  # Don't retry invalid URI
             except websockets.exceptions.WebSocketException as e:
+                self.error = str(e) or repr(e)
                 logger.error(f"WebSocket error: {e}")
                 self.reconnect_attempts += 1
                 if self.reconnect_attempts < self.max_reconnect_attempts:
@@ -120,12 +124,14 @@ class WebSocketInputPlugin(InputPlugin):
                     logger.info(f"Reconnecting in {wait_time} seconds...")
                     await asyncio.sleep(wait_time)
             except OSError as e:
+                self.error = str(e) or repr(e)
                 logger.error(f"Network error: {e}")
                 self.reconnect_attempts += 1
                 if self.reconnect_attempts < self.max_reconnect_attempts:
                     wait_time = min(2 ** self.reconnect_attempts, 60)
                     await asyncio.sleep(wait_time)
             except Exception as e:
+                self.error = str(e) or repr(e)
                 logger.error(f"Unexpected error in WebSocket connection: {e}")
                 self.reconnect_attempts += 1
                 await asyncio.sleep(5)
@@ -204,8 +210,10 @@ class WebSocketInputPlugin(InputPlugin):
             metrics = self.message_buffer.copy()
             self.message_buffer.clear()
 
-        # Apply filters
-        return self._apply_filters(metrics)
+        metrics = self._apply_filters(metrics)
+        if self.error:
+            raise ReadError(f"No connection to WebSocket {self.uri}: {self.error}", metrics)
+        return metrics if metrics or self.connected else None  # None: still connecting
 
     def close(self):
         """Clean shutdown of WebSocket connection"""

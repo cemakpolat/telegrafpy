@@ -20,7 +20,7 @@ import toml
 
 import agent as agent_module
 from agent import TelegrafPyV2
-from base import Metric
+from base import Metric, ReadError
 from core.plugin_manager import PluginManager
 from extensions.cloud.base import CloudMetric, CloudProviderType, MetricAggregationType
 from extensions.cloud.inputs.cloudwatch import CloudWatchInput
@@ -177,7 +177,7 @@ CLOUD = {"extensions": {"cloud_enabled": True, "cloud": {"inputs": {"cloudwatch"
 }}}}}
 
 
-def test_cloud_input_without_credentials_logs_and_returns_nothing(monkeypatch, caplog):
+def test_cloud_input_without_credentials_reports_it(monkeypatch):
     monkeypatch.setattr(AWSCloudProvider, "authenticate", lambda self: False)
     agent = make_agent(CLOUD)
 
@@ -185,9 +185,8 @@ def test_cloud_input_without_credentials_logs_and_returns_nothing(monkeypatch, c
     plugin = agent.input_plugins[0]
     assert plugin.interval == 300
 
-    with caplog.at_level("ERROR"):
-        assert plugin.gather() == []
-    assert "cannot authenticate with aws" in caplog.text
+    with pytest.raises(ReadError, match="cannot authenticate with aws"):
+        plugin.gather()
 
 
 def test_cloud_input_metrics_are_gathered_and_filtered_by_the_agent(monkeypatch):

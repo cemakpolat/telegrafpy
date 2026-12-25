@@ -136,56 +136,51 @@ class AWSCloudProvider(CloudProvider):
         if not self._authenticated or not self._cloudwatch:
             return []
 
-        try:
-            # Convert dimensions to CloudWatch format
-            cw_dimensions = [
-                {'Name': key, 'Value': value}
-                for key, value in dimensions.items()
-            ]
+        # Convert dimensions to CloudWatch format
+        cw_dimensions = [
+            {'Name': key, 'Value': value}
+            for key, value in dimensions.items()
+        ]
 
-            # Map aggregation type to CloudWatch statistic
-            stat_map = {
-                MetricAggregationType.AVERAGE: 'Average',
-                MetricAggregationType.MINIMUM: 'Minimum',
-                MetricAggregationType.MAXIMUM: 'Maximum',
-                MetricAggregationType.SUM: 'Sum',
-                MetricAggregationType.COUNT: 'SampleCount',
-                MetricAggregationType.SAMPLE_COUNT: 'SampleCount',
-            }
-            statistic = stat_map.get(aggregation, 'Average')
+        # Map aggregation type to CloudWatch statistic
+        stat_map = {
+            MetricAggregationType.AVERAGE: 'Average',
+            MetricAggregationType.MINIMUM: 'Minimum',
+            MetricAggregationType.MAXIMUM: 'Maximum',
+            MetricAggregationType.SUM: 'Sum',
+            MetricAggregationType.COUNT: 'SampleCount',
+            MetricAggregationType.SAMPLE_COUNT: 'SampleCount',
+        }
+        statistic = stat_map.get(aggregation, 'Average')
 
-            # Get metric statistics
-            response = self._cloudwatch.get_metric_statistics(
-                Namespace=namespace,
-                MetricName=metric_name,
-                Dimensions=cw_dimensions,
-                StartTime=datetime.fromtimestamp(start_time, tz=timezone.utc),
-                EndTime=datetime.fromtimestamp(end_time, tz=timezone.utc),
-                Period=period,
-                Statistics=[statistic]
+        # Get metric statistics
+        response = self._cloudwatch.get_metric_statistics(
+            Namespace=namespace,
+            MetricName=metric_name,
+            Dimensions=cw_dimensions,
+            StartTime=datetime.fromtimestamp(start_time, tz=timezone.utc),
+            EndTime=datetime.fromtimestamp(end_time, tz=timezone.utc),
+            Period=period,
+            Statistics=[statistic]
+        )
+
+        # Convert to CloudMetric objects
+        cloud_metrics = []
+        for datapoint in response['Datapoints']:
+            cloud_metric = CloudMetric(
+                name=metric_name,
+                namespace=namespace,
+                dimensions=dimensions,
+                timestamp=datapoint['Timestamp'].timestamp(),
+                value=datapoint[statistic],
+                unit=datapoint['Unit'],
+                aggregation_type=aggregation,
+                provider=CloudProviderType.AWS,
+                region=self.region
             )
+            cloud_metrics.append(cloud_metric)
 
-            # Convert to CloudMetric objects
-            cloud_metrics = []
-            for datapoint in response['Datapoints']:
-                cloud_metric = CloudMetric(
-                    name=metric_name,
-                    namespace=namespace,
-                    dimensions=dimensions,
-                    timestamp=datapoint['Timestamp'].timestamp(),
-                    value=datapoint[statistic],
-                    unit=datapoint['Unit'],
-                    aggregation_type=aggregation,
-                    provider=CloudProviderType.AWS,
-                    region=self.region
-                )
-                cloud_metrics.append(cloud_metric)
-
-            return cloud_metrics
-
-        except Exception as e:
-            logging.error(f"Error getting AWS metric data: {e}")
-            return []
+        return cloud_metrics
 
     def list_resources(self, resource_type: str, **kwargs) -> List[Dict[str, Any]]:
         """List AWS resources of specified type"""

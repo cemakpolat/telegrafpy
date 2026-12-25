@@ -1,4 +1,4 @@
-from base import Metric, InputPlugin
+from base import read_result, Metric, InputPlugin
 import socket
 import sys
 import psutil
@@ -24,7 +24,7 @@ class DiskInputPlugin(InputPlugin):
         self.fieldpass = fieldpass
 
     def gather(self) -> list[Metric]:
-        metrics = []
+        metrics, errors = [], []
 
         # all=True: in a container "/" is an overlay, which psutil does not count as a
         # physical disk. mount_points decides what is reported. The dict keeps the last
@@ -70,5 +70,6 @@ class DiskInputPlugin(InputPlugin):
                 logging.warning(f"Permission denied accessing disk: {partition.mountpoint}")
             except Exception as e:
                 logging.error(f"Error gathering disk metrics for {partition.mountpoint}: {e}")
+                errors.append(f"{partition.mountpoint}: {e}")
 
-        return metrics
+        return read_result(metrics, errors)

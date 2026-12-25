@@ -111,9 +111,8 @@ class TestHTTPAPIInputPlugin:
 
         mock_get.side_effect = requests.exceptions.Timeout("Connection timed out")
 
-        metrics = plugin.gather()
-
-        assert len(metrics) == 0  # Should return empty list on timeout
+        with pytest.raises(requests.exceptions.Timeout):
+            plugin.gather()
 
     @patch('plugins.inputs.http_api_input.requests.get')
     def test_connection_error(self, mock_get):
@@ -122,9 +121,8 @@ class TestHTTPAPIInputPlugin:
 
         mock_get.side_effect = requests.exceptions.ConnectionError("Connection refused")
 
-        metrics = plugin.gather()
-
-        assert len(metrics) == 0
+        with pytest.raises(requests.exceptions.ConnectionError):
+            plugin.gather()
 
     @patch('plugins.inputs.http_api_input.requests.get')
     def test_http_error_handling(self, mock_get):
@@ -135,9 +133,8 @@ class TestHTTPAPIInputPlugin:
         mock_response.raise_for_status.side_effect = requests.exceptions.HTTPError("404 Not Found")
         mock_get.return_value = mock_response
 
-        metrics = plugin.gather()
-
-        assert len(metrics) == 0
+        with pytest.raises(requests.exceptions.HTTPError):
+            plugin.gather()
 
     @patch('plugins.inputs.http_api_input.requests.get')
     def test_invalid_json_fallback(self, mock_get):

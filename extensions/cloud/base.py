@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import List, Dict, Any, Optional, Union
 from enum import Enum
 
-from base import InputPlugin, Metric
+from base import InputPlugin, Metric, ReadError, read_result
 
 
 class CloudProviderType(Enum):
@@ -205,42 +205,41 @@ class CloudInput(InputPlugin, ABC):
         return self.collect()
 
     def collect(self) -> List[Metric]:
-        """Collect metrics; returns [] (and logs why) when the provider is unreachable"""
+        """Collect metrics; raises ReadError when the provider is unreachable"""
+        errors = []
+        # Ensure provider is authenticated
+        if not self.cloud_provider.is_authenticated():
+            if not self.cloud_provider.authenticate():
+                self._failed_collections += 1
+                raise ReadError(
+                    f"{self.__class__.__name__}: cannot authenticate with "
+                    f"{self.cloud_provider.provider_type.value} (missing or invalid credentials?); "
+                    f"no metrics collected, retrying in {self.interval}s")
+
+        # Collect cloud metrics
         try:
-            # Ensure provider is authenticated
-            if not self.cloud_provider.is_authenticated():
-                if not self.cloud_provider.authenticate():
-                    self._failed_collections += 1
-                    logging.error(
-                        f"{self.__class__.__name__}: cannot authenticate with "
-                        f"{self.cloud_provider.provider_type.value} (missing or invalid credentials?); "
-                        f"no metrics collected, retrying in {self.interval}s")
-                    return []
-
-            # Collect cloud metrics
             cloud_metrics = self.collect_cloud_metrics()
-
-            # Convert to TelegrafPy metrics
-            telegraf_metrics = []
-            for cloud_metric in cloud_metrics:
-                try:
-                    metric = cloud_metric.to_telegraf_metric()
-                    telegraf_metrics.append(metric)
-                except Exception as e:
-                    logging.error(f"Error converting cloud metric: {e}")
-                    continue
-
-            # Update collection state
-            self._last_collection = time.time()
-            self._total_metrics_collected += len(telegraf_metrics)
-
-            logging.debug(f"Collected {len(telegraf_metrics)} cloud metrics")
-            return telegraf_metrics
-
         except Exception as e:
             self._failed_collections += 1
-            logging.error(f"Error collecting cloud metrics: {e}")
-            return []
+            cloud_metrics = getattr(e, "metrics", [])
+            errors.append(str(e) or repr(e))
+
+        # Convert to TelegrafPy metrics
+        telegraf_metrics = []
+        for cloud_metric in cloud_metrics:
+            try:
+                metric = cloud_metric.to_telegraf_metric()
+                telegraf_metrics.append(metric)
+            except Exception as e:
+                logging.error(f"Error converting cloud metric: {e}")
+                continue
+
+        # Update collection state
+        self._last_collection = time.time()
+        self._total_metrics_collected += len(telegraf_metrics)
+
+        logging.debug(f"Collected {len(telegraf_metrics)} cloud metrics")
+        return read_result(telegraf_metrics, errors)
 
     def get_collection_statistics(self) -> Dict[str, Any]:
         """Get collection statistics"""

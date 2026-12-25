@@ -142,6 +142,7 @@ class TestMQTTInputPlugin:
         mock_client_class.return_value = mock_client
 
         plugin = MQTTInputPlugin("localhost", 1883, "test/topic")
+        plugin.on_connect(mock_client, None, None, 0)
 
         # Add some metrics
         mock_msg1 = Mock()

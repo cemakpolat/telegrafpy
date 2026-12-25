@@ -7,7 +7,7 @@ import asyncio
 import logging
 import time
 from typing import List, Dict, Any, Optional
-from base import InputPlugin, Metric
+from base import InputPlugin, Metric, ReadError, read_result
 import json
 
 
@@ -231,7 +231,7 @@ class KubernetesInput(InputPlugin):
                     metrics.append(metric)
 
         except Exception as e:
-            logging.error(f"Error collecting node metrics: {e}")
+            raise ReadError(f"Error collecting node metrics: {e}", metrics) from e
 
         return metrics
 
@@ -325,7 +325,7 @@ class KubernetesInput(InputPlugin):
                     metrics.append(metric)
 
         except Exception as e:
-            logging.error(f"Error collecting pod metrics: {e}")
+            raise ReadError(f"Error collecting pod metrics: {e}", metrics) from e
 
         return metrics
 
@@ -384,7 +384,7 @@ class KubernetesInput(InputPlugin):
                 metrics.append(metric)
 
         except Exception as e:
-            logging.error(f"Error collecting service metrics: {e}")
+            raise ReadError(f"Error collecting service metrics: {e}", metrics) from e
 
         return metrics
 
@@ -445,7 +445,7 @@ class KubernetesInput(InputPlugin):
                 metrics.append(metric)
 
         except Exception as e:
-            logging.error(f"Error collecting deployment metrics: {e}")
+            raise ReadError(f"Error collecting deployment metrics: {e}", metrics) from e
 
         return metrics
 
@@ -474,7 +474,7 @@ class KubernetesInput(InputPlugin):
                                 'cpu_limits_cores': self._parse_cpu(limits.get('cpu', '0')),
                                 'memory_limits_bytes': self._parse_memory(limits.get('memory', '0'))}))
         except Exception as e:
-            logging.error(f"Error collecting container metrics: {e}")
+            raise ReadError(f"Error collecting container metrics: {e}", metrics) from e
         return metrics
 
     def _collect_resource_quotas(self) -> List[Metric]:
@@ -494,12 +494,12 @@ class KubernetesInput(InputPlugin):
                               'cluster': 'kubernetes', 'resource_type': 'resource_quota'},
                         fields=fields))
         except Exception as e:
-            logging.error(f"Error collecting resource quotas: {e}")
+            raise ReadError(f"Error collecting resource quotas: {e}", metrics) from e
         return metrics
 
     def _collect_custom_resources(self) -> List[Metric]:
         """Number of objects of each configured custom resource"""
-        metrics = []
+        metrics, errors = [], []
         for resource in self.custom_resources:
             try:
                 group, version, plural = resource.split('/')
@@ -514,9 +514,9 @@ class KubernetesInput(InputPlugin):
                           'namespace': self.namespace or 'all', 'resource_type': 'custom_resource'},
                     fields={'count': len(found['items'])}))
             except Exception as e:
-                logging.error(f"Error collecting custom resource '{resource}' "
+                errors.append(f"Error collecting custom resource '{resource}' "
                               f"(expected \"group/version/plural\"): {e}")
-        return metrics
+        return read_result(metrics, errors)
 
     @staticmethod
     def _parse_quantity(quantity: str) -> float:
@@ -541,35 +541,26 @@ class KubernetesInput(InputPlugin):
 
     def gather(self) -> List[Metric]:
         """Gather all Kubernetes metrics"""
-        metrics = []
+        metrics, errors = [], []
+        for wanted, collect in (
+                (self.node_metrics, self._collect_node_metrics),
+                (self.pod_metrics, self._collect_pod_metrics),
+                (self.service_metrics, self._collect_service_metrics),
+                (self.deployment_metrics, self._collect_deployment_metrics),
+                (self.container_metrics, self._collect_container_metrics),
+                (self.resource_quotas, self._collect_resource_quotas),
+                (True, self._collect_custom_resources)):
+            if not wanted:
+                continue
+            try:
+                metrics.extend(collect())
+            except ReadError as e:
+                logging.error(str(e))
+                metrics.extend(e.metrics)
+                errors.append(str(e))
 
-        try:
-            if self.node_metrics:
-                metrics.extend(self._collect_node_metrics())
-
-            if self.pod_metrics:
-                metrics.extend(self._collect_pod_metrics())
-
-            if self.service_metrics:
-                metrics.extend(self._collect_service_metrics())
-
-            if self.deployment_metrics:
-                metrics.extend(self._collect_deployment_metrics())
-
-            if self.container_metrics:
-                metrics.extend(self._collect_container_metrics())
-
-            if self.resource_quotas:
-                metrics.extend(self._collect_resource_quotas())
-
-            metrics.extend(self._collect_custom_resources())
-
-            logging.debug(f"Collected {len(metrics)} Kubernetes metrics")
-
-        except Exception as e:
-            logging.error(f"Error gathering Kubernetes metrics: {e}")
-
-        return metrics
+        logging.debug(f"Collected {len(metrics)} Kubernetes metrics")
+        return read_result(metrics, errors)
 
     def is_healthy(self) -> bool:
         """Check if the plugin is healthy"""

@@ -793,9 +793,10 @@ class TelegrafPyV2:
 
         return True
 
-    def _record_plugin(self, plugin, metrics: int = 0, error: Any = None):
+    def _record_plugin(self, plugin, metrics: int = 0, error: Any = None, partly: bool = False):
         """Add to a plugin's own counters: metrics gathered (inputs), received
-        (processors, aggregators) or written (outputs), and failures."""
+        (processors, aggregators) or written (outputs), and failures. A call that failed
+        only partly counts as an error, but not towards an automatic restart."""
         manager = getattr(self, "plugin_manager", None)
         # By instance: only outputs carry their configured name
         for name, info in manager.get_all_plugins().items() if manager else ():
@@ -804,6 +805,7 @@ class TelegrafPyV2:
                 if error is not None:
                     info.error_count += 1
                     info.last_error = str(error)
+                if error is not None and not partly:
                     self._failures[name] = self._failures.get(name, 0) + 1
                 else:
                     self._failures.pop(name, None)
@@ -811,28 +813,14 @@ class TelegrafPyV2:
 
     async def _run_async_input_plugin(self, plugin):
         """Run an async input plugin"""
-        interval = getattr(plugin, 'interval', 5.0)
-
-        while self.running and not self._input_stop(plugin).is_set():
-            try:
-                if self._paused(plugin):
-                    await self._input_sleep(plugin, min(interval, 1.0))
-                    continue
-                metrics = await plugin.gather()
-                self._record_plugin(plugin, len(metrics or []))
-                await self._handle_input_metrics(metrics)
-
-                await self._input_sleep(plugin, interval)
-
-            except asyncio.CancelledError:
-                break
-            except Exception as e:
-                logging.error(f"Error in async input plugin {plugin.__class__.__name__}: {e}")
-                self._record_plugin(plugin, error=e)
-                await self._input_sleep(plugin, 1.0)  # Brief pause on error
+        await self._run_input_plugin(plugin, lambda: plugin.gather())
 
     async def _run_sync_input_plugin(self, plugin):
-        """Run a sync input plugin in thread pool"""
+        """Run a sync input plugin in the inputs' thread pool, to avoid blocking the event loop"""
+        loop = asyncio.get_running_loop()
+        await self._run_input_plugin(plugin, lambda: loop.run_in_executor(self._input_executor, plugin.gather))
+
+    async def _run_input_plugin(self, plugin, read):
         interval = getattr(plugin, 'interval', 5.0)
 
         while self.running and not self._input_stop(plugin).is_set():
@@ -840,20 +828,21 @@ class TelegrafPyV2:
                 if self._paused(plugin):
                     await self._input_sleep(plugin, min(interval, 1.0))
                     continue
-                # Run in the inputs' thread pool to avoid blocking the event loop
-                loop = asyncio.get_event_loop()
-                metrics = await loop.run_in_executor(self._input_executor, plugin.gather)
-                self._record_plugin(plugin, len(metrics or []))
+                error = None
+                try:
+                    metrics = await read()
+                except Exception as e:
+                    logging.error(f"Input {plugin.__class__.__name__} failed: {str(e) or repr(e)}")
+                    metrics, error = getattr(e, "metrics", []), str(e) or repr(e)
+                if metrics is not None:  # None: nothing was tried
+                    self._record_plugin(plugin, len(metrics), error, partly=bool(metrics))
                 await self._handle_input_metrics(metrics)
-
-                await self._input_sleep(plugin, interval)
-
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logging.error(f"Error in sync input plugin {plugin.__class__.__name__}: {e}")
-                self._record_plugin(plugin, error=e)
-                await self._input_sleep(plugin, 1.0)  # Brief pause on error
+                logging.error(f"Error handling metrics of {plugin.__class__.__name__}: {e}")
+
+            await self._input_sleep(plugin, interval)
 
     async def _handle_input_metrics(self, metrics: List[Metric]):
         """Handle metrics from input plugins"""

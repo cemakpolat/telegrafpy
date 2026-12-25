@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Iterable
 import time
 from dataclasses import dataclass
 from enum import Enum
@@ -19,8 +19,26 @@ class Metric:
 # InputPlugin defines the interface for input plugins
 class InputPlugin(ABC):
     @abstractmethod
-    def gather(self) -> List[Metric]:
-        pass
+    def gather(self) -> Optional[List[Metric]]:
+        """Read metrics, or raise when the source cannot be read; the agent logs and counts
+        it. If only a part failed, raise ReadError with the metrics that were read. None
+        means that nothing was tried yet (still connecting, not due), so it proves nothing."""
+
+
+class ReadError(Exception):
+    """An input could not read its source; `metrics` were read nevertheless"""
+
+    def __init__(self, message: str, metrics: Iterable[Metric] = ()):
+        super().__init__(message)
+        self.metrics = list(metrics)
+
+
+def read_result(metrics: List[Metric], errors: List[str]) -> List[Metric]:
+    """What gather() returns after reading several things, of which some may have failed"""
+    if errors:
+        more = f" (and {len(errors) - 1} more errors)" if len(errors) > 1 else ""
+        raise ReadError(errors[0] + more, metrics)
+    return metrics
 
 
 # Processor defines the interface for data processors
