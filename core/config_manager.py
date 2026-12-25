@@ -96,11 +96,21 @@ class ConfigFileWatcher(FileSystemEventHandler):
 
     def on_modified(self, event):
         """Handle file modification events"""
-        if event.is_directory:
-            return
+        self._changed(event, event.src_path)
 
-        file_path = event.src_path
-        if not file_path.endswith(('.toml', '.conf')):
+    def on_created(self, event):
+        self._changed(event, event.src_path)
+
+    def on_moved(self, event):
+        # Many editors save by renaming a new file over the old one
+        self._changed(event, event.dest_path)
+
+    def _changed(self, event, file_path: str):
+        name = Path(file_path).name
+        if name == "..data":
+            # Kubernetes updates a mounted ConfigMap by swapping this link
+            file_path = str(self.config_manager.config_path)
+        elif event.is_directory or not name.endswith(('.toml', '.conf')):
             return
 
         # This runs on the watchdog thread; hand the reload to the agent's event loop
@@ -111,6 +121,9 @@ class ConfigFileWatcher(FileSystemEventHandler):
     def _schedule(self, loop: asyncio.AbstractEventLoop, file_path: str):
         """Reload 0.5s after the *last* event, so a burst of writes gives one reload
         and it reads the final content."""
+        config_path = getattr(self.config_manager, "config_path", None)
+        if config_path and Path(file_path).name != Path(config_path).name:
+            return  # another file in the directory must not cancel a pending reload
         if self._pending:
             self._pending.cancel()
         self._pending = loop.call_later(
@@ -344,20 +357,19 @@ class ConfigManager:
                     timestamp=time.time()
                 )
 
-                # Notify handlers before applying changes
-                await self._notify_change_handlers(change_event)
-
                 # Apply new configuration
-                old_config = self.current_config
                 self.current_config = new_config
                 self.config_hash = new_hash
-
-                logging.info(f"Configuration reloaded successfully. Changed sections: {changed_sections}")
-                return True
 
             except Exception as e:
                 logging.error(f"Failed to reload configuration: {e}")
                 return False
+
+        # Outside the lock: handlers may take seconds, and anything on the event loop
+        # that called get_config() meanwhile would freeze the agent.
+        logging.info(f"Configuration file reloaded. Changed sections: {changed_sections}")
+        await self._notify_change_handlers(change_event)
+        return True
 
     async def _notify_change_handlers(self, change_event: ConfigChangeEvent):
         """Notify all registered change handlers"""

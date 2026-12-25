@@ -26,7 +26,7 @@ Aggregator plugins are completely missing from TelegrafPy. Telegraf provides:
 
 **Impact**: Cannot perform statistical analysis or data summarization
 
-### 2. Configuration Hot Reload (High Priority)
+### 2. Configuration Hot Reload (High Priority) — done, see README "Changing the configuration while running"
 **Status**: Not Implemented
 
 Telegraf supports runtime configuration reloading via SIGHUP signal.

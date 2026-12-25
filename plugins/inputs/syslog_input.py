@@ -126,3 +126,9 @@ class SyslogInputPlugin(InputPlugin):
             self._initialize_socket()
 
         return metrics
+
+    def close(self):
+        """Release the port"""
+        sock, self.sock = self.sock, None
+        if sock:
+            sock.close()

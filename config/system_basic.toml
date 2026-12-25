@@ -17,7 +17,6 @@ backpressure_policy = "drop_oldest"
 
 # Output manager
 [output_manager]
-max_concurrent = 5
 timeout = 20.0
 circuit_breaker = true
 retry_attempts = 3

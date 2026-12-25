@@ -6,6 +6,7 @@ Production-ready implementation with async processing and fault tolerance
 
 import asyncio
 import argparse
+import copy
 import logging
 import logging.handlers
 import os
@@ -15,6 +16,7 @@ import threading
 import time
 import json
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 
@@ -26,7 +28,7 @@ from base import Metric
 from filter import Filter
 from core.buffer import MetricBuffer, BackpressurePolicy
 from core.output_manager import AsyncOutputManager
-from core.plugin_manager import PluginManager
+from core.plugin_manager import PluginManager, PluginState
 from core.config_manager import ConfigManager, ConfigChangeEvent
 
 # Phase 2 - Optional extension manager
@@ -50,6 +52,44 @@ from plugins.outputs import *
 from plugins.processors.add_tag import Add_tagProcessor as AddTagProcessor
 from plugins.processors.python_code import Python_codeProcessor as PythonCodeProcessor
 from plugins.processors.external_executable import External_executableProcessor as ExternalExecutableProcessor
+
+
+# config section -> (plugin kind, the method the pipeline calls)
+SECTIONS = {
+    "inputs": ("input", "gather"),
+    "processors": ("processor", "process"),
+    "aggregators": ("aggregator", "process_metrics"),
+    "outputs": ("output", "write"),
+}
+
+
+@dataclass
+class LoadedPlugin:
+    """A configured plugin; `plugin` is None if it could not be created"""
+    section: str
+    plugin_type: str
+    config: Dict[str, Any]
+    default_interval: Any = None  # [global] interval, for inputs that rely on it
+    plugin: Any = None
+
+    def same_config(self, other: "LoadedPlugin") -> bool:
+        return ((self.section, self.plugin_type, self.config, self.default_interval)
+                == (other.section, other.plugin_type, other.config, other.default_interval))
+
+
+def call_in_thread(func, *args) -> Future:
+    """Run func in a daemon thread, which unlike a pool thread cannot block exit"""
+    future = Future()
+    future.set_running_or_notify_cancel()  # so that a caller giving up cannot cancel it
+
+    def work():
+        try:
+            future.set_result(func(*args))
+        except BaseException as e:
+            future.set_exception(e)
+
+    threading.Thread(target=work, name="plugin-call", daemon=True).start()
+    return future
 
 
 class TelegrafPyV2:
@@ -76,6 +116,15 @@ class TelegrafPyV2:
         self.processor_plugins = []
         self.aggregator_plugins = []
         self.output_plugins = []
+        self._loaded: Dict[str, LoadedPlugin] = {}  # by plugin name, in config order
+
+        # Changing plugins at runtime (config reload, restart)
+        self._reload_lock = asyncio.Lock()        # one change at a time
+        self._pipeline_lock = threading.Lock()    # held while a batch is in processors/aggregators
+        self._input_tasks: Dict[str, asyncio.Task] = {}
+        self._input_stops: Dict[int, asyncio.Event] = {}  # by id(plugin)
+        self._failures: Dict[str, int] = {}       # consecutive errors per plugin
+        self._restarts: Dict[str, int] = {}       # automatic restarts since it last worked
 
         # Runtime state
         self.running = False
@@ -262,7 +311,9 @@ class TelegrafPyV2:
         """Initialize all core components"""
         try:
             # Initialize plugin manager
-            self.plugin_manager = PluginManager(enable_health_checks=True)
+            self.plugin_manager = PluginManager(
+                enable_health_checks=True,
+                health_check_interval=self.config.get('plugin_manager', {}).get('health_check_interval', 30.0))
             self.plugin_manager.start()
 
             # Initialize metric buffer
@@ -293,7 +344,8 @@ class TelegrafPyV2:
                 max_concurrent_outputs=output_config.get('max_concurrent', 10),
                 output_timeout=output_config.get('timeout', 30.0),
                 enable_circuit_breaker=output_config.get('circuit_breaker', True),
-                retry_attempts=output_config.get('retry_attempts', 3)
+                retry_attempts=output_config.get('retry_attempts', 3),
+                retry_delay=output_config.get('retry_delay', 1.0)
             )
 
             # Agentic extension (optional); last, because it is handed the components above
@@ -322,16 +374,7 @@ class TelegrafPyV2:
                 nonlocal running
                 if running and not running.done():
                     raise RuntimeError("still busy with an earlier batch")
-                future = running = Future()
-
-                def work():
-                    try:
-                        future.set_result(func(*args))
-                    except BaseException as e:
-                        future.set_exception(e)
-
-                # A daemon thread, unlike a pool thread, does not block interpreter exit
-                threading.Thread(target=work, name="processor", daemon=True).start()
+                future = running = call_in_thread(func, *args)
                 if not wait([future], timeout=limit).done:
                     raise RuntimeError(f"exceeded process_timeout of {limit}s")
                 return future.result()
@@ -431,82 +474,271 @@ class TelegrafPyV2:
                     plugin_type, plugin_config)
         return specs
 
+    def _build_plugin(self, name: str, spec: LoadedPlugin):
+        """Create one plugin and apply the settings every plugin may carry.
+        Returns None (and logs why) if that fails."""
+        kind, method = SECTIONS[spec.section]
+        config = copy.deepcopy(spec.config)  # the plugin manager's copy may be reconfigured
+        try:
+            plugin = getattr(self.plugin_manager, f"create_{kind}_plugin")(spec.plugin_type, name, config)
+            if plugin:
+                self._apply_common_config(plugin, config, method)
+                if kind == "output":
+                    plugin.name = name  # keys its stats and circuit breaker
+                logging.info(f"Initialized {kind} plugin: {name}")
+                return plugin
+            logging.error(f"Failed to create {kind} plugin: {name}")
+        except Exception as e:
+            logging.error(f"Error initializing {kind} plugin {name}: {e}")
+        return None
+
+    def _configured(self, section: str) -> Dict[str, LoadedPlugin]:
+        """What the current config asks for, not created yet"""
+        interval = self.config.get("global", {}).get("interval") if section == "inputs" else None
+        return {name: LoadedPlugin(section, plugin_type, config, None if "interval" in config else interval)
+                for _, name, plugin_type, config in self._plugin_specs(section)}
+
+    def _initialize_section(self, section: str):
+        """Create a section's plugins (core and extensions) from the configuration"""
+        for name, spec in self._configured(section).items():
+            spec.plugin = self._build_plugin(name, spec)
+            self._loaded[name] = spec
+            if spec.plugin:
+                getattr(self, f"{SECTIONS[section][0]}_plugins").append(spec.plugin)
+
     def _initialize_input_plugins(self):
-        """Initialize input plugins from configuration (core and extensions)"""
-        for _, plugin_name, plugin_type, plugin_config in self._plugin_specs('inputs'):
-            try:
-                # Create plugin using plugin manager
-                plugin = self.plugin_manager.create_input_plugin(
-                    plugin_type, plugin_name, plugin_config
-                )
-
-                if plugin:
-                    self._apply_common_config(plugin, plugin_config, "gather")
-                    self.input_plugins.append(plugin)
-                    logging.info(f"Initialized input plugin: {plugin_name}")
-                else:
-                    logging.error(f"Failed to create input plugin: {plugin_name}")
-
-            except Exception as e:
-                logging.error(f"Error initializing input plugin {plugin_name}: {e}")
+        self._initialize_section("inputs")
 
     def _initialize_processor_plugins(self):
-        """Initialize processor plugins from configuration (core and extensions)"""
-        for _, plugin_name, plugin_type, plugin_config in self._plugin_specs('processors'):
-            try:
-                # Create plugin using plugin manager
-                plugin = self.plugin_manager.create_processor_plugin(
-                    plugin_type, plugin_name, plugin_config
-                )
-
-                if plugin:
-                    self._apply_common_config(plugin, plugin_config, "process")
-                    self.processor_plugins.append(plugin)
-                    logging.info(f"Initialized processor plugin: {plugin_name}")
-                else:
-                    logging.error(f"Failed to create processor plugin: {plugin_name}")
-
-            except Exception as e:
-                logging.error(f"Error initializing processor plugin {plugin_name}: {e}")
+        self._initialize_section("processors")
 
     def _initialize_aggregator_plugins(self):
-        """Initialize aggregator plugins from configuration"""
-        for _, plugin_name, plugin_type, plugin_config in self._plugin_specs('aggregators'):
-            try:
-                # Create plugin using plugin manager
-                plugin = self.plugin_manager.create_aggregator_plugin(
-                    plugin_type, plugin_name, plugin_config
-                )
-
-                if plugin:
-                    self._apply_common_config(plugin, plugin_config, "process_metrics")
-                    self.aggregator_plugins.append(plugin)
-                    logging.info(f"Initialized aggregator plugin: {plugin_name}")
-                else:
-                    logging.error(f"Failed to create aggregator plugin: {plugin_name}")
-
-            except Exception as e:
-                logging.error(f"Error initializing aggregator plugin {plugin_name}: {e}")
+        self._initialize_section("aggregators")
 
     def _initialize_output_plugins(self):
-        """Initialize output plugins from configuration"""
-        for _, plugin_name, plugin_type, plugin_config in self._plugin_specs('outputs'):
+        self._initialize_section("outputs")
+
+    # ── Changing plugins while running ───────────────────────────────────────
+
+    async def _apply_plugin_config(self):
+        """Make the running plugins match self.config: start new ones, stop removed ones
+        and rebuild changed ones. Unchanged plugins are not touched.
+        Raises ValueError, before changing anything, if the configuration is invalid."""
+        async with self._reload_lock:
+            if self._stopped:
+                return
+            wanted = {}
+            for section in SECTIONS:
+                wanted.update(self._configured(section))
+            changed = {name for name, spec in wanted.items()
+                       if name not in self._loaded or not spec.same_config(self._loaded[name])}
+
+            errors = []
+            for name in changed:
+                spec = wanted[name]
+                plugin_class = getattr(self.plugin_manager.registry, f"get_{SECTIONS[spec.section][0]}_class")(
+                    spec.plugin_type)
+                try:
+                    if not plugin_class:
+                        raise ValueError("unknown plugin type")
+                    self.plugin_manager.bind_config(plugin_class, spec.config)
+                except Exception as e:
+                    errors.append(f"{name}: {e}")
+            if errors:
+                raise ValueError("; ".join(errors))
+
+            await self._replace_plugins(wanted, changed)
+
+    async def _replace_plugins(self, wanted: Dict[str, LoadedPlugin], changed: set):
+        """Rebuild the `changed` plugins and drop those not in `wanted`, in an order that
+        loses no metrics: outputs, then the pipeline, then inputs. Needs _reload_lock."""
+        old = self._loaded
+        result = {name: spec if name in changed else old[name] for name, spec in wanted.items()}
+        gone = set(old) - set(wanted)
+
+        def touched(*sections):
+            return [n for n in [*result, *gone] if (n in changed or n in gone)
+                    and (result.get(n) or old[n]).section in sections]
+
+        async def rebuild(name):
+            """Close the old instance, then create the new one: they may need the same
+            port or file. If the new one cannot start, go back to the old settings."""
+            previous = old.get(name)
+            if previous and previous.plugin:
+                await self._close_plugin(name)
+            if name in gone:
+                return None
+            spec = result[name]
+            spec.plugin = await asyncio.wrap_future(call_in_thread(self._build_plugin, name, spec))
+            if not spec.plugin and previous and previous.plugin and not spec.same_config(previous):
+                logging.error(f"Plugin {name} does not start with its new settings, going back to the old ones")
+                previous.plugin = await asyncio.wrap_future(call_in_thread(self._build_plugin, name, previous))
+                result[name] = previous
+            self._failures.pop(name, None)
+            return result[name].plugin
+
+        for name in touched("outputs"):
+            running = name in old and old[name].plugin
+            if running and name not in gone:
+                await self.output_manager.replace_output(name, functools.partial(rebuild, name))
+                continue
+            if running:
+                await self.output_manager.remove_output(name)
+            plugin = await rebuild(name)
+            if plugin:
+                self.output_manager.add_output(plugin)
+
+        def running_plugins(section):
+            return [s.plugin for s in result.values() if s.section == section and s.plugin]
+
+        stages = touched("processors", "aggregators")
+        order = [n for n in old if n in result and old[n].section in ("processors", "aggregators")]
+        leftovers = []
+        if stages or order != [n for n in result if n in order]:
+            # Batches wait in the buffer meanwhile, so none skips a processor
+            if not await asyncio.to_thread(self._pipeline_lock.acquire, True, 30.0):
+                raise RuntimeError("a processor or aggregator is stuck; processors and aggregators "
+                                   "were not changed, restart the agent")
             try:
-                # Create plugin using plugin manager
-                plugin = self.plugin_manager.create_output_plugin(
-                    plugin_type, plugin_name, plugin_config
-                )
+                for name in stages:
+                    flush = getattr(old[name].plugin, "flush", None) if name in old else None
+                    if flush:
+                        try:
+                            leftovers += await self._call_limited(10.0, flush) or []
+                        except Exception as e:
+                            logging.error(f"Error flushing {name}: {e!r}")
+                    await rebuild(name)
+                self.processor_plugins = running_plugins("processors")
+                self.aggregator_plugins = running_plugins("aggregators")
+            finally:
+                self._pipeline_lock.release()
 
-                if plugin:
-                    self._apply_common_config(plugin, plugin_config, "write")
-                    plugin.name = plugin_name  # keys its stats and circuit breaker
-                    self.output_plugins.append(plugin)
-                    logging.info(f"Initialized output plugin: {plugin_name}")
-                else:
-                    logging.error(f"Failed to create output plugin: {plugin_name}")
+        async def change_input(name):
+            if name in old and old[name].plugin:
+                await self._stop_input(name, old[name].plugin)
+            plugin = await rebuild(name)
+            if plugin:
+                self._start_input(name, plugin)
+        await asyncio.gather(*(change_input(n) for n in touched("inputs")))
 
-            except Exception as e:
-                logging.error(f"Error initializing output plugin {plugin_name}: {e}")
+        self._loaded = result
+        self.input_plugins = running_plugins("inputs")
+        self.output_plugins = running_plugins("outputs")
+        for name in gone:
+            self._failures.pop(name, None)
+            self._restarts.pop(name, None)
+        if leftovers:
+            await self._send_metrics_to_outputs(leftovers)
+        logging.info(f"Plugins (re)started: {sorted(changed) or 'none'}, removed: {sorted(gone) or 'none'}")
+
+    @staticmethod
+    async def _call_limited(seconds: float, func, *args):
+        """Call plugin code that may hang, without blocking the event loop"""
+        return await asyncio.wait_for(asyncio.wrap_future(call_in_thread(func, *args)), seconds)
+
+    async def _close_plugin(self, name: str):
+        try:
+            await self._call_limited(10.0, self.plugin_manager.remove_plugin, name)
+        except asyncio.TimeoutError:
+            logging.error(f"Plugin {name} did not close within 10s, leaving it behind")
+
+    def _start_input(self, name: str, plugin):
+        run = (self._run_async_input_plugin if asyncio.iscoroutinefunction(plugin.gather)
+               else self._run_sync_input_plugin)
+        self._input_tasks[name] = asyncio.get_running_loop().create_task(run(plugin))
+
+    async def _stop_input(self, name: str, plugin):
+        """Let a running gather() finish and deliver its metrics, but not for ever"""
+        task = self._input_tasks.pop(name, None)
+        if not task:
+            return
+        self._input_stop(plugin).set()
+        _, pending = await asyncio.wait([task], timeout=5.0)
+        for t in pending:
+            t.cancel()
+        self._input_stops.pop(id(plugin), None)
+
+    def _input_stop(self, plugin) -> asyncio.Event:
+        return self._input_stops.setdefault(id(plugin), asyncio.Event())
+
+    async def _input_sleep(self, plugin, seconds: float):
+        try:
+            await asyncio.wait_for(self._input_stop(plugin).wait(), seconds)
+        except asyncio.TimeoutError:
+            pass
+
+    async def _restart_plugin(self, name: str) -> bool:
+        async with self._reload_lock:
+            if self._stopped or name not in self._loaded:
+                return False
+            current = self._loaded[name]
+            info = self.plugin_manager.get_plugin_info(name)
+            if info and current.plugin:  # keep settings changed at runtime
+                current.config = copy.deepcopy(info.config)
+            wanted = dict(self._loaded)
+            wanted[name] = LoadedPlugin(current.section, current.plugin_type, current.config,
+                                        current.default_interval)
+            await self._replace_plugins(wanted, {name})
+            return self._loaded[name].plugin is not None
+
+    def restart_plugin(self, name: str) -> bool:
+        """Replace a plugin by a fresh instance with the same settings.
+        For other threads (web API, agentic tools): waits for the result."""
+        if not self.event_loop or name not in self._loaded:
+            return False
+        try:
+            if asyncio.get_running_loop() is self.event_loop:
+                raise RuntimeError("restart_plugin() would block the event loop, await _restart_plugin()")
+        except RuntimeError as e:
+            if "would block" in str(e):
+                raise
+        return asyncio.run_coroutine_threadsafe(self._restart_plugin(name), self.event_loop).result(120)
+
+    def pause_plugin(self, name: str) -> bool:
+        """Leave a plugin out until resumed: an input stops gathering, an output receives
+        nothing, and metrics pass a processor or aggregator unchanged."""
+        paused = bool(self.plugin_manager) and self.plugin_manager.pause_plugin(name)
+        if paused and self.output_manager:
+            self.output_manager.disable_output(name)  # ignores names that are not outputs
+        return paused
+
+    def resume_plugin(self, name: str) -> bool:
+        resumed = bool(self.plugin_manager) and self.plugin_manager.resume_plugin(name)
+        if resumed and self.output_manager:
+            self.output_manager.enable_output(name)
+        return resumed
+
+    def _paused(self, plugin) -> bool:
+        manager = getattr(self, "plugin_manager", None)
+        return any(info.instance is plugin and getattr(info, "state", None) is PluginState.PAUSED
+                   for info in (manager.get_all_plugins().values() if manager else ()))
+
+    async def _supervisor(self):
+        """[plugin_manager] auto_restart_failed: every health_check_interval, restart
+        plugins that could not be created or whose last 3 calls all failed, at most
+        max_restart_attempts times until they work again."""
+        while self.running:
+            settings = self.config.get("plugin_manager", {})
+            await asyncio.sleep(settings.get("health_check_interval", 30.0))
+            if not settings.get("auto_restart_failed", False):
+                continue
+            limit = settings.get("max_restart_attempts", 3)
+            for name, spec in list(self._loaded.items()):
+                if spec.plugin and self._failures.get(name, 0) < 3:
+                    continue
+                attempt = self._restarts.get(name, 0) + 1
+                if attempt > limit:
+                    continue
+                self._restarts[name] = attempt
+                logging.warning(f"Plugin {name} is failing, restarting it (attempt {attempt} of {limit})")
+                try:
+                    # Shielded: a shutdown must not interrupt a half-finished swap
+                    if await asyncio.shield(asyncio.ensure_future(self._restart_plugin(name))):
+                        logging.info(f"Plugin {name} restarted")
+                    elif attempt == limit:
+                        logging.error(f"Giving up on plugin {name} after {limit} restarts")
+                except Exception as e:
+                    logging.error(f"Restarting plugin {name} failed: {e}")
 
     async def start(self):
         """Start the TelegrafPy agent"""
@@ -530,21 +762,18 @@ class TelegrafPyV2:
         self.metric_buffer.start(self._process_metrics_batch)
 
         # One thread per input: a slow or blocked gather() can only hold up itself,
-        # never another input or the shared default executor.
-        self._input_executor = ThreadPoolExecutor(
-            max_workers=max(1, len(self.input_plugins)), thread_name_prefix="input")
+        # never another input or the shared default executor. Threads are only created
+        # when needed; the limit is high because a reload can add inputs.
+        self._input_executor = ThreadPoolExecutor(max_workers=1000, thread_name_prefix="input")
 
         # Start input plugins
-        input_tasks = []
-        for plugin in self.input_plugins:
-            if asyncio.iscoroutinefunction(plugin.gather):
-                task = asyncio.create_task(self._run_async_input_plugin(plugin))
-            else:
-                task = asyncio.create_task(self._run_sync_input_plugin(plugin))
-            input_tasks.append(task)
+        names = {id(spec.plugin): name for name, spec in self._loaded.items()}
+        for i, plugin in enumerate(self.input_plugins):
+            self._start_input(names.get(id(plugin), f"input_{i}"), plugin)
 
-        # Start monitoring task
-        monitor_task = asyncio.create_task(self._monitoring_worker())
+        # Start monitoring tasks
+        monitor_tasks = [asyncio.create_task(self._monitoring_worker()),
+                         asyncio.create_task(self._supervisor())]
 
         logging.info("TelegrafPy V2 started successfully")
 
@@ -554,13 +783,12 @@ class TelegrafPyV2:
 
         finally:
             # Cancel all tasks
-            for task in input_tasks:
+            tasks = [*self._input_tasks.values(), *monitor_tasks]
+            for task in tasks:
                 task.cancel()
 
-            monitor_task.cancel()
-
             # Wait for tasks to finish
-            await asyncio.gather(*input_tasks, monitor_task, return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
 
         return True
 
@@ -569,52 +797,62 @@ class TelegrafPyV2:
         (processors, aggregators) or written (outputs), and failures."""
         manager = getattr(self, "plugin_manager", None)
         # By instance: only outputs carry their configured name
-        for info in manager.get_all_plugins().values() if manager else ():
+        for name, info in manager.get_all_plugins().items() if manager else ():
             if info.instance is plugin:
                 info.metrics_processed += metrics
                 if error is not None:
                     info.error_count += 1
                     info.last_error = str(error)
+                    self._failures[name] = self._failures.get(name, 0) + 1
+                else:
+                    self._failures.pop(name, None)
+                    self._restarts.pop(name, None)
 
     async def _run_async_input_plugin(self, plugin):
         """Run an async input plugin"""
         interval = getattr(plugin, 'interval', 5.0)
 
-        while self.running:
+        while self.running and not self._input_stop(plugin).is_set():
             try:
+                if self._paused(plugin):
+                    await self._input_sleep(plugin, min(interval, 1.0))
+                    continue
                 metrics = await plugin.gather()
                 self._record_plugin(plugin, len(metrics or []))
                 await self._handle_input_metrics(metrics)
 
-                await asyncio.sleep(interval)
+                await self._input_sleep(plugin, interval)
 
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 logging.error(f"Error in async input plugin {plugin.__class__.__name__}: {e}")
                 self._record_plugin(plugin, error=e)
-                await asyncio.sleep(1.0)  # Brief pause on error
+                await self._input_sleep(plugin, 1.0)  # Brief pause on error
 
     async def _run_sync_input_plugin(self, plugin):
         """Run a sync input plugin in thread pool"""
         interval = getattr(plugin, 'interval', 5.0)
 
-        while self.running:
+        while self.running and not self._input_stop(plugin).is_set():
             try:
+                if self._paused(plugin):
+                    await self._input_sleep(plugin, min(interval, 1.0))
+                    continue
                 # Run in the inputs' thread pool to avoid blocking the event loop
                 loop = asyncio.get_event_loop()
                 metrics = await loop.run_in_executor(self._input_executor, plugin.gather)
                 self._record_plugin(plugin, len(metrics or []))
                 await self._handle_input_metrics(metrics)
 
-                await asyncio.sleep(interval)
+                await self._input_sleep(plugin, interval)
 
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 logging.error(f"Error in sync input plugin {plugin.__class__.__name__}: {e}")
                 self._record_plugin(plugin, error=e)
-                await asyncio.sleep(1.0)  # Brief pause on error
+                await self._input_sleep(plugin, 1.0)  # Brief pause on error
 
     async def _handle_input_metrics(self, metrics: List[Metric]):
         """Handle metrics from input plugins"""
@@ -655,6 +893,10 @@ class TelegrafPyV2:
     
     #  Aggregators are added in the method below in comparison to above one.
     def _process_metrics_batch(self, metrics: List[Metric]):
+        with self._pipeline_lock:  # plugins are only exchanged between batches
+            self._run_pipeline(metrics)
+
+    def _run_pipeline(self, metrics: List[Metric]):
         """
         Process a batch of metrics. This is called by the MetricBuffer
         after it flushes a batch. The metrics go through processors,
@@ -669,6 +911,8 @@ class TelegrafPyV2:
                 # A processor might filter, add, or modify metrics,
                 # so the list length might change. One that raises is skipped for
                 # this batch: its failure must not cost the other plugins their data.
+                if self._paused(processor):
+                    continue
                 received = len(current_metrics_in_pipeline)
                 try:
                     current_metrics_in_pipeline = processor.process(current_metrics_in_pipeline) or []
@@ -695,6 +939,8 @@ class TelegrafPyV2:
                 original_ids = {id(m) for m in current_metrics_in_pipeline}
                 dropped = set()
                 for aggregator in self.aggregator_plugins:
+                    if self._paused(aggregator):
+                        continue
                     # The aggregator's process_metrics method handles its internal buffering,
                     # checks if an aggregation window is complete, performs aggregation,
                     # and returns a list containing newly aggregated metrics and/or
@@ -810,31 +1056,65 @@ class TelegrafPyV2:
         logging.info(f"Performance: {json.dumps(performance_summary, indent=2)}")
 
     async def _handle_config_change(self, change_event: ConfigChangeEvent):
-        """Handle configuration changes for hot reload"""
+        """Apply an edited configuration file to the running agent"""
+        old, new = self.config, change_event.new_config
+        old_extensions = self.extension_manager.extensions_config if self.extension_manager else None
         try:
-            logging.info(f"Processing configuration change. Sections changed: {change_event.changed_sections}")
-
-            # Update internal config reference
-            self.config = change_event.new_config
-
-            # Handle different types of configuration changes
-            if 'global' in change_event.changed_sections:
-                await self._handle_global_config_change(change_event)
-
-            if 'buffer' in change_event.changed_sections:
-                await self._handle_buffer_config_change(change_event)
-
-            if any(section in change_event.changed_sections for section in ['inputs', 'processors', 'aggregators', 'outputs']):
-                await self._handle_plugin_config_change(change_event)
-
-            if 'output_manager' in change_event.changed_sections:
-                await self._handle_output_manager_config_change(change_event)
-
-            logging.info("Configuration changes applied successfully")
-
+            self.config = new
+            if self.extension_manager:
+                self.extension_manager.extensions_config = new.get("extensions", {})
+            # Always compared with what is running, whatever sections changed: an earlier
+            # edit may have been rejected, and secrets or [global] interval reach plugins too
+            await self._apply_plugin_config()
+        except ValueError as e:
+            self.config = old
+            if self.extension_manager:
+                self.extension_manager.extensions_config = old_extensions
+            logging.error(f"New configuration rejected, still running the previous one: {e}")
+            return
         except Exception as e:
-            logging.error(f"Failed to handle configuration change: {e}")
-            # In production, you might want to implement rollback logic here
+            logging.error(f"Failed to apply the plugin configuration: {e}")
+
+        if 'global' in change_event.changed_sections:
+            await self._handle_global_config_change(change_event)
+        self._apply_runtime_settings(new)
+
+        restart = self._needs_restart(old, new)
+        if restart:
+            logging.warning(f"Changes that take effect after a restart of the agent: {', '.join(restart)}")
+        logging.info("Configuration changes applied")
+
+    def _apply_runtime_settings(self, config: Dict[str, Any]):
+        """Buffer and output manager settings that can change while running"""
+        buffer = config.get('buffer', {})
+        try:
+            self.metric_buffer.backpressure_policy = BackpressurePolicy(
+                buffer.get('backpressure_policy', 'drop_oldest'))
+        except ValueError as e:
+            logging.error(f"[buffer] {e}, keeping the previous policy")
+        self.metric_buffer.batch_size = buffer.get('batch_size', 100)
+        self.metric_buffer.flush_interval = buffer.get('flush_interval', 1.0)
+
+        output = config.get('output_manager', {})
+        self.output_manager.output_timeout = output.get('timeout', 30.0)
+        self.output_manager.retry_attempts = output.get('retry_attempts', 3)
+        self.output_manager.retry_delay = output.get('retry_delay', 1.0)
+        self.output_manager.enable_circuit_breaker = output.get('circuit_breaker', True)
+
+        if self.plugin_manager.health_checker:
+            self.plugin_manager.health_checker.check_interval = config.get(
+                'plugin_manager', {}).get('health_check_interval', 30.0)
+
+    @staticmethod
+    def _needs_restart(old: Dict[str, Any], new: Dict[str, Any]) -> List[str]:
+        """Changed settings that _handle_config_change cannot apply"""
+        found = [f"[buffer] {key}" for key in ("max_size", "num_partitions")
+                 if old.get("buffer", {}).get(key) != new.get("buffer", {}).get(key)]
+        found += [f"[{section}]" for section in ("agentic", "logging") if old.get(section) != new.get(section)]
+        before, after = old.get("extensions", {}), new.get("extensions", {})
+        found += [f"[extensions] {key}" for key in sorted({*before, *after})
+                  if (key.endswith("_enabled") or key == "web") and before.get(key) != after.get(key)]
+        return found
 
     async def _handle_global_config_change(self, change_event: ConfigChangeEvent):
         """Handle global configuration changes"""
@@ -846,28 +1126,6 @@ class TelegrafPyV2:
             logging.getLogger().setLevel(getattr(logging, new_level, logging.INFO))
             logging.info(f"Log level updated to {new_level}")
 
-    async def _handle_buffer_config_change(self, change_event: ConfigChangeEvent):
-        """Handle buffer configuration changes"""
-        # Note: Buffer changes typically require restart since the buffer is actively running
-        # For now, just log the change
-        logging.warning("Buffer configuration changed. Full restart recommended for these changes to take effect.")
-
-    async def _handle_plugin_config_change(self, change_event: ConfigChangeEvent):
-        """Handle plugin configuration changes"""
-        # This is a simplified implementation
-        # In production, you'd want more granular plugin management
-        logging.warning("Plugin configuration changed. Full restart recommended for these changes to take effect.")
-
-        # TODO: Implement dynamic plugin reload
-        # - Compare old vs new plugin configurations
-        # - Stop removed plugins
-        # - Start new plugins
-        # - Restart changed plugins
-
-    async def _handle_output_manager_config_change(self, change_event: ConfigChangeEvent):
-        """Handle output manager configuration changes"""
-        logging.warning("Output manager configuration changed. Full restart recommended for these changes to take effect.")
-
     async def stop(self):
         """Stop the TelegrafPy agent gracefully"""
         if self._stopped:
@@ -877,6 +1135,10 @@ class TelegrafPyV2:
 
         self.running = False
         self.shutdown_event.set()
+
+        # Let a plugin change that is under way finish; later ones see _stopped
+        async with self._reload_lock:
+            pass
 
         # Stop components in reverse order
         if self.metric_buffer:

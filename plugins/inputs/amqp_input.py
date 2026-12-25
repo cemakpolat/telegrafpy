@@ -80,3 +80,9 @@ class AMQPInputPlugin(InputPlugin):
             logging.error(f"Error reading AMQP queue {self.queue}, reconnecting at the next interval: {e}")
             self.connection = self.channel = None
         return metrics
+
+    def close(self):
+        """Close the connection to the broker"""
+        connection, self.connection, self.channel = self.connection, None, None
+        if connection and connection.is_open:
+            connection.close()

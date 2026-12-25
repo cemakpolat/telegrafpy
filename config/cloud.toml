@@ -95,7 +95,6 @@ num_partitions = 4
 backpressure_policy = "drop_oldest"
 
 [output_manager]
-max_concurrent = 12
 timeout = 45.0
 circuit_breaker = true
 retry_attempts = 3

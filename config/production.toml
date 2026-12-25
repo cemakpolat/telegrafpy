@@ -17,7 +17,6 @@ backpressure_policy = "drop_oldest"  # drop_oldest, drop_newest, block, sample
 
 # Output manager configuration
 [output_manager]
-max_concurrent = 20         # Maximum concurrent output operations
 timeout = 30.0              # Timeout per output operation (seconds)
 circuit_breaker = true      # Enable circuit breaker for fault tolerance
 retry_attempts = 3          # Retry attempts for failed outputs

@@ -86,7 +86,7 @@ class HealthChecker:
         """Background health check worker"""
         while self._running:
             try:
-                for plugin_name, health_check in self.health_checks.items():
+                for plugin_name, health_check in list(self.health_checks.items()):
                     try:
                         is_healthy = health_check()
                         if not is_healthy:
@@ -237,7 +237,7 @@ AGENT_KEYS = {"interval", "namepass", "namedrop", "tagpass", "tagdrop", "process
 class PluginManager:
     """Comprehensive plugin lifecycle management"""
 
-    def __init__(self, enable_health_checks: bool = True):
+    def __init__(self, enable_health_checks: bool = True, health_check_interval: float = 30.0):
         # Legacy registry for plugin class discovery
         self.registry = PluginRegistry()
 
@@ -252,7 +252,7 @@ class PluginManager:
         # Legacy: plugins dict and health checker for backward compatibility
         self.plugins: Dict[str, PluginInfo] = {}
         self.enable_health_checks = enable_health_checks
-        self.health_checker = HealthChecker() if enable_health_checks else None
+        self.health_checker = HealthChecker(health_check_interval) if enable_health_checks else None
 
         # Plugin coordination
         self._lock = threading.RLock()
@@ -563,35 +563,27 @@ class PluginManager:
                 return True
             return False
 
-    def restart_plugin(self, name: str) -> bool:
-        """Restart a plugin"""
+    def remove_plugin(self, name: str) -> bool:
+        """Close a plugin and forget it. (Restarting one means building a new instance
+        and swapping it into the pipeline: see TelegrafPyV2.restart_plugin.)"""
+        with self._lock:
+            plugin_info = self.plugins.pop(name, None)
+        if not plugin_info:
+            return False
+        if self.health_checker:
+            self.health_checker.health_checks.pop(name, None)
+        self.health_monitor.unregister_plugin(name)
+        try:
+            self._stop_plugin(plugin_info)  # outside the lock: close() may block
+        except Exception as e:
+            logging.error(f"Error closing plugin {name}: {e}")
+        # Unless a replacement has taken the name while close() was blocking
         with self._lock:
             if name not in self.plugins:
-                return False
-
-            plugin_info = self.plugins[name]
-
-            try:
-                # Stop current instance
-                self._stop_plugin(plugin_info)
-
-                # Use new lifecycle manager to restart
-                self.lifecycle.restart_plugin(name)
-
-                # Reset legacy error tracking
-                plugin_info.state = PluginState.RUNNING
-                plugin_info.error_count = 0
-                plugin_info.last_error = ""
-                plugin_info.start_time = time.time()
-
-                logging.info(f"Restarted plugin: {name}")
-                return True
-
-            except Exception as e:
-                logging.error(f"Failed to restart plugin {name}: {e}")
-                plugin_info.state = PluginState.ERROR
-                plugin_info.last_error = str(e)
-                return False
+                self.instance_registry.unregister(name)
+                self.lifecycle.clear_state(name)
+        logging.info(f"Removed plugin: {name}")
+        return True
 
     def _stop_plugin(self, plugin_info: PluginInfo):
         """Stop a plugin instance"""

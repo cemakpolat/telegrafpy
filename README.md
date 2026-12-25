@@ -190,6 +190,26 @@ process_timeout = 5
 
 A skipped batch continues **without** that processor's changes, and an error is logged. Do not set it on a processor that removes sensitive data. Set it well above the normal processing time.
 
+### Changing the configuration while running
+
+Save the config file and the agent applies it, usually within a second:
+
+- Plugins are added, removed or restarted as needed. Unchanged plugins keep running, and metrics wait while a plugin is swapped.
+- An invalid configuration is rejected as a whole and the running one stays active. If a plugin does not start with its new settings, it goes back to the old ones. Both are logged as errors.
+- `[output_manager]`, `[plugin_manager]`, `log_level` and the `batch_size`, `flush_interval` and `backpressure_policy` of `[buffer]` are applied too.
+- Changes to `[buffer]` `max_size` and `num_partitions`, `[logging]`, `[agentic]`, `[extensions.web]` and switching an extension on or off need a restart of the agent. A warning says so.
+
+To restart failing plugins automatically, including those that could not start because a server was down:
+
+```toml
+[plugin_manager]
+auto_restart_failed = true     # default: false
+health_check_interval = 30.0   # seconds between checks
+max_restart_attempts = 3       # until the plugin works again
+```
+
+A plugin counts as failing after three errors in a row. Many plugins log connection problems themselves instead of raising an error; those are not detected.
+
 ### Docker Deployment
 
 1. **Basic Setup**
@@ -465,7 +485,6 @@ flush_interval = 0.5   # Lower = more real-time, higher = better efficiency
 ### Output Optimization
 ```toml
 [output_manager]
-max_concurrent = 20    # Parallel output operations
 timeout = 30.0         # Adjust based on output latency
 circuit_breaker = true # Enable fault tolerance
 retry_attempts = 3     # Retry failed operations

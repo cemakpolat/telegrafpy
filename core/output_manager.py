@@ -9,7 +9,7 @@ import logging
 import time
 import threading
 from typing import List, Dict, Any, Optional, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import traceback
@@ -102,6 +102,22 @@ class CircuitBreaker:
             logging.warning(f"Circuit breaker opened after {self.failure_count} failures")
 
 
+@dataclass
+class OutputSlot:
+    """One output with everything that keeps it independent of the others.
+
+    Its single-thread executor means an output is never written from two threads at
+    once, and a slow or hung output only ever occupies its own thread. Batches that
+    arrive while it is busy wait in `pending`, as (metrics, future), and go out merged
+    in its next write, so a slow output can catch up."""
+    name: str
+    output: Optional[OutputPlugin]
+    executor: ThreadPoolExecutor
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    pending: list = field(default_factory=list)
+    tasks: set = field(default_factory=set)
+
+
 class AsyncOutputManager:
     """Manages async output processing with fault tolerance"""
 
@@ -116,7 +132,7 @@ class AsyncOutputManager:
                  retry_attempts: int = 3,
                  retry_delay: float = 1.0):
 
-        self.outputs = outputs
+        # Accepted for config compatibility only: concurrency is one write per output
         self.max_concurrent_outputs = max_concurrent_outputs
         self.output_timeout = output_timeout
         self.enable_circuit_breaker = enable_circuit_breaker
@@ -127,27 +143,50 @@ class AsyncOutputManager:
         self.output_stats: Dict[str, OutputStats] = {}
         self.circuit_breakers: Dict[str, CircuitBreaker] = {}
 
-        # One single-thread executor per output: an output is never written from two
-        # threads at once, and a slow or hung output only ever occupies its own thread.
-        # (max_concurrent_outputs is accepted for config compatibility; concurrency is
-        # now one write per output.)
-        self._executors = [
-            ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"output-{i}")
-            for i in range(len(outputs))
-        ]
-        # Batches that arrive while an output is busy wait here, as (metrics, future),
-        # and go out merged in its next write, so a slow output can catch up.
-        self._pending = [[] for _ in outputs]
-        self._write_locks = [asyncio.Lock() for _ in outputs]
-
-        # Initialize stats and circuit breakers
-        for i, output in enumerate(outputs):
-            name = getattr(output, 'name', f"{output.__class__.__name__}_{i}")
-            self.output_stats[name] = OutputStats(name=name, state=OutputState.HEALTHY)
-            if enable_circuit_breaker:
-                self.circuit_breakers[name] = CircuitBreaker()
+        self._slots: List[OutputSlot] = []
+        for output in outputs:
+            self.add_output(output)
 
         logging.info(f"AsyncOutputManager initialized with {len(outputs)} outputs")
+
+    @property
+    def outputs(self) -> List[OutputPlugin]:
+        return [slot.output for slot in self._slots]
+
+    @staticmethod
+    def _new_executor(name: str) -> ThreadPoolExecutor:
+        return ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"output-{name}")
+
+    def add_output(self, output: OutputPlugin):
+        """Start sending to an output"""
+        name = getattr(output, 'name', f"{output.__class__.__name__}_{len(self._slots)}")
+        self.output_stats[name] = OutputStats(name=name, state=OutputState.HEALTHY)
+        self.circuit_breakers[name] = CircuitBreaker()
+        self._slots.append(OutputSlot(name, output, self._new_executor(name)))
+
+    async def remove_output(self, name: str):
+        """Stop sending to an output, after what is already queued for it is written"""
+        slot = next(s for s in self._slots if s.name == name)
+        self._slots.remove(slot)
+        if slot.tasks:
+            await asyncio.wait(slot.tasks, timeout=self.output_timeout)
+        slot.executor.shutdown(wait=False, cancel_futures=True)
+        self.output_stats.pop(name, None)
+        self.circuit_breakers.pop(name, None)
+
+    async def replace_output(self, name: str, swap: Callable):
+        """Exchange an output without losing data: batches that arrive while
+        `await swap()` closes the old one and returns the new one wait for the new one.
+        If swap() returns None the output is dropped."""
+        slot = next(s for s in self._slots if s.name == name)
+        async with slot.lock:  # held by a running write until it ends or times out
+            slot.output = await swap()
+            slot.executor.shutdown(wait=False, cancel_futures=True)
+            slot.executor = self._new_executor(name)  # a hung write may own the old thread
+            if slot.output is None:
+                self._slots.remove(slot)
+                return
+        self.enable_output(name)
 
     async def write_metrics(self, metrics: List[Metric]) -> Dict[str, bool]:
         """Write metrics to all outputs concurrently"""
@@ -158,8 +197,8 @@ class AsyncOutputManager:
         tasks = []
         output_names = []
 
-        for i, output in enumerate(self.outputs):
-            name = getattr(output, 'name', f"{output.__class__.__name__}_{i}")
+        for slot in self._slots:
+            name = slot.name
 
             if self.output_stats[name].state is OutputState.DISABLED:
                 continue
@@ -173,8 +212,10 @@ class AsyncOutputManager:
 
             # Create async task for this output
             task = asyncio.create_task(
-                self._enqueue_write(i, output, name, metrics)
+                self._enqueue_write(slot, metrics)
             )
+            slot.tasks.add(task)
+            task.add_done_callback(slot.tasks.discard)
             tasks.append(task)
             output_names.append(name)
 
@@ -201,14 +242,14 @@ class AsyncOutputManager:
 
         return output_results
 
-    async def _enqueue_write(self, i: int, output: OutputPlugin, name: str, metrics: List[Metric]) -> bool:
-        """Write metrics once output i is free, together with whatever else queued up"""
+    async def _enqueue_write(self, slot: OutputSlot, metrics: List[Metric]) -> bool:
+        """Write metrics once the output is free, together with whatever else queued up"""
         done = asyncio.get_running_loop().create_future()
-        self._pending[i].append((metrics, done))
+        slot.pending.append((metrics, done))
 
-        async with self._write_locks[i]:
+        async with slot.lock:
             if not done.done():  # not already sent by an earlier waiter's merged write
-                queue = self._pending[i]
+                queue = slot.pending
                 count, size = 1, len(queue[0][0])
                 while count < len(queue) and size + len(queue[count][0]) <= self.MAX_MERGED_METRICS:
                     size += len(queue[count][0])
@@ -218,7 +259,8 @@ class AsyncOutputManager:
                 success = False
                 try:
                     merged = [m for batch, _ in batches for m in batch]
-                    success = await self._write_to_output(output, name, merged, self._executors[i])
+                    if slot.output is not None:  # None: a replacement failed to start
+                        success = await self._write_to_output(slot.output, slot.name, merged, slot.executor)
                 finally:
                     for _, future in batches:
                         if not future.done():
@@ -288,7 +330,9 @@ class AsyncOutputManager:
 
     def _record_output_success(self, name: str):
         """Record successful output operation"""
-        stats = self.output_stats[name]
+        stats = self.output_stats.get(name)
+        if stats is None:  # removed meanwhile
+            return
         stats.total_metrics_sent += 1
         stats.last_success_time = time.time()
         stats.consecutive_errors = 0
@@ -303,7 +347,9 @@ class AsyncOutputManager:
 
     def _record_output_failure(self, name: str, error_message: str):
         """Record failed output operation"""
-        stats = self.output_stats[name]
+        stats = self.output_stats.get(name)
+        if stats is None:  # removed meanwhile
+            return
         stats.total_errors += 1
         stats.last_error_time = time.time()
         stats.last_error_message = error_message
@@ -319,7 +365,9 @@ class AsyncOutputManager:
 
     def _update_write_time(self, name: str, write_time: float):
         """Update average write time for output"""
-        stats = self.output_stats[name]
+        stats = self.output_stats.get(name)
+        if stats is None:  # removed meanwhile
+            return
 
         # Simple exponential moving average
         if stats.avg_write_time == 0:
@@ -362,7 +410,7 @@ class AsyncOutputManager:
         healthy_count = len(self.get_healthy_outputs())
 
         return {
-            "total_outputs": len(self.outputs),
+            "total_outputs": len(self._slots),
             "healthy_outputs": healthy_count,
             "degraded_outputs": len([s for s in self.output_stats.values() if s.state == OutputState.DEGRADED]),
             "failed_outputs": len([s for s in self.output_stats.values() if s.state == OutputState.FAILED]),
@@ -388,7 +436,7 @@ class AsyncOutputManager:
         # Callers await in-flight writes first; whatever is left is a hung write.
         # ponytail: a write that never returns still delays interpreter exit (pool
         # threads are joined at exit); outputs need their own socket timeouts.
-        for executor in self._executors:
-            executor.shutdown(wait=False, cancel_futures=True)
+        for slot in self._slots:
+            slot.executor.shutdown(wait=False, cancel_futures=True)
 
         logging.info("AsyncOutputManager closed")

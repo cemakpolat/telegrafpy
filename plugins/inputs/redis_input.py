@@ -228,3 +228,9 @@ class RedisInputPlugin(InputPlugin):
 
         # Apply filters
         return self._apply_filters(metrics)
+
+    def close(self):
+        """Close the connections to the server"""
+        client, self.client = self.client, None
+        if client:
+            client.close()

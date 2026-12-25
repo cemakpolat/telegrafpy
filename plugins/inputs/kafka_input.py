@@ -94,3 +94,9 @@ class KafkaInputPlugin(InputPlugin):
             logging.error(f"Error gathering Kafka metrics: {e}")
 
         return metrics
+
+    def close(self):
+        """Leave the consumer group, so its partitions are reassigned at once"""
+        consumer, self.consumer = self.consumer, None
+        if consumer:
+            consumer.close()

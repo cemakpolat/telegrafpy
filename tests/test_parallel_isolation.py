@@ -104,6 +104,7 @@ def test_originals_emitted_once_with_several_aggregators():
             return [Metric("agg", {}, {"n": len(batch)})] + batch
 
     agent = TelegrafPyV2.__new__(TelegrafPyV2)
+    agent._pipeline_lock = threading.Lock()
     agent.processor_plugins, agent.aggregator_plugins = [], [KeepsOriginals(), KeepsOriginals()]
     agent.internal_metrics = {"total_metrics_processed": 0, "errors": 0}
     agent.event_loop = None  # nothing is sent; only the count is checked
@@ -199,6 +200,9 @@ def test_agent_keeps_flowing_with_hung_and_failing_plugins(tmp_path, monkeypatch
 
         agent.initialize_components = initialize
         task = asyncio.create_task(agent.start())
+        while not agent.running:  # start-up takes seconds on a busy machine
+            assert not task.done()
+            await asyncio.sleep(0.01)
         await asyncio.sleep(1.5)
         delivered = sum(map(len, fast.batches))  # metrics: batches may be merged
         release.set()
@@ -264,6 +268,7 @@ def test_disabled_output_gets_nothing_until_enabled():
 def _limited(plugin, **config):
     from agent import TelegrafPyV2
     agent = TelegrafPyV2.__new__(TelegrafPyV2)
+    agent._pipeline_lock = threading.Lock()
     agent.config = {}
     agent._apply_common_config(plugin, config, "process")
     agent.processor_plugins, agent.aggregator_plugins, agent.agentic = [plugin], [], None

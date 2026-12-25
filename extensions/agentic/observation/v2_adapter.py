@@ -101,21 +101,15 @@ class V2PluginManagerAdapter:
             return self._agent.plugin_manager.get_performance_metrics()
         return {"total_plugins": 0, "running_plugins": 0, "error_plugins": 0, "plugin_details": {}}
 
-    # Forward pause/resume/restart so tool calls still work
+    # These act on the running pipeline, so they belong to the agent
     def pause_plugin(self, name: str) -> bool:
-        if self._agent.plugin_manager:
-            return self._agent.plugin_manager.pause_plugin(name)
-        return False
+        return self._agent.pause_plugin(name)
 
     def resume_plugin(self, name: str) -> bool:
-        if self._agent.plugin_manager:
-            return self._agent.plugin_manager.resume_plugin(name)
-        return False
+        return self._agent.resume_plugin(name)
 
     def restart_plugin(self, name: str) -> bool:
-        if self._agent.plugin_manager:
-            return self._agent.plugin_manager.restart_plugin(name)
-        return False
+        return self._agent.restart_plugin(name)
 
     def get_plugin_info(self, name: str):
         if self._agent.plugin_manager:
