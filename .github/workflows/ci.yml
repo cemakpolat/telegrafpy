@@ -5,6 +5,7 @@ on:
     branches: [ main, develop ]
   pull_request:
     branches: [ main, develop ]
+  workflow_call:  # release.yml runs these tests before a release
 
 jobs:
   test:
