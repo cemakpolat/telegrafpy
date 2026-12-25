@@ -36,7 +36,7 @@ docker-compose up telegrafpy
 ## 🌟 System Architecture
 
 ### Phase 1 - Core Platform (Always Available)
-The core pipeline, with 73 plugins (32 inputs, 13 processors, 7 aggregators, 21 outputs):
+The core pipeline, with 76 plugins (35 inputs, 13 processors, 7 aggregators, 21 outputs):
 
 ```mermaid
 graph LR
@@ -725,7 +725,7 @@ While TelegrafPy provides robust functionality, here are areas where it differs 
 
 | Feature | TelegrafPy | Telegraf |
 |---------|------------|----------|
-| Total Plugins | 73 | 300+ |
+| Total Plugins | 76 | 300+ |
 | Binary Distribution | A single program, for tagged releases | A single program and packages |
 | Windows Support | Limited | Full |
 
