@@ -131,7 +131,7 @@ def test_error_rate_covers_the_last_minutes_only():
     observer = SystemObserver(SimpleNamespace(max_queue_size=0), None)
     def rate_alarm(*args):
         snap = _snap(*args)
-        observer._history.append(snap)
+        observer._update_rates(snap, args[0])
         return [i.anomaly_type for i in observer.detect_anomalies(snap)]
     assert rate_alarm(0, 0, 3) == []                                   # just started
     assert rate_alarm(30, 0, 6) == [AnomalyType.ERROR_RATE]            # nothing but errors

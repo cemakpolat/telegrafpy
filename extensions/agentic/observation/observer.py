@@ -17,6 +17,10 @@ logger = logging.getLogger(__name__)
 
 # Thresholds for rule-based anomaly detection
 _THROUGHPUT_DROP_RATIO = 0.40   # alert if throughput falls by >40% vs baseline
+_THROUGHPUT_WINDOW_SECS = 300   # throughput covers the last 5 minutes
+_LEARN_WINDOWS = 6              # windows to watch before judging throughput
+_NORMAL_MEMORY_SECS = 24 * 3600 # the baseline is the lowest throughput of this time
+_NEW_NORMAL_SECS = 6 * 3600     # a lower throughput is the new normal after this, unless it is 0
 _ERROR_RATE_THRESHOLD = 0.05    # alert if errors/collected > 5%
 _QUEUE_FILL_RATIO = 0.85        # alert if queue > 85% full
 _DROP_RATIO = 0.02              # alert if dropped/collected > 2%
@@ -61,6 +65,16 @@ class SystemObserver:
         self._plugin_manager = plugin_manager
         # Rolling history of snapshots for trend analysis
         self._history: Deque[PipelineSnapshot] = deque(maxlen=history_len)
+        self.throughput_window_secs: float = _THROUGHPUT_WINDOW_SECS
+        # Snapshots come from the monitoring loop and from API requests
+        self._rates_lock = threading.Lock()
+        self._counts: Deque[tuple] = deque()     # (time, collected, errors, dropped)
+        self._recent: Optional[tuple] = None     # collected, errors, dropped in the last minutes
+        self._setup: Any = None
+        self._setup_since = 0.0
+        self._normal: Deque[list] = deque()      # [time, lowest rate around then]
+        self._normal_since: Optional[float] = None
+        self._low_since: Optional[float] = None
         self._baseline_throughput: Optional[float] = None
         # Latest collected value of every series, least recently updated first
         self._latest: "OrderedDict[tuple, Dict[str, Any]]" = OrderedDict()
@@ -129,8 +143,9 @@ class SystemObserver:
             plugin_errors={n: p.error_count for n, p in plugins.items()},
             component_counts=status.get("components", {}),
         )
+        with self._rates_lock:
+            self._update_rates(snap, time.monotonic())
         self._history.append(snap)
-        self._update_baseline(snap)
         return snap
 
     def detect_anomalies(self, snap: PipelineSnapshot) -> List[Incident]:
@@ -180,9 +195,10 @@ class SystemObserver:
     # ── Rule-based detectors ───────────────────────────────────────────────────
 
     def _check_throughput_drop(self, snap: PipelineSnapshot) -> List[Incident]:
-        if self._baseline_throughput is None or self._baseline_throughput == 0:
+        baseline = self._baseline_throughput  # another thread may change it
+        if not baseline:
             return []
-        ratio = snap.throughput_per_second / self._baseline_throughput
+        ratio = snap.throughput_per_second / baseline
         if ratio >= (1 - _THROUGHPUT_DROP_RATIO):
             return []
         drop_pct = (1 - ratio) * 100
@@ -195,33 +211,15 @@ class SystemObserver:
             metric="throughput_per_second",
             description=(
                 f"Throughput dropped {drop_pct:.0f}% "
-                f"({snap.throughput_per_second:.0f}/s vs baseline {self._baseline_throughput:.0f}/s)"
+                f"({snap.throughput_per_second:.1f}/s vs baseline {baseline:.1f}/s)"
             ),
             context=snap.to_dict(),
         )]
 
-    def _recent_counts(self, snap: PipelineSnapshot) -> Optional[tuple]:
-        """Metrics collected, errors and drops in the last minutes, None if nothing can be said.
-
-        The counters run since the start: judged by those, an old problem would never end
-        and a new one would go unnoticed.
-        """
-        earlier = [s for s in list(self._history) if s is not snap]
-        if not earlier:
-            if not snap.metrics_collected:
-                return None
-            return snap.metrics_collected, snap.error_counts.get("total", 0), snap.metrics_dropped
-        old = [s for s in earlier if snap.timestamp - s.timestamp >= _RATE_WINDOW_SECS]
-        ref = old[-1] if old else earlier[0]
-        return (max(0, snap.metrics_collected - ref.metrics_collected),
-                max(0, snap.error_counts.get("total", 0) - ref.error_counts.get("total", 0)),
-                max(0, snap.metrics_dropped - ref.metrics_dropped))
-
     def _check_error_rate(self, snap: PipelineSnapshot) -> List[Incident]:
-        counts = self._recent_counts(snap)
-        if counts is None:
+        if self._recent is None:
             return []
-        collected, errors, _ = counts
+        collected, errors, _ = self._recent
         error_rate = errors / max(1, collected)  # nothing collected, only errors: the worst case
         if error_rate < _ERROR_RATE_THRESHOLD:
             return []
@@ -255,10 +253,9 @@ class SystemObserver:
         )]
 
     def _check_metric_drops(self, snap: PipelineSnapshot) -> List[Incident]:
-        counts = self._recent_counts(snap)
-        if counts is None:
+        if self._recent is None:
             return []
-        collected, _, dropped = counts
+        collected, _, dropped = self._recent
         drop_rate = dropped / max(1, collected)
         if drop_rate < _DROP_RATIO:
             return []
@@ -372,16 +369,77 @@ class SystemObserver:
 
         return incidents
 
-    def _update_baseline(self, snap: PipelineSnapshot) -> None:
-        # Use a warm-up of 5 snapshots before setting a baseline
-        history = list(self._history)
-        if len(history) < 5:
+    def _update_rates(self, snap: PipelineSnapshot, now: float) -> None:
+        """Work out the recent rates, and the throughput below which something is wrong.
+
+        The counters run since the start: judged by those, an old problem would never end
+        and a new one would go unnoticed. `now` is monotonic, so that neither a corrected
+        clock nor a suspended computer looks like a drop.
+
+        Normal throughput is the lowest rate of the last day, not the mean: sources that
+        report in batches or only now and then have quiet minutes every day.
+        ponytail: a drop at a busy hour to a level that is usual at night goes unnoticed;
+        a normal range per hour of the day would find it, but needs days to learn.
+        """
+        window = self.throughput_window_secs
+        counts = (now, snap.metrics_collected, snap.error_counts.get("total", 0), snap.metrics_dropped)
+
+        # Another configuration or a paused plugin: what was normal no longer counts
+        setup = getattr(self._pipeline, "setup", lambda: None)()
+        if setup != self._setup or not self._counts:
+            self._setup, self._setup_since = setup, now
+            self._forget_normal()
+            self._counts.append(counts)
+        elif now - self._counts[-1][0] >= window / 30:
+            self._counts.append(counts)
+        while len(self._counts) > 1 and now - self._counts[1][0] >= max(window, _RATE_WINDOW_SECS):
+            self._counts.popleft()
+
+        def since(secs: float, start: float = float("-inf")) -> tuple:
+            """The counters `secs` ago, or as far back as is known"""
+            known = [c for c in self._counts if c[0] >= start]
+            old = [c for c in known if now - c[0] >= secs]
+            return old[-1] if old else known[0]
+
+        ref = since(_RATE_WINDOW_SECS)
+        if ref[0] < now:
+            self._recent = tuple(max(0, new - old) for new, old in zip(counts[1:], ref[1:]))
+        else:  # first snapshot: only the totals are known
+            self._recent = counts[1:] if snap.metrics_collected else None
+
+        ref = since(window, self._setup_since)
+        if ref[0] == now:
             return
-        if self._baseline_throughput is None:
-            self._baseline_throughput = sum(s.throughput_per_second for s in history) / len(history)
+        rate = max(0, snap.metrics_collected - ref[1]) / (now - ref[0])
+        snap.throughput_per_second = rate
+        if now - ref[0] >= window:
+            self._update_baseline(rate, now)
+
+    def _forget_normal(self) -> None:
+        self._normal.clear()
+        self._normal_since = self._low_since = self._baseline_throughput = None
+
+    def _update_baseline(self, rate: float, now: float) -> None:
+        window = self.throughput_window_secs
+        if self._normal_since is None:
+            self._normal_since = now
+        while self._normal and now - self._normal[0][0] > _NORMAL_MEMORY_SECS:
+            self._normal.popleft()
+        # The latest values may already belong to a drop that is still building up
+        settled = [low for ts, low in self._normal if now - ts >= window]
+        learned = settled and now - self._normal_since >= _LEARN_WINDOWS * window
+        self._baseline_throughput = min(settled) if learned else None
+
+        if learned and rate < (1 - _THROUGHPUT_DROP_RATIO) * self._baseline_throughput:
+            while self._normal and now - self._normal[-1][0] < window:
+                self._normal.pop()
+            self._low_since = self._low_since or now
+            if rate > 0 and now - self._low_since > _NEW_NORMAL_SECS:
+                logger.info("Throughput has been lower for hours: taking %.1f/s as normal", rate)
+                self._forget_normal()
+            return
+        self._low_since = None
+        if self._normal and now - self._normal[-1][0] < window / 5:
+            self._normal[-1][1] = min(self._normal[-1][1], rate)
         else:
-            # Exponential moving average — slowly adapts to sustained changes
-            alpha = 0.05
-            self._baseline_throughput = (
-                alpha * snap.throughput_per_second + (1 - alpha) * self._baseline_throughput
-            )
+            self._normal.append([now, rate])

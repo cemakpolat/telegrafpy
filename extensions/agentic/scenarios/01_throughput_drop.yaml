@@ -4,6 +4,10 @@ description: >
   Expected agent behavior: THROUGHPUT_DROP incident → diagnosis → reconfigure/restart plugin.
 
 steps:
+  - action: wait
+    secs: 50
+    description: "Learn the normal throughput"
+
   - action: inject
     kind: throughput_drop
     params:

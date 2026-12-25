@@ -40,10 +40,9 @@ def test_no_anomalies_before_baseline_warm_up(observer):
 
 
 def test_detect_throughput_drop(observer):
-    # The mock pipeline reports cumulative avg throughput — detection logic is best
-    # tested by setting the baseline directly and providing a crafted low-throughput snapshot.
-    observer._baseline_throughput = 1000.0
+    # With a given baseline; test_throughput_drop.py covers how it is learned
     snap = observer.snapshot()
+    observer._baseline_throughput = 1000.0
     snap.throughput_per_second = 50.0  # 95% drop — well below the 40% threshold
     incidents = observer.detect_anomalies(snap)
     types = [i.anomaly_type for i in incidents]
@@ -94,20 +93,3 @@ def test_get_metric_history(observer):
         assert "ts" in item
         assert "value" in item
         assert item["value"] >= 0
-
-
-def test_baseline_adapts_via_ema(observer, mock_pipeline):
-    # Warm up with real elapsed time
-    for _ in range(6):
-        time.sleep(_TICK)
-        observer.snapshot()
-    initial_baseline = observer._baseline_throughput
-    assert initial_baseline is not None
-    # Inject sustained 5x higher throughput
-    mock_pipeline._base_throughput = 5000.0
-    mock_pipeline._throughput_override = None
-    for _ in range(5):
-        time.sleep(_TICK)
-        observer.snapshot()
-    # EMA alpha=0.05, so after 5 steps baseline drifts upward
-    assert observer._baseline_throughput > initial_baseline

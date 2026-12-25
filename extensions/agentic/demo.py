@@ -25,6 +25,7 @@ import argparse
 import logging
 import os
 import sys
+import tempfile
 import threading
 import time
 
@@ -46,6 +47,7 @@ def build_agentic_extension(dry_run: bool, poll_interval: int):
 
     pipeline = MockPipelineOrchestrator(base_throughput=2000.0)
     plugin_mgr = MockPluginManager()
+    folder = tempfile.mkdtemp(prefix="telegrafpy-demo-")  # open incidents of an earlier demo would hide new ones
 
     config = {
         "enabled": True,
@@ -56,11 +58,11 @@ def build_agentic_extension(dry_run: bool, poll_interval: int):
         "gate_timeout_secs": 30,
         "poll_interval_secs": poll_interval,
         "anomaly_severity_threshold": 0.5,
-        "episodic_db_path": "/tmp/demo_incidents.db",
+        "episodic_db_path": os.path.join(folder, "incidents.db"),
         "playbooks_dir": os.path.join(os.path.dirname(__file__), "playbooks"),
         "max_react_steps": 8,
         "dry_run_always": dry_run,
-        "audit_log_path": "/tmp/demo_audit.jsonl",
+        "audit_log_path": os.path.join(folder, "audit.jsonl"),
         "nl_interface_enabled": True,
         "nl_interface_host": "localhost",
         "nl_interface_port": 8765,
@@ -71,6 +73,8 @@ def build_agentic_extension(dry_run: bool, poll_interval: int):
         pipeline=pipeline,
         plugin_manager=plugin_mgr,
     )
+    if ext.observer:
+        ext.observer.throughput_window_secs = poll_interval  # learns in seconds, not in half an hour
     return ext, pipeline, plugin_mgr
 
 
@@ -154,7 +158,7 @@ def main():
     parser.add_argument("--interactive", "-i", action="store_true", help="Manual anomaly injection via CLI")
     parser.add_argument("--dry-run", action="store_true", help="Skip LLM calls (detect only)")
     parser.add_argument("--poll-interval", type=int, default=15, help="Observer poll interval in seconds")
-    parser.add_argument("--wait", type=int, default=30, help="Seconds before first auto-injected anomaly")
+    parser.add_argument("--wait", type=int, default=120, help="Seconds before first auto-injected anomaly (normal throughput is learned first)")
     args = parser.parse_args()
 
     if not args.dry_run and not os.environ.get("ANTHROPIC_API_KEY"):

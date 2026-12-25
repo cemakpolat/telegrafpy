@@ -15,7 +15,8 @@ def build_pipeline_tools(pipeline, plugin_manager, observer) -> List[ToolDefinit
         return {
             "state": status.get("state"),
             "uptime_seconds": round(stats.uptime_seconds, 1),
-            "throughput_per_second": round(stats.metrics_per_second, 1),
+            # As judged by the monitoring: the last minutes, not the mean since the start
+            "throughput_per_second": round(history[-1]["value"] if history else stats.metrics_per_second, 1),
             "metrics_collected": stats.metrics_collected,
             "metrics_written": stats.metrics_written,
             "metrics_dropped": stats.metrics_dropped,
@@ -56,7 +57,11 @@ def build_pipeline_tools(pipeline, plugin_manager, observer) -> List[ToolDefinit
         }
 
     def get_pipeline_status() -> Dict[str, Any]:
-        return pipeline.get_status()
+        status = dict(pipeline.get_status())
+        recent = observer.get_metric_history("throughput_per_second", last_n=1)
+        if recent:
+            status["throughput_per_second"] = recent[-1]["value"]
+        return status
 
     return [
         ToolDefinition(

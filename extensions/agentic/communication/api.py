@@ -137,7 +137,7 @@ function renderPipeline(p) {
   if (!p.throughput_per_second && p.throughput_per_second !== 0) { el.innerHTML='<div class="stat"><span>No data</span></div>'; return; }
   el.innerHTML = `
     <div class="stat"><span>State</span><span class="val">${esc(p.state || '?')}</span></div>
-    <div class="stat"><span>Throughput</span><span class="val">${(p.throughput_per_second||0).toFixed(0)}/s</span></div>
+    <div class="stat"><span>Throughput</span><span class="val">${(p.throughput_per_second||0).toFixed(1)}/s</span></div>
     <div class="stat"><span>Collected</span><span class="val">${(p.metrics_collected||0).toLocaleString()}</span></div>
     <div class="stat"><span>Written</span><span class="val">${(p.metrics_written||0).toLocaleString()}</span></div>
     <div class="stat"><span>Errors</span><span class="val">${p.errors?.total || 0}</span></div>

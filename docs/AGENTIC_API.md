@@ -557,8 +557,15 @@ open  →  investigating  →  remediating  →  resolved
 - `resolved`: the problem was not seen for three polls. Nothing else closes an incident.
 - `suppressed`: an older duplicate, found at a restart.
 
-Error and drop rates cover the last 5 minutes, so such an incident ends a few minutes
-after the repair.
+Error rate, drop rate and throughput cover the last 5 minutes, so such an incident ends
+a few minutes after the repair.
+
+**Throughput drops** are measured against the lowest throughput of the last 24 hours, so
+batches, quiet minutes and nights are not reported. The first half hour after a start, a
+configuration change or a paused plugin is used for learning. If less arrives for 6 hours,
+that becomes the new normal; if nothing arrives at all, the incident stays open. Not
+noticed: a drop at a busy hour to a level that is usual at night, and sources that send
+less often than every 5 minutes.
 
 **Cost control:** while a problem lasts, the agents look at it again after 15 minutes,
 then 30, 60 and so on, up to every 4 hours. The same pause applies to a problem that

@@ -33,6 +33,16 @@ class V2PipelineAdapter:
         self._agent = agent
         self.max_queue_size = 10_000   # default; overridden from buffer config if available
 
+    def setup(self) -> tuple:
+        """What decides how many metrics to expect: the plugins' settings and which are paused."""
+        loaded = getattr(self._agent, "_loaded", {})
+        manager = self._agent.plugin_manager
+        return (
+            {name: (p.plugin_type, p.config, p.default_interval) for name, p in list(loaded.items())},
+            {name for name, info in (manager.get_all_plugins() if manager else {}).items()
+             if info.state.value == "paused"},
+        )
+
     # ── Pipeline-like interface ────────────────────────────────────────────────
 
     def get_stats(self) -> "_FakeStats":

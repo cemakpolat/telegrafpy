@@ -29,6 +29,7 @@ import argparse
 import logging
 import os
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -209,7 +210,7 @@ class ScenarioRunner:
             scenarios.append(data)
         return scenarios
 
-    def _build_extension(self):
+    def _build_extension(self, folder: str):
         from extensions.agentic.main import AgenticExtension
         from extensions.agentic.simulation.mock_pipeline import (
             MockPipelineOrchestrator,
@@ -228,11 +229,11 @@ class ScenarioRunner:
             "gate_timeout_secs": 10,
             "poll_interval_secs": self._poll_interval,
             "anomaly_severity_threshold": 0.3,
-            "episodic_db_path": "/tmp/scenario_incidents.db",
+            "episodic_db_path": os.path.join(folder, "incidents.db"),
             "playbooks_dir": str(_HERE.parent / "playbooks"),
             "max_react_steps": 5,
             "dry_run_always": self._dry_run,
-            "audit_log_path": "/tmp/scenario_audit.jsonl",
+            "audit_log_path": os.path.join(folder, "audit.jsonl"),
             "nl_interface_enabled": False,
         }
 
@@ -241,6 +242,7 @@ class ScenarioRunner:
             pipeline=pipeline,
             plugin_manager=plugin_mgr,
         )
+        ext.observer.throughput_window_secs = self._poll_interval  # learns in seconds, not in half an hour
         return ext, pipeline, plugin_mgr
 
     def run(self, scenario_names: Optional[List[str]] = None) -> List[ScenarioResult]:
@@ -251,29 +253,16 @@ class ScenarioRunner:
 
         logger.info("Found %d scenario(s)", len(scenarios))
 
-        # Build extension once and reuse across scenarios
-        ext, pipeline, plugin_mgr = self._build_extension()
-
-        if not ext._available and not self._dry_run:
-            logger.warning(
-                "AgenticExtension not available (anthropic not installed?). "
-                "Running in assertion-only mode."
-            )
-
-        # Start monitoring agent (it will detect anomalies)
-        ext.monitoring_agent.start()
-
         results = []
-        try:
-            for scenario in scenarios:
-                result = self._run_scenario(scenario, pipeline, plugin_mgr, ext.event_bus)
-                results.append(result)
-                # Heal between scenarios
-                pipeline.heal()
-                plugin_mgr.heal_all()
-                time.sleep(self._poll_interval + 2)
-        finally:
-            ext.monitoring_agent.stop()
+        for scenario in scenarios:
+            # A fresh start each time: open incidents of one scenario would hide those of the next
+            with tempfile.TemporaryDirectory() as folder:
+                ext, pipeline, plugin_mgr = self._build_extension(folder)
+                ext.monitoring_agent.start()  # it will detect anomalies
+                try:
+                    results.append(self._run_scenario(scenario, pipeline, plugin_mgr, ext.event_bus))
+                finally:
+                    ext.monitoring_agent.stop()
 
         return results
 
