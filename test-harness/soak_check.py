@@ -23,13 +23,16 @@ def query(period: str, measurement: str, field: str = "value"):
     return [(datetime.fromisoformat(r["_time"][:19] + "+00:00").timestamp(), float(r["_value"])) for r in rows]
 
 
+def rise(counter):
+    """How far a counter rose. A lower value: its program was restarted and began at 0"""
+    return sum(b - a if b >= a else b for (_, a), (_, b) in zip(counter, counter[1:]))
+
+
 def stream_loss(sent, total):
     """The counters received after the first total have to add up to how far the total rose"""
     if len(total) < 2:
         return 0, 0
-    # A lower total: the service "load" was restarted and began at 1
-    rise = sum(b - a if b >= a else b for (_, a), (_, b) in zip(total, total[1:]))
-    return rise, rise - sum(v for t, v in sent if total[0][0] < t <= total[-1][0])
+    return rise(total), rise(total) - sum(v for t, v in sent if total[0][0] < t <= total[-1][0])
 
 
 def machine_was_busy(total, start, end):
@@ -57,8 +60,8 @@ def main(period="24h"):
     sent, lost = stream_loss(query(period, "soak_sent"), total)
     memory = query(period, "process_metrics", "memory_mb")
     uptime = [v for _, v in query(period, "telegrafpy_uptime_seconds")]
-    dropped = max(v for _, v in query(period, "telegrafpy_output_metrics_dropped_total"))
-    errors = max(v for _, v in query(period, "telegrafpy_errors_total"))
+    dropped = rise(query(period, "telegrafpy_output_metrics_dropped_total"))
+    errors = rise(query(period, "telegrafpy_errors_total"))
     waiting = query(period, "telegrafpy_output_metrics_waiting")
     grown = growth(memory)
     restarts = sum(b < a for a, b in zip(uptime, uptime[1:]))
