@@ -1,5 +1,6 @@
 from base import Metric, InputPlugin
 import socket
+import sys
 import psutil
 import logging
 from typing import Optional, List
@@ -35,6 +36,13 @@ class DiskInputPlugin(InputPlugin):
 
             try:
                 usage = psutil.disk_usage(partition.mountpoint)
+                used, used_percent = usage.used, usage.percent
+                if sys.platform == "darwin" and partition.fstype == "apfs":
+                    # APFS volumes share their container's space: total and free are the
+                    # container's, but used is this volume's alone. For "/" that is only
+                    # the small system volume, which makes a full disk look empty.
+                    used = usage.total - usage.free
+                    used_percent = round(100 * used / usage.total, 1) if usage.total else 0.0
 
                 metric = Metric(
                     name="disk",
@@ -46,9 +54,9 @@ class DiskInputPlugin(InputPlugin):
                     },
                     fields={
                         "total": usage.total,
-                        "used": usage.used,
+                        "used": used,
                         "free": usage.free,
-                        "used_percent": usage.percent,
+                        "used_percent": used_percent,
                     },
                 )
 
