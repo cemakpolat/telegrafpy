@@ -335,7 +335,7 @@ Not wrapped in `data`:
   },
   "open_incidents": 0,
   "uptime_seconds": 3721.4,
-  "version": "1.2.1"
+  "version": "1.3.0"
 }
 ```
 

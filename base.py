@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from enum import Enum
 
-__version__ = "1.2.1"
+__version__ = "1.3.0"
 
 
 _URL_LOGIN = re.compile(r"(://)[^\s/\"']*@")

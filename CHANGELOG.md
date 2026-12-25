@@ -2,7 +2,13 @@
 
 `python agent.py --version` shows the version that is running.
 
-## Unreleased
+## 1.3.0 (2026-12-25)
+
+Check these before you update:
+- Scripts that use `POST /api/query` must expect status 500 when the agent fails.
+- With an API key set, failing plugins can now cause paid model calls.
+- On some computers, `[inputs.network]` used the other of two plugins. There, the names of its metrics
+  and fields change.
 
 ### Fixed
 - A question to the AI agents no longer blocks the REST API, the dashboard and the health check until
