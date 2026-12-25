@@ -352,7 +352,7 @@ Some existing plugins require external dependencies (psutil, toml, etc.). These 
    ```
 
 3. **Integrate into Main Entry Point**
-   - Update `main_v2.py` to use DI container
+   - Update `agent.py` to use DI container
    - Replace direct plugin instantiation with factory
    - Test with real plugins (CPU, Disk, etc.)
 

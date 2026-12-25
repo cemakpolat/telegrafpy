@@ -35,7 +35,7 @@ alongside the five AI agents.
 | Prometheus metrics | `http://localhost:8080/metrics` |
 | WebSocket NL | `ws://localhost:8765` |
 
-Configure host/port in `config/agentic_config.toml` or the `[agentic]` section.
+Configure host/port in `config/agentic.toml` or the `[agentic]` section.
 
 ---
 
@@ -471,7 +471,7 @@ RemediationAgent
       └── timeout                          ──► tool discarded, agent continues
 ```
 
-**Configure the gate threshold** in `agentic_config.toml`:
+**Configure the gate threshold** in `agentic.toml`:
 
 ```toml
 [agentic]

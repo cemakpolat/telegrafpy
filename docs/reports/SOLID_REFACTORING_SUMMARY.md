@@ -651,7 +651,7 @@ plugin_manager.load_plugins()
 
 #### New Initialization:
 ```python
-# main_v2.py (already updated)
+# agent.py (already updated)
 # 1. Setup DI container
 container = DependencyContainer()
 container.register_singleton(ConfigManager)
@@ -679,7 +679,7 @@ input_plugin = factory.create_input("cpu", config)
    ```
 
 2. **Update Main Entry Point**
-   - Integrate DI container into `main_v2.py`
+   - Integrate DI container into `agent.py`
    - Replace direct instantiation with factory pattern
    - Update plugin loading to use new factory
 
@@ -947,7 +947,7 @@ The TelegrafPy project has been successfully transformed from a functional proto
 telegrafpy/
 ├── base.py                           # Base plugin classes
 ├── main.py                           # Original entry point
-├── main_v2.py                        # Production entry point
+├── agent.py                        # Production entry point
 ├── TODO.md                           # ✅ NEW: 30-week roadmap
 ├── SOLID_REFACTORING_SUMMARY.md      # ✅ NEW: This document
 │

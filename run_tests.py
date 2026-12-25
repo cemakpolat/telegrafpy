@@ -256,7 +256,7 @@ def main():
         print("\n✅ Your TelegrafPy communication is ready for device testing!")
         print("\nNext steps:")
         print("  1. Start device simulators: python tests/simulate_devices.py all")
-        print("  2. Run TelegrafPy: python main_v2.py --config config/config.toml")
+        print("  2. Run TelegrafPy: python agent.py --config config/mqtt_http_example.toml")
         print("  3. Monitor metrics in your configured outputs")
         return 0
     else:

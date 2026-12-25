@@ -424,8 +424,8 @@ pytest tests/unit/ -q
 
 Test with a live pipeline (optional):
 ```bash
-python main_v2.py --config config/telegrafpy.toml --validate-config
-python main_v2.py --config config/telegrafpy.toml
+python agent.py --config config/telegrafpy.toml --validate-config
+python agent.py --config config/telegrafpy.toml
 ```
 
 ---
@@ -474,4 +474,4 @@ unknown = "ignored"   # silently dropped
 - [ ] `write()` raises on failure so the circuit breaker can count it
 - [ ] `is_healthy()` returns a `bool`, completes in <1s, never raises
 - [ ] Unit test covers: init, happy path, error path, health check
-- [ ] `--validate-config` passes: `python main_v2.py --config config/my.toml --validate-config`
+- [ ] `--validate-config` passes: `python agent.py --config config/my.toml --validate-config`

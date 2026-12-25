@@ -76,12 +76,12 @@ def test_configs_valid():
     print("\n🧪 Testing configuration validity...")
 
     config_files = [
-        'config/telegraf_basic.toml',
-        'config/production_config.toml',
-        'config/phase2_ml_config.toml',
-        'config/phase2_streaming_config.toml',
-        'config/phase2_web_config.toml',
-        'config/phase2_cloud_config.toml'
+        'config/system_basic.toml',
+        'config/production.toml',
+        'config/ml.toml',
+        'config/streaming.toml',
+        'config/web_api.toml',
+        'config/cloud.toml'
     ]
 
     all_valid = True

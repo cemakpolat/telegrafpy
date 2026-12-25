@@ -1,10 +1,10 @@
 [global]
 
-# config/config.toml
+# config/mqtt_http_example.toml
 [plugin_manager]
 global_interval = 5  # Default interval for all plugins
 max_workers = 5      # Maximum number of threads in the thread pool
-# config/config.toml
+# config/mqtt_http_example.toml
 [inputs.cpu]
 interval = 5
 namepass = ["cpu"]  # Only process metrics with name "cpu"

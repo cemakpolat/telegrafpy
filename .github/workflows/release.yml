@@ -126,7 +126,7 @@ jobs:
 
     - name: Build binary with PyInstaller
       run: |
-        pyinstaller --onefile --name ${{ matrix.artifact_name }} main_v2.py
+        pyinstaller --onefile --name ${{ matrix.artifact_name }} agent.py
 
     - name: Upload binary artifact
       uses: actions/upload-artifact@v4

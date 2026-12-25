@@ -210,7 +210,7 @@ cryptography>=3.4.8
 
 ### Enhanced Main Application
 **Files Enhanced**:
-- `main_v2.py` - Integrated all Phase 1 components
+- `agent.py` - Integrated all Phase 1 components
 - Added aggregator plugin initialization
 - Configuration hot reload event handling
 - Enhanced status reporting with new components
@@ -218,8 +218,8 @@ cryptography>=3.4.8
 ## 🔧 Configuration Examples
 
 ### Phase 1 Complete Configuration
-- `config/phase1_complete_config.toml` - Demonstrates all features
-- `config/phase1_config.toml` - Basic Phase 1 setup
+- `config/full_core.toml` - Demonstrates all features
+- `config/aggregators.toml` - Basic Phase 1 setup
 - `config/secrets_example.toml` - Secret management examples
 
 ### Example Files

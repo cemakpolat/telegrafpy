@@ -9,7 +9,7 @@ Four essential production features for long-running deployments:
 **Status**: Implemented
 
 **Files modified**:
-- `main_v2.py`: Replaced `FileHandler` with `RotatingFileHandler` in `_setup_logging()`
+- `agent.py`: Replaced `FileHandler` with `RotatingFileHandler` in `_setup_logging()`
 
 **How it works**:
 
@@ -238,7 +238,7 @@ oncall_webhook_timeout_secs  = 5.0  # timeout for webhook POST
 debug = false
 
 # ── Tier 1: Validation ──────────────────────────────────────────────────────
-# Use: python main_v2.py --config config/production.toml --validate-config
+# Use: python agent.py --config config/production.toml --validate-config
 
 # ── Tier 2: Log Rotation ────────────────────────────────────────────────────
 [logging]
@@ -298,7 +298,7 @@ ls -lh telegrafpy.log*
 docker run -p 9091:9091 prom/pushgateway
 
 # Run telegrafpy with pushgateway config
-python main_v2.py --config config/agentic_config.toml
+python agent.py --config config/agentic.toml
 
 # Check metrics arrived:
 curl http://localhost:9091/metrics | grep agentic_incidents_total

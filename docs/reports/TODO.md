@@ -111,7 +111,7 @@ This document outlines missing features, architectural improvements, and a roadm
 
 **Files:**
 - New: `core/di_container.py` → Dependency injection framework
-- Modify: `main_v2.py` → Use DI for initialization
+- Modify: `agent.py` → Use DI for initialization
 
 ---
 

@@ -23,7 +23,7 @@ This guide will help you get TelegrafPy up and running quickly, from basic syste
 ### Extension Requirements
 - **ML Extension**: numpy, scikit-learn (500MB+ memory recommended)
 - **Web API**: fastapi, uvicorn
-- **Cloud Extension**: boto3 (AWS), azure-* (Azure), google-* (GCP)
+- **Cloud Extension**: boto3 (AWS only; Azure and GCP are not implemented)
 - **Streaming**: Built-in (uses Python asyncio)
 
 ## Installation Methods
@@ -43,7 +43,7 @@ cd telegrafpy
 pip install -r requirements.txt
 
 # 4. Test installation
-python main_v2.py --help
+python agent.py --help
 ```
 
 ### Method 2: Docker (Production Ready)
@@ -72,7 +72,7 @@ cd telegrafpy
 sudo pip3 install -r requirements.txt
 
 # 3. Run directly
-python3 main_v2.py --config config/telegraf_basic.toml
+python3 agent.py --config config/system_basic.toml
 ```
 
 ## Configuration Basics
@@ -113,11 +113,11 @@ Choose the right starting template:
 
 | Template | Use Case | Extensions | Complexity |
 |----------|----------|------------|------------|
-| `telegraf_basic.toml` | System monitoring | None | Beginner |
-| `phase2_ml_config.toml` | Anomaly detection | ML | Intermediate |
-| `phase2_streaming_config.toml` | Real-time analytics | Streaming | Intermediate |
-| `phase2_web_config.toml` | REST API management | Web API | Intermediate |
-| `phase2_cloud_config.toml` | AWS monitoring | Cloud | Advanced |
+| `system_basic.toml` | System monitoring | None | Beginner |
+| `ml.toml` | Anomaly detection | ML | Intermediate |
+| `streaming.toml` | Real-time analytics | Streaming | Intermediate |
+| `web_api.toml` | REST API management | Web API | Intermediate |
+| `cloud.toml` | AWS monitoring | Cloud | Advanced |
 
 ## Usage Examples
 
@@ -127,13 +127,13 @@ Choose the right starting template:
 
 ```bash
 # 1. Use basic configuration
-cp config/telegraf_basic.toml config/my_basic.toml
+cp config/system_basic.toml config/my_basic.toml
 
 # 2. Edit if needed (optional)
 nano config/my_basic.toml
 
 # 3. Run
-python main_v2.py --config config/my_basic.toml
+python agent.py --config config/my_basic.toml
 ```
 
 **Expected Output**:
@@ -152,7 +152,7 @@ python main_v2.py --config config/my_basic.toml
 pip install numpy scikit-learn
 
 # 2. Use ML configuration
-python main_v2.py --config config/phase2_ml_config.toml
+python agent.py --config config/ml.toml
 ```
 
 **What happens**:
@@ -172,7 +172,7 @@ python main_v2.py --config config/phase2_ml_config.toml
 
 ```bash
 # 1. Use streaming configuration
-python main_v2.py --config config/phase2_streaming_config.toml
+python agent.py --config config/streaming.toml
 ```
 
 **What happens**:
@@ -195,7 +195,7 @@ python main_v2.py --config config/phase2_streaming_config.toml
 pip install fastapi uvicorn
 
 # 2. Start with web API
-python main_v2.py --config config/phase2_web_config.toml
+python agent.py --config config/web_api.toml
 
 # 3. Test API (in another terminal)
 curl http://localhost:8080/health
@@ -226,7 +226,7 @@ pip install boto3 botocore
 aws sts get-caller-identity
 
 # 4. Run cloud monitoring
-python main_v2.py --config config/phase2_cloud_config.toml
+python agent.py --config config/cloud.toml
 ```
 
 **What happens**:
@@ -395,12 +395,6 @@ graph TB
 ```bash
 # AWS
 pip install boto3 botocore
-
-# Azure (optional)
-pip install azure-identity azure-monitor-query
-
-# GCP (optional)
-pip install google-cloud-monitoring google-auth
 ```
 
 **AWS Configuration**:
@@ -448,12 +442,12 @@ docker-compose ps
 
 ```bash
 # 1. Create custom config
-cp config/phase2_ml_config.toml docker/config/my_config.toml
+cp config/ml.toml docker/config/my_config.toml
 
 # 2. Edit docker-compose.yml to use your config
 nano docker-compose.yml
-# Change: ./config/telegraf_basic.toml:/app/config/telegraf_basic.toml:ro
-# To:     ./docker/config/my_config.toml:/app/config/telegraf_basic.toml:ro
+# Change: ./config/system_basic.toml:/app/config/system_basic.toml:ro
+# To:     ./docker/config/my_config.toml:/app/config/system_basic.toml:ro
 
 # 3. Run with custom config
 docker-compose up -d
@@ -560,7 +554,7 @@ flowchart TD
 **Debug Steps**:
 ```bash
 # 1. Enable debug logging
-python main_v2.py --config your_config.toml --debug
+python agent.py --config your_config.toml --debug
 
 # 2. Check specific plugin logs
 grep "ERROR\|WARN" logs/telegrafpy.log | grep plugin_name
@@ -569,7 +563,7 @@ grep "ERROR\|WARN" logs/telegrafpy.log | grep plugin_name
 python -c "from plugins.inputs.cpu import CPUInput; print('CPU plugin OK')"
 
 # 4. Validate configuration
-python main_v2.py --config your_config.toml --validate-config
+python agent.py --config your_config.toml --validate-config
 ```
 
 #### 5. Docker Issues
@@ -583,7 +577,7 @@ docker-compose logs telegrafpy-core
 
 # 2. Interactive debugging
 docker-compose run --rm telegrafpy-core bash
-python main_v2.py --config /app/config/telegraf_basic.toml --debug
+python agent.py --config /app/config/system_basic.toml --debug
 
 # 3. Check file permissions
 ls -la config/

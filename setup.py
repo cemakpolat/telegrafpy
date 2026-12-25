@@ -47,7 +47,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'telegrafpy=main_v2:cli',
+            'telegrafpy=agent:cli',
             'telegrafpy-quickstart=quickstart:main',
             'telegrafpy-validate=validate_config:main',
         ],

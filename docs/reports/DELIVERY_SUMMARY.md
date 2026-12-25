@@ -481,7 +481,7 @@ telegrafpy/
 ### Short Term (Weeks 2-4)
 
 1. **Integration**
-   - Update main_v2.py with DI container
+   - Update agent.py with DI container
    - Replace direct instantiation with factory
    - Test with real plugins
 

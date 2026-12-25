@@ -316,7 +316,7 @@ python3 -c "from extensions.ml.models import StatisticalDetector; print('OK')"
 python3 -c "from extensions.ml.forecasting import ExponentialSmoothingForecaster; print('OK')"
 
 # Run full test suite
-python3 test_ml_framework.py
+python3 tests/scripts/test_ml_framework.py
 
 # Check type hints
 mypy extensions/ml/models.py

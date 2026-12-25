@@ -9,11 +9,11 @@ Four critical enhancements for production deployment:
 **Status**: Implemented
 
 **Files modified**:
-- `main_v2.py`: Added `--validate-config` CLI argument and `validate_config_only()` method
+- `agent.py`: Added `--validate-config` CLI argument and `validate_config_only()` method
 
 **How it works**:
 ```bash
-python3 main_v2.py --config config/telegrafpy.toml --validate-config
+python3 agent.py --config config/telegrafpy.toml --validate-config
 ```
 
 Validates configuration **without starting** the pipeline:
@@ -127,7 +127,7 @@ CREATE TABLE wal_entries (
 **Metrics**:
 - `wal.stats()` → `{"pending_metrics": N}` for monitoring
 
-**Next step**: Integrate into main_v2.py:
+**Next step**: Integrate into agent.py:
 1. Create WAL on startup
 2. Call `wal.append()` before `buffer.add()`
 3. Call `wal.remove()` after output success
@@ -204,7 +204,7 @@ human_gate: false
 
 ## Next: WAL Integration into Pipeline
 
-To activate the write-ahead log, modify `main_v2.py`:
+To activate the write-ahead log, modify `agent.py`:
 
 1. In `__init__`:
    ```python
@@ -247,7 +247,7 @@ This ensures **zero data loss** even if telegrafpy crashes mid-flight.
 
 ## Testing Checklist
 
-- [ ] Run `python3 main_v2.py --config config/test.toml --validate-config` (should exit 0)
+- [ ] Run `python3 agent.py --config config/test.toml --validate-config` (should exit 0)
 - [ ] Test with bad config (e.g., missing required param) and verify error message
 - [ ] Run agentic demo and trigger a remediation; verify LLM tool calls are validated
 - [ ] Test that invalid tool calls are rejected (logged, not executed)
@@ -268,7 +268,7 @@ This ensures **zero data loss** even if telegrafpy crashes mid-flight.
 
 1. Add to your pre-deployment checklist:
    ```bash
-   python3 main_v2.py --config config/production.toml --validate-config
+   python3 agent.py --config config/production.toml --validate-config
    ```
 
 2. Enable WAL in config:

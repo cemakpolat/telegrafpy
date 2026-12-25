@@ -17,12 +17,12 @@ def test_configuration_loading():
     print("🧪 Testing Configuration Loading...")
 
     config_files = [
-        'config/telegraf_basic.toml',
-        'config/production_config.toml',
-        'config/phase2_ml_config.toml',
-        'config/phase2_streaming_config.toml',
-        'config/phase2_web_config.toml',
-        'config/phase2_cloud_config.toml'
+        'config/system_basic.toml',
+        'config/production.toml',
+        'config/ml.toml',
+        'config/streaming.toml',
+        'config/web_api.toml',
+        'config/cloud.toml'
     ]
 
     results = []
@@ -129,7 +129,7 @@ def test_quickstart_functionality():
     tests = [
         (['--list-configs'], 'List configurations'),
         (['--check-deps'], 'Check dependencies'),
-        (['--validate-only', '-c', 'config/telegraf_basic.toml'], 'Validate basic config'),
+        (['--validate-only', '-c', 'config/system_basic.toml'], 'Validate basic config'),
     ]
 
     results = []
@@ -162,15 +162,15 @@ def test_dry_run_execution():
 
     # Test with basic configuration
     try:
-        # First check if main_v2.py exists and can be imported
-        if not os.path.exists('main_v2.py'):
-            print("❌ main_v2.py not found")
+        # First check if agent.py exists and can be imported
+        if not os.path.exists('agent.py'):
+            print("❌ agent.py not found")
             return False
 
         # Test dry-run mode with basic config
         result = subprocess.run([
             sys.executable, 'quickstart.py',
-            '--dry-run', '-c', 'config/telegraf_basic.toml'
+            '--dry-run', '-c', 'config/system_basic.toml'
         ], capture_output=True, text=True, timeout=20)
 
         if result.returncode == 0:
@@ -278,7 +278,7 @@ def run_performance_check():
         start_time = time.time()
 
         result = subprocess.run([
-            sys.executable, 'validate_config.py', 'config/production_config.toml'
+            sys.executable, 'validate_config.py', 'config/production.toml'
         ], capture_output=True, text=True, timeout=5)
 
         load_time = time.time() - start_time

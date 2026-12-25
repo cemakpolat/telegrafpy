@@ -41,7 +41,7 @@ COPY . .
 # Create necessary directories and set permissions
 RUN mkdir -p /var/log/telegrafpy /var/lib/telegrafpy/data \
     && chown -R telegrafpy:telegrafpy /app /var/log/telegrafpy /var/lib/telegrafpy \
-    && chmod +x main_v2.py
+    && chmod +x agent.py
 
 # Set environment variables
 ENV PATH="/home/telegrafpy/.local/bin:$PATH"
@@ -64,4 +64,4 @@ EXPOSE 8086 9090
 ENTRYPOINT ["dumb-init", "--"]
 
 # Default command (can be overridden)
-CMD ["python", "main_v2.py", "--config", "/app/config/telegrafpy.toml"]
+CMD ["python", "agent.py", "--config", "/app/config/telegrafpy.toml"]

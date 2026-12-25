@@ -29,7 +29,7 @@ services:
       context: ..
       dockerfile: Dockerfile
     container_name: tp-agent
-    command: ["python", "main_v2.py", "--config", "/app/config/telegrafpy.toml"]
+    command: ["python", "agent.py", "--config", "/app/config/telegrafpy.toml"]
     volumes:
       - ./configs/http_test.toml:/app/config/telegrafpy.toml:ro
       - ./out:/var/lib/telegrafpy/data

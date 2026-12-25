@@ -331,7 +331,7 @@ No Kubernetes, Kafka, or Spark required (though you *can* use them for scale-out
 
 3. Run:
    ```bash
-   python main_v2.py --config telegrafpy.toml
+   python agent.py --config telegrafpy.toml
    ```
 
 4. See metrics in `metrics.jsonl`

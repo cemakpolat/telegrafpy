@@ -36,12 +36,12 @@ Repository = "https://github.com/cemakpolat/telegrafpy"
 "Bug Tracker" = "https://github.com/cemakpolat/telegrafpy/issues"
 
 [project.scripts]
-telegrafpy = "main_v2:cli"
+telegrafpy = "agent:cli"
 telegrafpy-quickstart = "quickstart:main"
 telegrafpy-validate = "validate_config:main"
 
 [tool.setuptools]
-py-modules = ["main_v2", "base", "filter", "quickstart", "validate_config"]
+py-modules = ["agent", "base", "filter", "quickstart", "validate_config"]
 
 [tool.setuptools.packages.find]
 include = ["plugins*", "core*", "extensions*"]

@@ -35,7 +35,7 @@ class AgenticExtension:
     """
     Assembles the full agentic layer and wires it to the existing pipeline.
 
-    Usage (inside ExtensionManager or main_v2.py):
+    Usage (inside ExtensionManager or agent.py):
         ext = AgenticExtension(config_dict, pipeline, plugin_manager)
         ext.start()
         ...

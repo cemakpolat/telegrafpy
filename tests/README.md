@@ -92,7 +92,7 @@ python tests/simulate_devices.py all
 2. **Run TelegrafPy**:
    ```bash
    # Terminal 4: TelegrafPy with test config
-   python main.py --config config/test_config.toml
+   python main.py --config config/all_protocols_test.toml
    ```
 
 3. **Validate Communication**:

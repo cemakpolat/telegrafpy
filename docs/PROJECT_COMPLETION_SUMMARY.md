@@ -75,12 +75,12 @@ TelegrafPy has been successfully transformed from a basic metrics collection sys
 
 | Template | Use Case | Complexity | Extensions |
 |----------|----------|------------|------------|
-| `telegraf_basic.toml` | System monitoring | Beginner | None |
-| `phase2_ml_config.toml` | Anomaly detection | Intermediate | ML |
-| `phase2_streaming_config.toml` | Real-time analytics | Intermediate | Streaming |
-| `phase2_web_config.toml` | REST API management | Intermediate | Web API |
-| `phase2_cloud_config.toml` | AWS monitoring | Advanced | Cloud |
-| `production_config.toml` | Enterprise deployment | Advanced | All features |
+| `system_basic.toml` | System monitoring | Beginner | None |
+| `ml.toml` | Anomaly detection | Intermediate | ML |
+| `streaming.toml` | Real-time analytics | Intermediate | Streaming |
+| `web_api.toml` | REST API management | Intermediate | Web API |
+| `cloud.toml` | AWS monitoring | Advanced | Cloud |
+| `production.toml` | Enterprise deployment | Advanced | All features |
 
 ## 🛠️ User Tools Created
 
@@ -102,7 +102,7 @@ python check_deployment_readiness.py   # Production readiness
 
 ### 3. Development & Debug
 ```bash
-python main_v2.py --debug              # Debug mode
+python agent.py --debug              # Debug mode
 python quickstart.py --dry-run         # Safe testing
 docker-compose up telegrafpy-core      # Container deployment
 ```
@@ -170,10 +170,10 @@ docker-compose --profile full up               # Complete stack
 python check_deployment_readiness.py
 
 # 2. Validate configuration
-python validate_config.py config/production_config.toml
+python validate_config.py config/production.toml
 
 # 3. Deploy
-python main_v2.py --config config/production_config.toml
+python agent.py --config config/production.toml
 ```
 
 ## 📊 Testing Results
@@ -225,7 +225,7 @@ TelegrafPy is now enterprise-ready with:
 1. **Quick Start**: `python quickstart.py`
 2. **Check Dependencies**: `python quickstart.py --check-deps`
 3. **Choose Configuration**: Review templates in `config/`
-4. **Deploy**: `python main_v2.py --config your_config.toml`
+4. **Deploy**: `python agent.py --config your_config.toml`
 
 ### Advanced Usage
 1. **Enable Extensions**: Install optional dependencies

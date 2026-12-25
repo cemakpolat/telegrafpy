@@ -109,7 +109,7 @@ def test_basic_config_validation():
         # Test with our validation script
         import subprocess
         result = subprocess.run([
-            sys.executable, 'validate_config.py', 'config/telegraf_basic.toml'
+            sys.executable, 'validate_config.py', 'config/system_basic.toml'
         ], capture_output=True, text=True)
 
         if result.returncode == 0:

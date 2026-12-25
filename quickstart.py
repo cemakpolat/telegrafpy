@@ -89,12 +89,12 @@ def list_configurations():
     print("📋 Available configuration templates:")
 
     configs = {
-        'telegraf_basic.toml': 'Basic system monitoring (beginner)',
-        'phase2_ml_config.toml': 'Machine learning anomaly detection',
-        'phase2_streaming_config.toml': 'Real-time stream processing',
-        'phase2_web_config.toml': 'Web API management interface',
-        'phase2_cloud_config.toml': 'AWS cloud monitoring',
-        'production_config.toml': 'Full production setup'
+        'system_basic.toml': 'Basic system monitoring (beginner)',
+        'ml.toml': 'Machine learning anomaly detection',
+        'streaming.toml': 'Real-time stream processing',
+        'web_api.toml': 'Web API management interface',
+        'cloud.toml': 'AWS cloud monitoring',
+        'production.toml': 'Full production setup'
     }
 
     for config, description in configs.items():
@@ -106,7 +106,7 @@ def run_telegrafpy(config_path, dry_run=False):
     """Run TelegrafPy with specified configuration"""
     print(f"🚀 Starting TelegrafPy with {config_path}")
 
-    cmd = [sys.executable, 'main_v2.py', '--config', config_path]
+    cmd = [sys.executable, 'agent.py', '--config', config_path]
     if dry_run:
         cmd.append('--dry-run')
 
@@ -119,7 +119,7 @@ def run_telegrafpy(config_path, dry_run=False):
 
 def main():
     parser = argparse.ArgumentParser(description='TelegrafPy Quick Start')
-    parser.add_argument('--config', '-c', default='config/telegraf_basic.toml',
+    parser.add_argument('--config', '-c', default='config/system_basic.toml',
                        help='Configuration file to use')
     parser.add_argument('--list-configs', '-l', action='store_true',
                        help='List available configurations')

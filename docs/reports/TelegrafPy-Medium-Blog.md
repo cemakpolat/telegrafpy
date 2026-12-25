@@ -754,7 +754,7 @@ pip install -r requirements.txt
 python quickstart.py
 
 # Or run manually
-python main_v2.py --config config/telegraf_basic.toml
+python agent.py --config config/system_basic.toml
 
 # Validate configuration
 python validate_config.py config/your_config.toml

@@ -213,7 +213,7 @@ except Exception as e:
 
 ```bash
 # Run full test suite
-python3 test_ml_framework.py
+python3 tests/scripts/test_ml_framework.py
 
 # Test specific detector
 python3 -c "

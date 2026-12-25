@@ -7,7 +7,7 @@ services:
     restart: unless-stopped
     volumes:
       # Configuration file (customize as needed)
-      - ./config/production_config.toml:/app/config/telegrafpy.toml:ro
+      - ./config/production.toml:/app/config/telegrafpy.toml:ro
       # Log directory
       - telegrafpy-logs:/var/log/telegrafpy
       # Data directory for file outputs

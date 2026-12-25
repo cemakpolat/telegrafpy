@@ -140,7 +140,7 @@ port = 8080
 
 ### Plugin Loading Strategy
 ```python
-# In main_v2.py - minimal changes
+# In agent.py - minimal changes
 def initialize_extensions(self):
     """Initialize Phase 2 extensions only if available and enabled"""
     if not self.config.get('extensions', {}).get('ml_enabled', False):

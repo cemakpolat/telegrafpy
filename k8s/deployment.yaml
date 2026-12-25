@@ -29,8 +29,8 @@ spec:
         - name: telegrafpy-agent
           image: telegrafpy:latest        # replace with your registry/image:tag
           imagePullPolicy: IfNotPresent
-          command: ["python", "-m", "main_v2"]
-          args: ["--config", "/config/telegrafpy.toml", "--agentic-config", "/config/agentic_config.toml"]
+          command: ["python", "-m", "agent"]
+          args: ["--config", "/config/telegrafpy.toml", "--agentic-config", "/config/agentic.toml"]
 
           ports:
             - name: dashboard

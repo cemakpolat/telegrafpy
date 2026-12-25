@@ -15,7 +15,7 @@ def check_file_structure():
     print("📁 Checking File Structure...")
 
     required_files = [
-        'main_v2.py',
+        'agent.py',
         'base.py',
         'quickstart.py',
         'validate_config.py',
@@ -59,12 +59,12 @@ def check_configuration_completeness():
     print("\n⚙️  Checking Configuration Completeness...")
 
     required_configs = [
-        ('config/telegraf_basic.toml', 'Basic system monitoring'),
-        ('config/production_config.toml', 'Production deployment'),
-        ('config/phase2_ml_config.toml', 'ML anomaly detection'),
-        ('config/phase2_streaming_config.toml', 'Real-time processing'),
-        ('config/phase2_web_config.toml', 'Web API management'),
-        ('config/phase2_cloud_config.toml', 'Cloud monitoring')
+        ('config/system_basic.toml', 'Basic system monitoring'),
+        ('config/production.toml', 'Production deployment'),
+        ('config/ml.toml', 'ML anomaly detection'),
+        ('config/streaming.toml', 'Real-time processing'),
+        ('config/web_api.toml', 'Web API management'),
+        ('config/cloud.toml', 'Cloud monitoring')
     ]
 
     all_valid = True
@@ -349,7 +349,7 @@ def main():
         print("2. Install required dependencies: pip install -r requirements.txt")
         print("3. Choose appropriate configuration for your environment")
         print("4. Run: python quickstart.py --check-deps")
-        print("5. Deploy: python main_v2.py --config your_config.toml")
+        print("5. Deploy: python agent.py --config your_config.toml")
         return 0
 
     elif readiness_score >= 70:

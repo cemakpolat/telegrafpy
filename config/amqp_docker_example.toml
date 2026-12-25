@@ -1,6 +1,6 @@
 [global]
 
-# config/config.toml
+# config/mqtt_http_example.toml
 
 [inputs.amqp]
 host = "localhost"

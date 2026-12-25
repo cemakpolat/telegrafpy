@@ -1,6 +1,6 @@
 [global]
 
-# config/config.toml
+# config/mqtt_http_example.toml
 [inputs.kafka]
 bootstrap_servers = "localhost:9092"
 topic = "metrics"

@@ -4,7 +4,7 @@
 # (extensions/agentic/demo.py) against a MOCK pipeline with injectable anomalies,
 # so it needs NO external infrastructure and NO API key when run with --dry-run.
 # This file documents the equivalent settings if you instead run the agentic
-# layer against the real pipeline via main_v2.py.
+# layer against the real pipeline via agent.py.
 
 [global]
 debug = false

@@ -83,7 +83,7 @@ ERROR - Failed to load configuration: Key name found without value. Reached end 
 **Solution**:
 - **Fixed inline tables**: Changed `headers = {"key" = "value"}` to `headers.key = "value"`
 - **Configuration validation**: Added validation tools to catch syntax errors early
-- **Template completion**: Created missing `telegraf_basic.toml` configuration file
+- **Template completion**: Created missing `system_basic.toml` configuration file
 
 **Code Changes**:
 ```toml
@@ -129,7 +129,7 @@ python quickstart.py --check-deps
 python quickstart.py --list-configs
 
 # Validate specific configuration
-python quickstart.py --validate-only -c config/phase2_ml_config.toml
+python quickstart.py --validate-only -c config/ml.toml
 
 # Run with guided setup
 python quickstart.py
@@ -153,28 +153,28 @@ python test_fixes_minimal.py
 
 | Template | Purpose | Extensions | Complexity |
 |----------|---------|------------|------------|
-| `telegraf_basic.toml` | System monitoring | None | Beginner |
-| `phase2_ml_config.toml` | Anomaly detection | ML | Intermediate |
-| `phase2_streaming_config.toml` | Real-time analytics | Streaming | Intermediate |
-| `phase2_web_config.toml` | REST API management | Web API | Intermediate |
-| `phase2_cloud_config.toml` | AWS monitoring | Cloud | Advanced |
-| `production_config.toml` | Full enterprise setup | All features | Advanced |
+| `system_basic.toml` | System monitoring | None | Beginner |
+| `ml.toml` | Anomaly detection | ML | Intermediate |
+| `streaming.toml` | Real-time analytics | Streaming | Intermediate |
+| `web_api.toml` | REST API management | Web API | Intermediate |
+| `cloud.toml` | AWS monitoring | Cloud | Advanced |
+| `production.toml` | Full enterprise setup | All features | Advanced |
 
 ### Validation Status
 All configuration templates have been validated and pass TOML syntax checking:
-- ✅ `telegraf_basic.toml` - 7 sections, basic system monitoring
-- ✅ `production_config.toml` - 7 sections, full feature set
-- ✅ `phase2_ml_config.toml` - 9 sections, ML anomaly detection
-- ✅ `phase2_streaming_config.toml` - 8 sections, real-time processing
-- ✅ `phase2_web_config.toml` - 9 sections, web API management
-- ✅ `phase2_cloud_config.toml` - 9 sections, AWS integration
+- ✅ `system_basic.toml` - 7 sections, basic system monitoring
+- ✅ `production.toml` - 7 sections, full feature set
+- ✅ `ml.toml` - 9 sections, ML anomaly detection
+- ✅ `streaming.toml` - 8 sections, real-time processing
+- ✅ `web_api.toml` - 9 sections, web API management
+- ✅ `cloud.toml` - 9 sections, AWS integration
 
 ## 🚀 Improved User Experience
 
 ### Before Fixes
 ```bash
 # User experience was poor
-python main_v2.py --config config/production_config.toml
+python agent.py --config config/production.toml
 # -> Cryptic TOML syntax errors
 # -> Plugin import failures
 # -> No guidance on what went wrong

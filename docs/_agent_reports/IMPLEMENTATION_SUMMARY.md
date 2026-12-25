@@ -316,7 +316,7 @@ telegrafpy/
 ## Testing & Verification
 
 ### Test Suite
-Run: `python3 test_ml_framework.py`
+Run: `python3 tests/scripts/test_ml_framework.py`
 
 **Coverage:**
 - ✅ MLConfig serialization

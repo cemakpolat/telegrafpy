@@ -259,7 +259,7 @@ Comprehensive test suite in `test_ml_framework.py`:
 
 **Run tests:**
 ```bash
-python3 test_ml_framework.py
+python3 tests/scripts/test_ml_framework.py
 ```
 
 ## Files Modified/Created

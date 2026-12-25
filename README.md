@@ -2,12 +2,15 @@
 
 TelegrafPy is a comprehensive, modular metrics collection platform inspired by Telegraf. It features a solid **Phase 1 core** with optional **Phase 2 extensions** for machine learning, streaming, web APIs, and cloud integrations.
 
+> **Status: beta.** The core pipeline (inputs → processors → aggregators → outputs) is tested and runs;
+> the ML, streaming, web, cloud and agentic extensions are experimental. Cloud support is AWS only.
+
 ## 🚀 Quick Start
 
 ### Prerequisites
-- Python 3.8+
+- Python 3.9+
 - Docker & Docker Compose (optional)
-- AWS/Azure/GCP credentials (for cloud extensions)
+- AWS credentials (for the cloud extension)
 
 ### Installation & First Run
 
@@ -16,14 +19,15 @@ TelegrafPy is a comprehensive, modular metrics collection platform inspired by T
 git clone <repository-url>
 cd telegrafpy
 
-# 2. Install core dependencies
-pip install -r requirements.txt
+# 2. Install (creates the `telegrafpy` command)
+pip install -e .
 
 # 3. Quick start (recommended)
 python quickstart.py
 
 # 4. Or run manually
-python main_v2.py --config config/telegraf_basic.toml
+telegrafpy --config config/system_basic.toml          # or: python agent.py --config ...
+telegrafpy --config config/system_basic.toml --validate-config   # check a config without starting
 
 # 5. Or start with Docker
 docker-compose up telegrafpy-core
@@ -32,7 +36,7 @@ docker-compose up telegrafpy-core
 ## 🌟 System Architecture
 
 ### Phase 1 - Core Platform (Always Available)
-Solid, production-ready foundation with 32+ plugins:
+The core pipeline, with 53 plugins (23 inputs, 7 processors, 7 aggregators, 16 outputs):
 
 ```mermaid
 graph LR
@@ -156,7 +160,7 @@ pip install -r requirements.txt
 
 2. **Run with Configuration**
 ```bash
-python main_v2.py --config config/production_config.toml
+python agent.py --config config/production.toml
 ```
 
 ### Docker Deployment
@@ -176,7 +180,7 @@ docker-compose --profile kafka --profile mqtt --profile monitoring up -d
 2. **Custom Configuration**
 ```bash
 # Use your own config file
-cp config/production_config.toml config/my_config.toml
+cp config/production.toml config/my_config.toml
 # Edit config/my_config.toml
 docker-compose up -d
 ```
@@ -189,11 +193,11 @@ TelegrafPy uses TOML configuration files. Choose the right template for your nee
 graph TD
     CONFIG[Configuration Templates]
 
-    CONFIG --> BASIC[telegraf_basic.toml<br/>Core Only]
-    CONFIG --> ML[phase2_ml_config.toml<br/>+ Machine Learning]
-    CONFIG --> STREAM[phase2_streaming_config.toml<br/>+ Real-time Processing]
-    CONFIG --> WEB[phase2_web_config.toml<br/>+ REST API Management]
-    CONFIG --> CLOUD[phase2_cloud_config.toml<br/>+ AWS Integration]
+    CONFIG --> BASIC[system_basic.toml<br/>Core Only]
+    CONFIG --> ML[ml.toml<br/>+ Machine Learning]
+    CONFIG --> STREAM[streaming.toml<br/>+ Real-time Processing]
+    CONFIG --> WEB[web_api.toml<br/>+ REST API Management]
+    CONFIG --> CLOUD[cloud.toml<br/>+ AWS Integration]
 
     BASIC --> USE1[System Monitoring<br/>Beginner]
     ML --> USE2[Anomaly Detection<br/>Intermediate]
@@ -477,7 +481,7 @@ python quickstart.py --list-configs
 
 ### Debug Mode
 ```bash
-python main_v2.py --config config.toml --debug
+python agent.py --config config.toml --debug
 python quickstart.py --dry-run -c config.toml  # Safe testing
 ```
 

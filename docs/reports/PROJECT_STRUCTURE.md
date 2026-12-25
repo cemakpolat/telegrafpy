@@ -2,7 +2,7 @@
 
 ## Root Files
 - `main.py` - Original main entry point
-- `main_v2.py` - Enhanced main entry point with advanced features
+- `agent.py` - Enhanced main entry point with advanced features
 - `quickstart.py` - Quick start script for easy setup
 - `base.py` - Base classes for plugins (Metric, InputPlugin, OutputPlugin, etc.)
 - `filter.py` - Filter implementation for metrics

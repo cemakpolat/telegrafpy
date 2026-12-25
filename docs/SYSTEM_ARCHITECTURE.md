@@ -286,7 +286,7 @@ This means:
 
 ## 7. Startup & configuration
 
-`main_v2.py` builds the pipeline, then conditionally initializes extensions:
+`agent.py` builds the pipeline, then conditionally initializes extensions:
 
 ```
 load config (TOML)
@@ -299,7 +299,7 @@ load config (TOML)
 Config lives in TOML: pipeline plugins under `[[inputs.*]]` / `[[outputs.*]]` /
 etc., and the agentic layer under `[agentic]` (model, `human_gate_risk_level`,
 `poll_interval_secs`, memory paths, API/security settings — see
-`config/agentic_config.toml`).
+`config/agentic.toml`).
 
 ---
 

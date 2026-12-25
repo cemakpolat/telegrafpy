@@ -7,7 +7,7 @@ metadata:
     app.kubernetes.io/name: telegrafpy
     app.kubernetes.io/component: metrics-pipeline
 data:
-  agentic_config.toml: |
+  agentic.toml: |
     [agentic]
     enabled = true
     model = "claude-sonnet-4-6"

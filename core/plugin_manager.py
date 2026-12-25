@@ -230,7 +230,7 @@ class PluginRegistry:
             self.register_aggregator(name, plugin_class)
 
 
-# Config keys every plugin may carry; the agent applies them (see main_v2._apply_common_config)
+# Config keys every plugin may carry; the agent applies them (see agent._apply_common_config)
 AGENT_KEYS = {"interval", "namepass", "namedrop", "tagpass", "tagdrop"}
 
 
@@ -521,7 +521,7 @@ class PluginManager:
         if accepts_kwargs:
             valid_params.update(extra)
         else:
-            # AGENT_KEYS are applied by the agent itself (main_v2), not the plugin
+            # AGENT_KEYS are applied by the agent itself (agent), not the plugin
             unknown = sorted(set(extra) - AGENT_KEYS)
             if unknown:
                 logging.warning(f"{plugin_class.__name__}: ignoring unknown config keys: {', '.join(unknown)}")
