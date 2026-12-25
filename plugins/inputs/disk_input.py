@@ -26,8 +26,10 @@ class DiskInputPlugin(InputPlugin):
     def gather(self) -> list[Metric]:
         metrics = []
 
-        # Get all disk partitions
-        partitions = psutil.disk_partitions()
+        # all=True: in a container "/" is an overlay, which psutil does not count as a
+        # physical disk. mount_points decides what is reported. The dict keeps the last
+        # of several mounts on one path, the one that is visible.
+        partitions = {p.mountpoint: p for p in psutil.disk_partitions(all=True)}.values()
 
         for partition in partitions:
             # Filter by mount points if specified
