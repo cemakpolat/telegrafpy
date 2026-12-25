@@ -8,7 +8,7 @@ paho-mqtt>=1.6.0
 
 # HTTP/API support
 requests>=2.25.0
-websockets>=10.0
+websockets>=16.1.1
 
 # Message queues
 kafka-python>=2.0.2
