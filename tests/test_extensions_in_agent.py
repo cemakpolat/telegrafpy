@@ -60,7 +60,8 @@ def free_port():
 
 
 def assert_not_listening(port):
-    with pytest.raises(ConnectionRefusedError):
+    # Windows drops the SYN to a closed port instead of refusing it
+    with pytest.raises((ConnectionRefusedError, TimeoutError)):
         socket.create_connection(("127.0.0.1", port), timeout=2).close()
 
 

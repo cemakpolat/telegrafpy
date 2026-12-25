@@ -92,7 +92,7 @@ class ConfigFileWatcher(FileSystemEventHandler):
 
     def __init__(self, config_manager: 'ConfigManager'):
         self.config_manager = config_manager
-        self.last_modified = {}
+        self._pending: Optional[asyncio.TimerHandle] = None
 
     def on_modified(self, event):
         """Handle file modification events"""
@@ -103,20 +103,18 @@ class ConfigFileWatcher(FileSystemEventHandler):
         if not file_path.endswith(('.toml', '.conf')):
             return
 
-        # Debounce rapid file changes
-        current_time = time.time()
-        if file_path in self.last_modified:
-            if current_time - self.last_modified[file_path] < 1.0:  # 1 second debounce
-                return
-
-        self.last_modified[file_path] = current_time
-
-        # Trigger config reload
-        logging.info(f"Configuration file changed: {file_path}")
         # This runs on the watchdog thread; hand the reload to the agent's event loop
         loop = self.config_manager.loop
         if loop and not loop.is_closed():
-            asyncio.run_coroutine_threadsafe(self.config_manager.handle_file_change(file_path), loop)
+            loop.call_soon_threadsafe(self._schedule, loop, file_path)
+
+    def _schedule(self, loop: asyncio.AbstractEventLoop, file_path: str):
+        """Reload 0.5s after the *last* event, so a burst of writes gives one reload
+        and it reads the final content."""
+        if self._pending:
+            self._pending.cancel()
+        self._pending = loop.call_later(
+            0.5, lambda: loop.create_task(self.config_manager.handle_file_change(file_path)))
 
 
 class ConfigManager:
@@ -161,7 +159,8 @@ class ConfigManager:
             logging.info(f"Received signal {signum}, reloading configuration...")
             asyncio.create_task(self.reload_config())
 
-        signal.signal(signal.SIGHUP, reload_handler)
+        if hasattr(signal, 'SIGHUP'):  # not on Windows; the file watcher still reloads there
+            signal.signal(signal.SIGHUP, reload_handler)
 
     def _initialize_secret_manager(self):
         """Initialize secret manager with configuration"""
@@ -187,7 +186,7 @@ class ConfigManager:
     def load_initial_config(self) -> bool:
         """Load initial configuration"""
         try:
-            with open(self.config_path, 'r') as f:
+            with open(self.config_path, 'r', encoding='utf-8') as f:
                 config_content = f.read()
                 self.current_config = toml.loads(config_content)
 
@@ -290,7 +289,7 @@ class ConfigManager:
             return
 
         # Only process changes to our config file
-        if Path(file_path) != self.config_path:
+        if Path(file_path).resolve() != self.config_path.resolve():
             return
 
         await self.reload_config()
@@ -300,7 +299,7 @@ class ConfigManager:
         with self._lock:
             try:
                 # Read new configuration
-                with open(self.config_path, 'r') as f:
+                with open(self.config_path, 'r', encoding='utf-8') as f:
                     new_content = f.read()
                     new_config = toml.loads(new_content)
 

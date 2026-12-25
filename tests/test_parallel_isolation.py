@@ -111,6 +111,28 @@ def test_originals_emitted_once_with_several_aggregators():
     assert agent.internal_metrics["total_metrics_processed"] == 5  # 3 originals + 2 aggregates
 
 
+def test_last_of_two_quick_config_writes_wins(tmp_path):
+    from types import SimpleNamespace
+    from core.config_manager import ConfigFileWatcher
+
+    async def run():
+        reads = []
+
+        async def reload(path):
+            reads.append(content[0])
+
+        watcher = ConfigFileWatcher(SimpleNamespace(loop=asyncio.get_running_loop(), handle_file_change=reload))
+        event = SimpleNamespace(is_directory=False, src_path="c.toml")
+        for text in ("half written", "final"):
+            content = [text]
+            watcher.on_modified(event)
+            await asyncio.sleep(0.1)
+        await asyncio.sleep(0.8)
+        return reads
+
+    assert asyncio.run(run()) == ["final"]
+
+
 def test_config_file_change_reaches_event_loop_from_watcher_thread(tmp_path):
     from core.config_manager import ConfigManager
 

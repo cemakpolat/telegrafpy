@@ -125,7 +125,10 @@ class PercentileAggregator(AggregatorPlugin):
         if metric_key not in self.metric_windows:
             return []
 
-        cutoff_time = current_time - self.window_size_secs
+        # The window ends at the newest sample, not at the wall clock: a flush runs up to
+        # a period (plus batching delay) later, and must not expire what it should report.
+        newest = max((ts for ts, _ in self.metric_windows[metric_key]), default=current_time)
+        cutoff_time = min(current_time, newest) - self.window_size_secs
 
         # Filter to values within window
         valid_values = []

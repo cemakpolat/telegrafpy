@@ -937,6 +937,8 @@ async def main():
 
 def cli():
     """Sync entry point (console script: telegrafpy)"""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")  # Windows code pages cannot print every symbol
     try:
         asyncio.run(main())
     except KeyboardInterrupt:

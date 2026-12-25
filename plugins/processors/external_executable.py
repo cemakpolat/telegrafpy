@@ -28,7 +28,10 @@ class External_executableProcessor(Processor):
         """Validate that the command exists and is executable"""
         try:
             # Parse command safely
-            cmd_parts = shlex.split(self.command)
+            if os.name == "nt":  # POSIX rules would eat the backslashes in Windows paths
+                cmd_parts = [part.strip('"') for part in shlex.split(self.command, posix=False)]
+            else:
+                cmd_parts = shlex.split(self.command)
             if not cmd_parts:
                 raise ValueError("Empty command")
 

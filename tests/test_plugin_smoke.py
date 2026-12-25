@@ -365,6 +365,17 @@ def test_moving_average_aggregator():
     assert out[0].name == "load_ma" and out[0].fields == {"v_ma_60s": 15.0}
 
 
+def test_late_flush_keeps_the_window():
+    """Samples older than window_size_secs at flush time are still reported."""
+    from plugins.aggregators.moving_average_aggregator import MovingAverageAggregator
+    from plugins.aggregators.percentile_aggregator import PercentileAggregator
+    values = series("load", "v", [10, 20, 30], start=int(time.time()) - 300, step=1)
+    ma = make(MovingAverageAggregator, period=60, method="simple", window_size_secs=60)
+    assert run_window(ma, values)[1][0].fields == {"v_ma_60s": 20.0}
+    pct = make(PercentileAggregator, period=60, percentiles=[50], window_size_secs=60)
+    assert run_window(pct, values)[1][0].fields == {"v_p50": 20.0}
+
+
 def test_rate_aggregator():
     from plugins.aggregators.rate_aggregator import RateAggregator
     for method, name, field, expected in (("rate_per_sec", "net_rate", "rate_bytes", 5.0),
@@ -657,12 +668,13 @@ def test_x509_cert_input_url(certificate):
 
 def test_disk_input():
     from plugins.inputs.disk_input import DiskInputPlugin
-    (metric,) = make(DiskInputPlugin, mount_points=["/"], interval=30).gather()
-    assert metric.name == "disk" and metric.tags["path"] == "/" and metric.tags["host"]
+    root = Path(sys.executable).anchor  # "/" or "C:\\"
+    (metric,) = make(DiskInputPlugin, mount_points=[root], interval=30).gather()
+    assert metric.name == "disk" and metric.tags["path"] == root and metric.tags["host"]
     fields = metric.fields
     assert fields["total"] > 0 and 0 <= fields["used_percent"] <= 100
     assert fields["used"] + fields["free"] <= fields["total"]
-    assert make(DiskInputPlugin, mount_points=["/"], namedrop=["disk"]).gather() == []
+    assert make(DiskInputPlugin, mount_points=[root], namedrop=["disk"]).gather() == []
 
 
 class _Cursor:
