@@ -1,0 +1,31 @@
+# The .deb and .rpm packages, built by packaging/linux/build.sh with https://nfpm.goreleaser.com
+name: telegrafpy
+arch: ${ARCH}
+version: ${VERSION}
+maintainer: TelegrafPy <cemakpolat@users.noreply.github.com>
+description: Metrics agent in Python, modelled on Telegraf
+homepage: https://github.com/cemakpolat/telegrafpy
+license: MIT
+contents:
+  - src: /in/telegrafpy
+    dst: /usr/bin/telegrafpy
+    file_info: {mode: 0755}
+  - src: /in/telegrafpy.service
+    dst: /usr/lib/systemd/system/telegrafpy.service
+    file_info: {mode: 0644}
+  # Updates keep a changed configuration
+  - src: config/system_basic.toml
+    dst: /etc/telegrafpy/telegrafpy.toml
+    type: config|noreplace
+    file_info: {mode: 0644}
+  - src: LICENSE
+    dst: /usr/share/doc/telegrafpy/copyright
+    file_info: {mode: 0644}
+scripts:
+  postinstall: packaging/linux/postinstall.sh
+  preremove: packaging/linux/preremove.sh
+  postremove: packaging/linux/postremove.sh
+overrides:
+  # The program is built on Ubuntu 22.04 and needs its glibc or newer
+  deb: {depends: ["libc6 (>= 2.35)", passwd]}
+  rpm: {depends: ["glibc >= 2.35", shadow-utils]}

@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### Added
+- `.deb` and `.rpm` packages for Linux on Intel/AMD and ARM, with the systemd service. See "Running as
+  a Linux Service" in `docs/GETTING_STARTED.md`.
+
 ### Fixed
 - Kubernetes input: InfluxDB no longer rejects values because a field changes between integer and
   decimal. `k8s/rbac.yaml` gives it the permissions that it needs in the cluster.

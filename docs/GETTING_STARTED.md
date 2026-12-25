@@ -506,6 +506,26 @@ docker-compose up -d
 
 ## Running as a Linux Service
 
+### With a package
+
+For systems with systemd and glibc 2.35 or newer, such as Ubuntu 22.04, Debian 12 and Fedora. Releases after 1.0.1 have a `.deb` and an `.rpm` for Intel/AMD and ARM processors. Download the one for your system from the [releases](https://github.com/cemakpolat/telegrafpy/releases), then:
+
+```bash
+sudo apt install ./telegrafpy_*.deb     # Ubuntu, Debian
+sudo dnf install ./telegrafpy-*.rpm     # Fedora
+
+sudo nano /etc/telegrafpy/telegrafpy.toml
+sudo systemctl enable --now telegrafpy
+```
+
+- To update, install the newer package the same way. It keeps your configuration and restarts the service if it is running.
+- `apt remove` and `dnf remove` keep the data and a changed configuration (`dnf` renames it to `telegrafpy.toml.rpmsave`). `apt purge` deletes both, and the logs.
+- To build the packages yourself: `packaging/linux/build.sh`. To test them in containers: `packaging/linux/try.sh`.
+
+The notes on folders, logs and secrets below apply here too.
+
+### From the source code
+
 `systemd/telegrafpy.service` starts the agent at boot, restarts it after a crash and gives it only the rights it needs. It expects the code in `/opt/telegrafpy`:
 
 ```bash

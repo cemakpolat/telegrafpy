@@ -47,6 +47,15 @@ jobs:
         "out/${{ matrix.name }}" --config try.toml --validate-config | tee log.txt
         ! grep "Error discovering plugin" log.txt
 
+    - name: Build and try the Linux packages
+      if: runner.os == 'Linux'
+      run: |
+        arch="${{ matrix.name }}"; arch="${arch##*-}"
+        version=$(python -c "import base; print(base.__version__)")
+        packaging/linux/build.sh "out/${{ matrix.name }}" "$arch" "$version" out
+        packaging/linux/build.sh "out/${{ matrix.name }}" "$arch" 0.0.1 old
+        for kind in deb rpm; do packaging/linux/try.sh old/*.$kind out/*.$kind; done
+
     - name: Try the Windows service and ping
       if: runner.os == 'Windows'
       shell: pwsh
@@ -55,7 +64,7 @@ jobs:
     - uses: actions/upload-artifact@v4
       with:
         name: ${{ matrix.name }}
-        path: out/${{ matrix.name }}
+        path: out/
 
   create-release:
     if: startsWith(github.ref, 'refs/tags/')
