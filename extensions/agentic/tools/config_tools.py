@@ -119,7 +119,7 @@ def build_config_tools(config_path: Optional[str] = None, backup_dir: str = "./d
                 },
                 "required": [],
             },
-            risk_level=RiskLevel.READ,
+            risk_level=RiskLevel.LOW,  # writes a file
             handler=backup_config,
             category="config",
         ),

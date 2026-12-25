@@ -75,6 +75,7 @@ def test_dry_run_always_executes_nothing(registry, event_bus, tmp_path, mock_plu
     mock_plugin_mgr.pause_plugin = MagicMock()
     agent = make_agent(registry, event_bus, tmp_path, dry_run_always=True)
     assert "'dry_run': True" in call(agent, "pause_plugin", {"name": "cpu"})
+    assert "'dry_run': True" in call(agent, "backup_config", {})  # writes a file
     mock_plugin_mgr.pause_plugin.assert_not_called()
     assert "'success': True" in call(agent, "list_plugins", {})  # READ tools still run
 

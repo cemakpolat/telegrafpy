@@ -305,6 +305,18 @@ port = 9090
 path = "/metrics"
 ```
 
+## 🤖 Connect Claude or Another AI Agent (MCP)
+
+A running TelegrafPy can serve its collected metrics and health to any MCP client, read-only:
+
+```bash
+pip install "mcp>=2,<3"
+# in the [agentic] section of your config: enabled = true, mcp_enabled = true
+claude mcp add --transport http telegrafpy http://127.0.0.1:8081/mcp
+```
+
+No Anthropic API key is needed. See [MCP Server](docs/AGENTIC_API.md#mcp-server) for the tools and access control.
+
 ## 🔌 Plugin Development
 
 ### Creating an Input Plugin

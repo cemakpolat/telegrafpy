@@ -222,7 +222,8 @@ class TelegrafPyV2:
 
         # Validate agentic config if enabled
         agentic_cfg = self.config.get('agentic', {})
-        if agentic_cfg.get('enabled', False):
+        # The MCP server runs without the LLM agents, so it needs neither of these
+        if agentic_cfg.get('enabled', False) and not agentic_cfg.get('mcp_enabled', False):
             if not AGENTIC_IMPORT_OK:
                 errors.append("Agentic extension enabled but 'anthropic' package not installed")
             elif not agentic_cfg.get('anthropic_api_key') and not os.environ.get('ANTHROPIC_API_KEY'):
@@ -611,6 +612,14 @@ class TelegrafPyV2:
                 except Exception as e:
                     logging.error(f"Processor {processor.__class__.__name__} failed, skipped for this batch: {e}")
                     self.internal_metrics["errors"] += 1
+
+            # Remember current values for the agentic tools. Here, so that processors have
+            # already filtered them and aggregators have not yet dropped the originals.
+            if self.agentic and self.agentic.observer:
+                try:
+                    self.agentic.observer.record_metrics(current_metrics_in_pipeline)
+                except Exception as e:
+                    logging.error(f"Could not record latest metrics: {e}")
 
             # 2. Apply Aggregator Plugins
             # Aggregators often buffer metrics internally and only produce aggregated

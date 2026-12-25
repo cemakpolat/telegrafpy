@@ -28,6 +28,9 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 
+[project.optional-dependencies]
+mcp = ["mcp>=2,<3"]
+
 [project.urls]
 Homepage = "https://github.com/cemakpolat/telegrafpy"
 Documentation = "https://github.com/cemakpolat/telegrafpy/blob/main/docs/GETTING_STARTED.md"

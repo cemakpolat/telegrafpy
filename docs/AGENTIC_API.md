@@ -24,6 +24,7 @@ alongside the five AI agents.
 5. [Tool Risk Levels](#tool-risk-levels)
 6. [Incident Lifecycle](#incident-lifecycle)
 7. [Example Workflows](#example-workflows)
+8. [MCP Server](#mcp-server)
 
 ---
 
@@ -34,6 +35,7 @@ alongside the five AI agents.
 | REST API + Dashboard | `http://localhost:8080` |
 | Prometheus metrics | `http://localhost:8080/metrics` |
 | WebSocket NL | `ws://localhost:8765` |
+| MCP (off by default) | `http://localhost:8081/mcp` |
 
 Configure host/port in `config/agentic.toml` or the `[agentic]` section.
 
@@ -257,7 +259,7 @@ List all registered tools with their risk levels and categories.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `category` | string | `""` | Filter by category: `pipeline`, `metric`, `plugin`, `config`, `output` |
+| `category` | string | `""` | Filter by category: `pipeline`, `metrics`, `plugin`, `config`, `output` |
 
 **Response** `application/json`:
 
@@ -265,12 +267,12 @@ List all registered tools with their risk levels and categories.
 {
   "tools": [
     {"name": "get_pipeline_status",   "risk": "READ", "category": "pipeline"},
-    {"name": "get_throughput_trend",  "risk": "READ", "category": "metric"},
-    {"name": "reconfigure_plugin",    "risk": "MED",  "category": "plugin"},
+    {"name": "get_latest_metrics",    "risk": "READ", "category": "metrics"},
+    {"name": "reconfigure_plugin",    "risk": "HIGH", "category": "plugin"},
     {"name": "disable_output",        "risk": "HIGH", "category": "output"},
     {"name": "rollback_config",       "risk": "HIGH", "category": "config"}
   ],
-  "count": 25
+  "count": 26
 }
 ```
 
@@ -491,8 +493,8 @@ human_gate_risk_level = "HIGH"   # gate only HIGH-risk tools (default)
 
 | Level | Value | Requires gate | Examples |
 |-------|-------|--------------|---------|
-| `READ` | 0 | Never | `get_pipeline_status`, `get_throughput_trend`, `list_plugins` |
-| `LOW` | 1 | If gate ≤ LOW | `get_metric_history`, `get_error_analysis` |
+| `READ` | 0 | Never | `get_pipeline_status`, `get_latest_metrics`, `list_plugins` |
+| `LOW` | 1 | If gate ≤ LOW | `backup_config`, `resume_plugin`, `create_alert_rule` |
 | `MED` | 2 | If gate ≤ MED | `pause_plugin`, `silence_alert` |
 | `HIGH` | 3 | Always (default) | `disable_output`, `rollback_config`, `reconfigure_plugin` |
 
@@ -624,3 +626,35 @@ kubectl rollout status deploy/telegrafpy-agent -n telegrafpy
 # Forward the dashboard locally:
 kubectl port-forward svc/telegrafpy-agent 8080:8080 -n telegrafpy
 ```
+
+---
+
+## MCP Server
+
+Lets an external agent (Claude Code, or any MCP client) query a running telegrafpy.
+
+```bash
+pip install "mcp>=2,<3"
+```
+
+```toml
+[agentic]
+enabled = true
+mcp_enabled = true
+```
+
+```bash
+claude mcp add --transport http telegrafpy http://127.0.0.1:8081/mcp
+```
+
+- Only `READ` tools are listed or callable. Every call is written to the audit log
+  with agent `mcp`.
+- `get_latest_metrics` returns the newest collected value of each series, filtered by
+  name (`cpu*`) and tags. `age_secs` shows how fresh it is: a source that stopped
+  reporting keeps its last value. `query_metrics` is different: it returns the history
+  of telegrafpy's own pipeline figures, such as throughput.
+- No Anthropic key is needed. Without one, telegrafpy runs its monitoring loop and the
+  MCP server but none of its own LLM agents, REST API or dashboard.
+- With `api_key_required = true`, clients send `Authorization: Bearer <key>` or
+  `X-API-Key: <key>`. A `mcp_host` other than loopback is refused without it. The server
+  speaks plain HTTP, so put TLS in front of it on an untrusted network.

@@ -42,6 +42,11 @@ class AgenticConfig:
     api_host: str = "127.0.0.1"             # "0.0.0.0" to expose it; then set an API key
     api_port: int = 8080
 
+    # MCP server: read-only tools for external agents (needs no Anthropic key)
+    mcp_enabled: bool = False
+    mcp_host: str = "127.0.0.1"             # any other host requires api_key_required
+    mcp_port: int = 8081
+
     # Security
     api_rate_limit_rps: float = 10.0
     api_rate_limit_burst: int = 30

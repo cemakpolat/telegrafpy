@@ -40,6 +40,12 @@ api_host = "127.0.0.1"              # "0.0.0.0" exposes it; /api/query and /api/
 api_port = 8080
 api_key_required = false            # key from api_key or env TELEGRAFPY_API_KEY, sent as X-API-Key
 
+# MCP server for external agents such as Claude Code. Read-only tools; works without
+# an Anthropic key. Requires: pip install "mcp>=2,<3"
+mcp_enabled = false
+mcp_host = "127.0.0.1"              # any other host requires api_key_required = true
+mcp_port = 8081
+
 # Natural Language WebSocket interface
 nl_interface_enabled = true
 nl_interface_host = "localhost"

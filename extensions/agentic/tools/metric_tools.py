@@ -2,6 +2,7 @@
 
 import math
 import time
+from fnmatch import fnmatchcase
 from typing import Any, Dict, List, Optional
 
 from extensions.agentic.tools.registry import RiskLevel, ToolDefinition
@@ -9,6 +10,32 @@ from extensions.agentic.tools.registry import RiskLevel, ToolDefinition
 
 def build_metric_tools(observer, episodic_memory) -> List[ToolDefinition]:
     """Return metric analysis tool definitions."""
+
+    def get_latest_metrics(
+        name: str = "*",
+        tags: Optional[Dict[str, str]] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        """Newest collected value of each series matching a name pattern and tags."""
+        series = observer.latest_metrics()
+        wanted = {k: str(v) for k, v in (tags or {}).items()}
+        found = [s for s in series if fnmatchcase(s["name"], name or "*")
+                 and all(str(s["tags"].get(k)) == v for k, v in wanted.items())]
+        found.sort(key=lambda s: (s["name"], str(sorted(s["tags"].items()))))
+        shown = found[:max(1, min(limit, 500))]
+        now = time.time()
+        result: Dict[str, Any] = {
+            "matched": len(found),
+            "returned": len(shown),
+            "metrics": [{
+                "name": s["name"], "tags": s["tags"], "fields": s["fields"],
+                "timestamp": s["timestamp"],
+                "age_secs": round(now - s["received_at"], 1),
+            } for s in shown],
+        }
+        if not found:
+            result["available_names"] = sorted({s["name"] for s in series})[:100]
+        return result
 
     def query_metrics(
         field: str,
@@ -80,6 +107,40 @@ def build_metric_tools(observer, episodic_memory) -> List[ToolDefinition]:
         return record
 
     return [
+        ToolDefinition(
+            name="get_latest_metrics",
+            description=(
+                "Get the newest value of the metrics telegrafpy collects from its inputs: CPU, "
+                "disk, MQTT and other device or sensor readings. One entry per metric name and "
+                "tag set, as seen after processors run. Check age_secs before relying on a value: "
+                "a source that stopped reporting keeps its last one. If nothing matches, "
+                "available_names lists what is being collected."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Metric name, case-sensitive; * and ? are wildcards, e.g. 'cpu*'",
+                        "default": "*",
+                    },
+                    "tags": {
+                        "type": "object",
+                        "description": "Only series carrying all these tag values, e.g. {\"host\": \"lab-1\"}",
+                        "additionalProperties": {"type": "string"},
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum series to return (1-500)",
+                        "default": 50,
+                    },
+                },
+                "required": [],
+            },
+            risk_level=RiskLevel.READ,
+            handler=get_latest_metrics,
+            category="metrics",
+        ),
         ToolDefinition(
             name="query_metrics",
             description=(

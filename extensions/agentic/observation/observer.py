@@ -1,8 +1,9 @@
 """SystemObserver — bridges the existing pipeline to the agentic layer."""
 
 import logging
+import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from typing import Any, Deque, Dict, List, Optional
 
 from extensions.agentic.observation.models import (
@@ -19,6 +20,9 @@ _THROUGHPUT_DROP_RATIO = 0.40   # alert if throughput falls by >40% vs baseline
 _ERROR_RATE_THRESHOLD = 0.05    # alert if errors/collected > 5%
 _QUEUE_FILL_RATIO = 0.85        # alert if queue > 85% full
 _DROP_RATIO = 0.02              # alert if dropped/collected > 2%
+
+# ponytail: fixed cap on remembered series, least recently updated goes first
+_MAX_SERIES = 10_000
 
 # Try to import ML components for anomaly detection
 try:
@@ -57,6 +61,9 @@ class SystemObserver:
         # Rolling history of snapshots for trend analysis
         self._history: Deque[PipelineSnapshot] = deque(maxlen=history_len)
         self._baseline_throughput: Optional[float] = None
+        # Latest collected value of every series, least recently updated first
+        self._latest: "OrderedDict[tuple, Dict[str, Any]]" = OrderedDict()
+        self._latest_lock = threading.Lock()
 
         # Initialize ML anomaly detector if available and enabled
         self._ml_detector: Optional[Any] = None
@@ -149,6 +156,25 @@ class SystemObserver:
             if val is not None:
                 results.append({"ts": s.timestamp, "value": val})
         return results
+
+    def record_metrics(self, metrics: List[Any]) -> None:
+        """Remember the newest value of each series (metric name + tags)."""
+        now = time.time()
+        with self._latest_lock:
+            for m in metrics:
+                tags = dict(m.tags or {})
+                key = (m.name, frozenset((k, str(v)) for k, v in tags.items()))
+                # Copied: later pipeline stages may modify the metric
+                self._latest[key] = {"name": m.name, "tags": tags, "fields": dict(m.fields),
+                                     "timestamp": m.timestamp, "received_at": now}
+                self._latest.move_to_end(key)
+            while len(self._latest) > _MAX_SERIES:
+                self._latest.popitem(last=False)
+
+    def latest_metrics(self) -> List[Dict[str, Any]]:
+        """The newest value of each series, in no particular order."""
+        with self._latest_lock:
+            return list(self._latest.values())
 
     # ── Rule-based detectors ───────────────────────────────────────────────────
 

@@ -24,19 +24,22 @@ _STRING_PATTERNS = [
 class SecretSanitizer:
     """Recursively sanitize dicts/lists/strings to remove secrets."""
 
-    def sanitize(self, obj: Any) -> Any:
+    def sanitize(self, obj: Any, keep_numbers: bool = False) -> Any:
+        """keep_numbers: leave numeric values alone whatever their key is called, for
+        metric data, where names like keyspace_hits are readings and not secrets."""
         if isinstance(obj, dict):
-            return {k: self._sanitize_value(k, v) for k, v in obj.items()}
+            return {k: self._sanitize_value(k, v, keep_numbers) for k, v in obj.items()}
         if isinstance(obj, (list, tuple)):
-            return [self.sanitize(v) for v in obj]
+            return [self.sanitize(v, keep_numbers) for v in obj]
         if isinstance(obj, str):
             return self.scrub_string(obj)
         return obj
 
-    def _sanitize_value(self, key: str, value: Any) -> Any:
+    def _sanitize_value(self, key: str, value: Any, keep_numbers: bool = False) -> Any:
         if isinstance(key, str) and _SENSITIVE_KEY_PATTERNS.search(key):
-            return "[REDACTED]"
-        return self.sanitize(value)
+            if not (keep_numbers and isinstance(value, (int, float))):
+                return "[REDACTED]"
+        return self.sanitize(value, keep_numbers)
 
     def scrub_string(self, s: str) -> str:
         for pattern, replacement in _STRING_PATTERNS:

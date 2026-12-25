@@ -107,6 +107,7 @@ def test_originals_emitted_once_with_several_aggregators():
     agent.processor_plugins, agent.aggregator_plugins = [], [KeepsOriginals(), KeepsOriginals()]
     agent.internal_metrics = {"total_metrics_processed": 0, "errors": 0}
     agent.event_loop = None  # nothing is sent; only the count is checked
+    agent.agentic = None
     agent._process_metrics_batch(metrics(3))
     assert agent.internal_metrics["total_metrics_processed"] == 5  # 3 originals + 2 aggregates
 

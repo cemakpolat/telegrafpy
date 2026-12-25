@@ -4,7 +4,8 @@ AgenticExtension — the top-level entry point wired into ExtensionManager.
 Follows the same pattern as the existing Phase 2 extensions:
 - Instantiates all components
 - Exposes start() / stop()
-- Gracefully no-ops if anthropic is not installed
+- Gracefully no-ops if anthropic is not installed, unless mcp_enabled is set: the
+  MCP server and the monitoring loop need no LLM
 """
 
 import logging
@@ -50,26 +51,24 @@ class AgenticExtension:
         output_manager=None,
         config_path: Optional[str] = None,
     ):
-        self._available = AGENTIC_AVAILABLE
-        if not self._available:
-            logger.warning(
-                "AgenticExtension disabled: 'anthropic' package not installed. "
-                "Install with: pip install anthropic"
-            )
-            return
+        self._available = False    # True once the LLM agents are built
+        self.observer = None
+        self.monitoring_agent = None
+        self.mcp_server = None
 
         self.config = AgenticConfig.from_dict(config_dict)
         if not self.config.enabled:
             logger.info("AgenticExtension: disabled in config (enabled=false)")
-            self._available = False
             return
 
-        if not self.config.anthropic_api_key:
-            logger.error(
-                "AgenticExtension: no Anthropic API key. "
-                "Set ANTHROPIC_API_KEY env var or anthropic_api_key in config."
-            )
-            self._available = False
+        no_llm = None
+        if not AGENTIC_AVAILABLE:
+            no_llm = "'anthropic' package not installed. Install with: pip install anthropic"
+        elif not self.config.anthropic_api_key:
+            no_llm = ("no Anthropic API key. "
+                      "Set ANTHROPIC_API_KEY env var or anthropic_api_key in config.")
+        if no_llm and not self.config.mcp_enabled:
+            logger.error("AgenticExtension disabled: %s", no_llm)
             return
 
         # ── Core infrastructure ────────────────────────────────────────────────
@@ -103,12 +102,29 @@ class AgenticExtension:
             ", ".join(self.tool_registry.list_names()),
         )
 
+        # ── No LLM needed: monitoring loop and MCP server ──────────────────────
+        from extensions.agentic.agents.monitoring_agent import MonitoringAgent
+        self.monitoring_agent = MonitoringAgent(
+            config=self.config,
+            observer=self.observer,
+            episodic_memory=self.episodic_memory,
+            event_bus=self.event_bus,
+            playbook_store=self.playbook_store,
+        )
+        if self.config.mcp_enabled:
+            from extensions.agentic.communication.mcp_server import MCPServer
+            self.mcp_server = MCPServer(self.config, self.tool_registry, self.audit_log)
+
+        if no_llm:
+            logger.warning("AgenticExtension: monitoring and MCP only, no LLM agents: %s", no_llm)
+            return
+        self._available = True
+
         # ── Agents ─────────────────────────────────────────────────────────────
         from extensions.agentic.agents.diagnosis_agent import DiagnosisAgent
         from extensions.agentic.agents.remediation_agent import RemediationAgent
         from extensions.agentic.agents.reporting_agent import ReportingAgent
         from extensions.agentic.agents.orchestrator_agent import OrchestratorAgent
-        from extensions.agentic.agents.monitoring_agent import MonitoringAgent
 
         _agent_args = (
             self.config, self.tool_registry, self.episodic_memory,
@@ -126,14 +142,6 @@ class AgenticExtension:
             episodic_memory=self.episodic_memory,
             event_bus=self.event_bus,
             audit_log=self.audit_log,
-        )
-
-        self.monitoring_agent = MonitoringAgent(
-            config=self.config,
-            observer=self.observer,
-            episodic_memory=self.episodic_memory,
-            event_bus=self.event_bus,
-            playbook_store=self.playbook_store,
         )
 
         # ── REST API + Dashboard ───────────────────────────────────────────────
@@ -162,11 +170,15 @@ class AgenticExtension:
     # ── Lifecycle ──────────────────────────────────────────────────────────────
 
     def start(self) -> None:
+        if self._available:
+            self.orchestrator.start()  # before monitoring, so it sees the first incident
+        if self.monitoring_agent:
+            self.monitoring_agent.start()
+        if self.mcp_server:
+            self.mcp_server.start()
         if not self._available:
             return
         logger.info("AgenticExtension starting...")
-        self.orchestrator.start()
-        self.monitoring_agent.start()
         if self.nl_interface:
             self.nl_interface.start()
         self.api.start()
@@ -201,10 +213,13 @@ class AgenticExtension:
         )
 
     def stop(self) -> None:
+        if self.mcp_server:
+            self.mcp_server.stop()
+        if self.monitoring_agent:
+            self.monitoring_agent.stop()
         if not self._available:
             return
         logger.info("AgenticExtension stopping...")
-        self.monitoring_agent.stop()
         self.orchestrator.stop()
         if self.nl_interface:
             self.nl_interface.stop()
