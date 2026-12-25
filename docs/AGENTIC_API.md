@@ -258,7 +258,7 @@ List all registered tools with their risk levels and categories.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `category` | string | `""` | Filter by category: `pipeline`, `metrics`, `plugin`, `config`, `output` |
+| `category` | string | `""` | Filter by category: `pipeline`, `metrics`, `device`, `plugin`, `config`, `output` |
 
 **Response** `application/json`:
 
@@ -271,7 +271,7 @@ List all registered tools with their risk levels and categories.
     {"name": "disable_output",        "risk": "HIGH", "category": "output"},
     {"name": "rollback_config",       "risk": "HIGH", "category": "config"}
   ],
-  "count": 26
+  "count": 28
 }
 ```
 
@@ -694,6 +694,49 @@ claude mcp add --transport http telegrafpy http://127.0.0.1:8081/mcp
 - With `api_key_required = true`, clients send `Authorization: Bearer <key>` or
   `X-API-Key: <key>`. A `mcp_host` other than loopback is refused without it. The server
   speaks plain HTTP, so put TLS in front of it on an untrusted network.
+
+### Describe devices
+
+Raw metrics do not say what a value means. Describe a device in the main config, at the top
+level and not under `[agentic]`, and agents get its location, units and normal ranges:
+
+```toml
+[inputs.mqtt]
+broker = "localhost"
+port = 1883
+topic = "sensors/#"
+
+[[devices]]
+name = "cold-room"
+description = "Vaccine storage. The door sensor is unreliable below 0 °C."
+location = "Building A, room 12"
+metric = "mqtt"                               # which metric carries the readings
+tags = { topic = "sensors/cold-room/data" }   # and which of its series
+max_age = 120                                 # seconds until a reading is stale, default 300
+
+[[devices.measurements]]
+name = "temperature"
+field = "temp"                                # default: the measurement's name
+unit = "°C"
+min = 2                                       # normal range, both ends optional
+max = 8
+
+[[devices.measurements]]
+name = "door"
+description = "open or closed"
+tags = { topic = "sensors/cold-room/door" }   # adds to or replaces the device's tags
+field = "value"
+```
+
+- `list_devices` returns the descriptions, `read_device` the newest readings of one device.
+  Each reading has a status: `ok`, `out_of_range`, `stale`, `not_numeric` or `no_data`.
+- `metric` and `tags` are matched after the processors ran. `get_latest_metrics` shows the
+  names and tags to use.
+- Any input works, not just MQTT.
+- Changes apply without a restart. A mistake, such as an unknown setting, rejects the whole
+  new config, and `--validate-config` finds it beforehand.
+- The range is information for the agent. telegrafpy raises no alarm and enforces nothing,
+  and agents cannot write to a device.
 
 ### Connect other agents
 

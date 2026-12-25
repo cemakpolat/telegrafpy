@@ -70,7 +70,8 @@ def build_server(registry: ToolRegistry, audit_log: AuditLog) -> "Server":
     return Server(
         "telegrafpy",
         instructions="Read-only view of a running telegrafpy metrics agent: pipeline and plugin "
-                     "health, output status, the latest collected metrics and past incidents.",
+                     "health, output status, the latest collected metrics, described devices with "
+                     "their readings, and past incidents.",
         on_list_tools=list_tools,
         on_call_tool=call_tool,
     )

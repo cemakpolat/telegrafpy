@@ -453,6 +453,8 @@ pip install "mcp>=2,<3"
 claude mcp add --transport http telegrafpy http://127.0.0.1:8081/mcp
 ```
 
+Describe your sensors and machines in `[[devices]]` and the agent also gets their units and normal ranges: see [Describe devices](docs/AGENTIC_API.md#describe-devices).
+
 No Anthropic API key is needed. See [MCP Server](docs/AGENTIC_API.md#mcp-server) for the tools and access control.
 
 ## 🔌 Plugin Development

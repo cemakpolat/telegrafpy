@@ -32,7 +32,7 @@ KNOWN_SETTINGS = {
                        "max_restart_attempts": "number"},
 }
 # Sections that are checked where they are used
-OTHER_SECTIONS = {"inputs", "processors", "aggregators", "outputs", "extensions", "secrets", "agentic"}
+OTHER_SECTIONS = {"inputs", "processors", "aggregators", "outputs", "extensions", "secrets", "agentic", "devices"}
 EXTENSIONS = {"ml", "streaming", "web", "cloud", "agentic"}
 LOG_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
@@ -118,6 +118,10 @@ class ConfigValidator:
         for plugin_type in ['inputs', 'outputs', 'processors', 'aggregators']:
             if plugin_type in config:
                 self._validate_plugin_section(config[plugin_type], plugin_type, errors)
+
+        if 'devices' in config:
+            from extensions.agentic.tools.device_tools import device_errors
+            errors += device_errors(config['devices'])
 
         return len(errors) == 0, errors
 

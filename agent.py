@@ -167,6 +167,7 @@ class TelegrafPyV2:
                 plugin_manager=plugin_adapter,
                 output_manager=self.output_manager,
                 config_path=self.config_path,
+                get_devices=lambda: self.config.get("devices", []),
             )
             self.agentic.start()
             logging.info("Phase 3 agentic extension started")

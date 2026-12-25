@@ -66,6 +66,18 @@ mount_points = ["/", "/var/log", "/var/lib"]
 # username = "telegrafpy"
 # password = "${secret:env:MQTT_PASSWORD}"
 
+# Describe a device so AI agents know what its values mean (docs/AGENTIC_API.md, "Describe devices")
+# [[devices]]
+# name = "cold-room"
+# location = "Building A"
+# metric = "mqtt"
+# tags = { topic = "sensors/cold-room/data" }
+# [[devices.measurements]]
+# name = "temperature"
+# unit = "°C"
+# min = 2
+# max = 8
+
 # ====================
 # PROCESSOR PLUGINS
 # ====================

@@ -10,7 +10,7 @@ Follows the same pattern as the existing Phase 2 extensions:
 
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +25,7 @@ from extensions.agentic.observation.observer import SystemObserver
 from extensions.agentic.tools.registry import ToolRegistry
 from extensions.agentic.tools.pipeline_tools import build_pipeline_tools
 from extensions.agentic.tools.metric_tools import build_metric_tools
+from extensions.agentic.tools.device_tools import build_device_tools
 from extensions.agentic.tools.plugin_tools import build_plugin_tools
 from extensions.agentic.tools.config_tools import build_config_tools
 from extensions.agentic.tools.output_tools import build_output_tools
@@ -50,6 +51,7 @@ class AgenticExtension:
         plugin_manager,
         output_manager=None,
         config_path: Optional[str] = None,
+        get_devices: Callable[[], List[Dict[str, Any]]] = list,
     ):
         self._available = False    # True once the LLM agents are built
         self.observer = None
@@ -85,6 +87,9 @@ class AgenticExtension:
         )
         self.tool_registry.register_all(
             build_metric_tools(self.observer, self.episodic_memory)
+        )
+        self.tool_registry.register_all(
+            build_device_tools(self.observer, get_devices)
         )
         self.tool_registry.register_all(
             build_plugin_tools(pipeline, plugin_manager)
