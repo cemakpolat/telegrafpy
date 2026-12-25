@@ -15,7 +15,7 @@ kafka-python>=2.0.2
 pika>=1.2.0
 
 # Databases
-influxdb>=5.3.1
+influxdb>=5.3.2
 elasticsearch>=7.0.0
 redis>=4.0.0
 
