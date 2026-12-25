@@ -23,6 +23,7 @@ spec:
         prometheus.io/path: "/metrics"
         prometheus.io/port: "8080"
     spec:
+      hostname: telegrafpy-agent    # the tag "host"; the pod's own name changes with every restart
       terminationGracePeriodSeconds: 30
       securityContext:
         fsGroup: 1000         # lets the image's non-root user write to /data

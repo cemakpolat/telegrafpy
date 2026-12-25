@@ -11,6 +11,9 @@ resources:
   - pvc.yaml
   - deployment.yaml
   - service.yaml
+  # For [inputs.kubernetes] in configmap.yaml: may list nodes, pods, services, quotas and
+  # deployments of the whole cluster, but not Secrets
+  # - rbac.yaml
 
 # Override image tag for environment-specific deployments:
 # images:
@@ -18,9 +21,11 @@ resources:
 #     newTag: "1.2.3"
 
 # Apply a common label to all resources:
-commonLabels:
-  app.kubernetes.io/managed-by: kustomize
-  app.kubernetes.io/part-of: telegrafpy
+labels:
+  - pairs:
+      app.kubernetes.io/managed-by: kustomize
+      app.kubernetes.io/part-of: telegrafpy
+    includeSelectors: true      # the selector of a Deployment cannot be changed later
 
 # Patch replicas for production:
 # patches:

@@ -293,9 +293,9 @@ class KubernetesInput(InputPlugin):
 
                 # Resource requests and limits
                 if pod.spec.containers:
-                    total_cpu_requests = 0
+                    total_cpu_requests = 0.0  # InfluxDB refuses a field that is an integer only at times
                     total_memory_requests = 0
-                    total_cpu_limits = 0
+                    total_cpu_limits = 0.0
                     total_memory_limits = 0
 
                     for container in pod.spec.containers:
@@ -436,7 +436,7 @@ class KubernetesInput(InputPlugin):
                     if desired > 0:
                         fields['health_percentage'] = (available / desired) * 100
                     else:
-                        fields['health_percentage'] = 100
+                        fields['health_percentage'] = 100.0
 
                 metric = Metric(
                     name='kubernetes_deployment',

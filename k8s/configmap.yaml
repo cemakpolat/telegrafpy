@@ -30,6 +30,10 @@ data:
     interval = 30
     mount_points = ["/", "/data"]
 
+    # Needs rbac.yaml, see kustomization.yaml
+    # [inputs.kubernetes]
+    # interval = 60
+
     # InfluxDB 1.x API. InfluxDB 2.x serves it too, with the token as the password.
     [outputs.influxdb]
     host = "influxdb"

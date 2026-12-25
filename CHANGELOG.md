@@ -2,6 +2,17 @@
 
 `python agent.py --version` shows the version that is running.
 
+## Unreleased
+
+### Fixed
+- Kubernetes input: InfluxDB no longer rejects values because a field changes between integer and
+  decimal. `k8s/rbac.yaml` gives it the permissions that it needs in the cluster.
+- `/health` of the AI agents shows the real uptime instead of 0.
+
+### Changed
+- `k8s/`: the tag `host` is always `telegrafpy-agent`. Before, it was the name of the pod, which
+  changes with every restart. Adjust dashboards that filter by it.
+
 ## 1.0.1 (2026-12-25)
 
 ### Fixed

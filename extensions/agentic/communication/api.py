@@ -640,6 +640,10 @@ def create_api_app(agentic_ext) -> "FastAPI":
             media_type="text/plain; version=0.0.4; charset=utf-8",
         )
 
+    from extensions.agentic.observability.health import HealthChecker
+
+    checker = HealthChecker(agentic_ext)  # one for all requests: it knows since when the agent runs
+
     @app.get("/health", tags=["Health"])
     async def health():
         """Health check endpoint for liveness/readiness probes.
@@ -647,9 +651,7 @@ def create_api_app(agentic_ext) -> "FastAPI":
         Returns 200 if healthy, 503 if unhealthy.
         Skipped from request logging to reduce noise.
         """
-        from extensions.agentic.observability.health import HealthChecker
-
-        result = HealthChecker(agentic_ext).check()
+        result = checker.check()
         status_code = 503 if result["status"] == "unhealthy" else 200
         return JSONResponse(content=result, status_code=status_code)
 

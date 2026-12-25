@@ -340,3 +340,29 @@ def test_kafka_output_connects_late_and_reports_undelivered_metrics(monkeypatch)
     state["delivered"] = False
     with pytest.raises(kafka_output.KafkaError, match="1 of 1 metrics not delivered"):
         output.write(batch)
+
+
+def test_kubernetes_fields_keep_their_type():
+    """InfluxDB refuses a field that is an integer in one point and a float in the next"""
+    from types import SimpleNamespace as N
+    from unittest.mock import MagicMock, patch
+    from plugins.inputs.kubernetes_input import KubernetesInput
+
+    def pod(name, resources):
+        return N(metadata=N(name=name, namespace="n", labels={}, annotations={}),
+                 spec=N(containers=[N(name="c", resources=resources)]),
+                 status=N(phase="Running", container_statuses=[], conditions=[]))
+
+    def deployment(name, replicas):
+        return N(metadata=N(name=name, namespace="n", labels={}, annotations={}), spec=N(replicas=replicas),
+                 status=N(available_replicas=replicas, ready_replicas=0, updated_replicas=0, unavailable_replicas=0))
+    amounts = {"cpu": "250m", "memory": "1Mi"}
+    with patch.object(KubernetesInput, "_initialize_clients"):
+        plugin = KubernetesInput()
+    plugin.core_client, plugin.apps_client = MagicMock(), MagicMock()
+    plugin.core_client.list_pod_for_all_namespaces.return_value.items = [
+        pod("a", N(requests=amounts, limits=amounts)), pod("b", None)]
+    plugin.apps_client.list_deployment_for_all_namespaces.return_value.items = [deployment("a", 3), deployment("b", 0)]
+    for read in (plugin._collect_pod_metrics, plugin._collect_deployment_metrics):
+        first, second = [{name: type(value) for name, value in m.fields.items()} for m in read()]
+        assert first == second
