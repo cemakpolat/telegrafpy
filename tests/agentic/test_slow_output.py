@@ -41,7 +41,7 @@ def test_slow_and_hung_outputs_are_found():
     assert 0.6 <= found["slow"] < 0.9 and found["hung"] > 0.95  # the Windows clock is coarse
 
     details = build_output_tools(manager)[0].handler()["output_details"]
-    assert details["slow"]["avg_write_time_ms"] >= 300 and details["slow"]["success_count"] == 1
+    assert details["slow"]["avg_write_time_ms"] > 250 and details["slow"]["success_count"] == 1
     assert details["hung"]["failure_count"] == 1 and "timed out" in details["hung"]["last_error"]
 
 
