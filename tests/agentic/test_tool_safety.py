@@ -1,6 +1,7 @@
 """Tool-call safety: schema validation, per-agent tool lists, dry run, the human
 gate, config-backup paths, and API key enforcement."""
 
+import asyncio
 import json
 import socket
 import threading
@@ -100,9 +101,52 @@ def test_config_backup_paths_stay_in_backup_dir(registry, tmp_path):
     assert not registry.execute("rollback_config", {"backup_filename": "../agent.toml"}).data["success"]
 
 
+def test_only_a_clear_yes_in_time_approves(registry, event_bus, tmp_path, mock_plugin_mgr):
+    from extensions.agentic.communication.nl_interface import NLInterface
+
+    ws = NLInterface("127.0.0.1", 0, None, event_bus)
+    base, server = serve(event_bus)
+    agent = make_agent(registry, event_bus, tmp_path)
+    decision = {"incident_id": "i1", "tool": "reconfigure_plugin"}
+    interval = mock_plugin_mgr.get_plugin_info("input_cpu").instance
+
+    def decide(approved):
+        sent = []
+
+        async def send(text):
+            sent.append(json.loads(text)["verdict"])
+        asyncio.run(ws._handle_message(SimpleNamespace(send=send),
+                                       {"type": "gate_decision", **decision, "approved": approved}, "c"))
+        return sent[0]
+
+    def run(answer, value):
+        """Let the agent ask for approval; returns its tool result and what `answer` returned."""
+        replies = []
+        on_request = lambda event: replies.append(answer())
+        event_bus.subscribe("human.gate.request", on_request)
+        try:
+            return call(agent, "reconfigure_plugin", {"name": "input_cpu", "params": {"interval": value}}), replies[0]
+        finally:
+            event_bus.unsubscribe("human.gate.request", on_request)
+
+    try:
+        for no in (None, "no", 1, False):
+            text, reply = run(lambda: decide(no), 99)
+            assert "rejected" in text and reply == "rejected" and interval.interval == 10
+        text, reply = run(lambda: (decide(True), decide(False)), 20)  # the first one counts
+        assert "'success': True" in text and reply == ("approved", "not_waiting") and interval.interval == 20
+        text, reply = run(lambda: status_of(base + "/api/gate", {**decision, "approved": True}), 30)
+        assert "'success': True" in text and reply == 200 and interval.interval == 30
+        # Nobody waits any more
+        assert decide(True) == "not_waiting"
+        assert status_of(base + "/api/gate", {**decision, "approved": True}) == 404
+    finally:
+        server.should_exit = True
+
+
 # ── API key enforcement ───────────────────────────────────────────────────────
 
-def serve(**config):
+def serve(event_bus=None, **config):
     """Run the API on a free local port; returns (base_url, server)."""
     uvicorn = pytest.importorskip("uvicorn")
     from extensions.agentic.communication.api import create_api_app
@@ -110,6 +154,7 @@ def serve(**config):
     ext = MagicMock()
     ext.config = AgenticConfig(enabled=True, anthropic_api_key="x", **config)
     ext.audit_log.tail.return_value = []
+    ext.event_bus = event_bus or ext.event_bus
     ext.orchestrator.handle_query.return_value = "ok"
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

@@ -562,21 +562,27 @@ def create_api_app(agentic_ext) -> "FastAPI":
         - `approved`: Boolean decision
 
         Emits a gate decision event to the agent for processing.
+        404 if no agent waits for this decision (any more).
         """
         trace_id = new_trace_id()
         from extensions.agentic.observation.models import AgentEvent
 
-        agentic_ext.event_bus.emit(
-            AgentEvent(
-                event_type="human.gate.decision",
-                payload={
-                    "incident_id": decision.incident_id,
-                    "tool": decision.tool,
-                    "approved": decision.approved,
-                },
-                source_agent="Human/API",
-            )
+        event = AgentEvent(
+            event_type="human.gate.decision",
+            payload={
+                "incident_id": decision.incident_id,
+                "tool": decision.tool,
+                "approved": decision.approved,
+            },
+            source_agent="Human/API",
         )
+        agentic_ext.event_bus.emit(event)
+        if not event.payload.get("accepted"):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No agent is waiting for this decision: wrong incident or tool, "
+                       "already decided, or the time was up",
+            )
 
         data = {
             "incident_id": decision.incident_id,

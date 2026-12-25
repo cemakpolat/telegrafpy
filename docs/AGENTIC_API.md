@@ -244,6 +244,9 @@ executing a high-risk tool.
 }
 ```
 
+The answer is `404` if no agent is waiting for this decision: wrong incident or tool, already
+decided, or the time was up. Nothing is executed then.
+
 The agent waiting on this gate will unblock within milliseconds of this
 response being received.  If no response arrives within `gate_timeout_secs`
 (default: 120s), the agent discards the action and continues.
@@ -394,6 +397,9 @@ Respond to a human gate request (same semantics as `POST /api/gate`).
   "approved": true
 }
 ```
+
+Only `true` approves. The reply is a `gate_ack` message with `verdict` set to `approved`, `rejected`
+or, if no agent is waiting for this decision, `not_waiting`.
 
 ### Server → Client messages
 
@@ -626,7 +632,7 @@ wscat -c ws://localhost:8765
 # All scenarios (dry-run, no LLM needed):
 python -m extensions.agentic.scenarios.runner
 
-# Single scenario with live LLM:
+# Single scenario with live LLM (paid calls; fails if the agents make no diagnosis):
 ANTHROPIC_API_KEY=sk-ant-... \
   python -m extensions.agentic.scenarios.runner --scenario cascading_failure --no-dry-run
 ```

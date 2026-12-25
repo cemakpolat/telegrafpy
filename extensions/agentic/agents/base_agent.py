@@ -271,13 +271,14 @@ class BaseAgent:
 
     def _request_human_gate(self, tool_name: str, args: Dict, wm: WorkingMemory) -> Any:
         """Emit a human approval request event and wait for a response on the event bus."""
-        import threading
-        approved_container: List[Any] = []
+        decisions: List[Optional[AgentEvent]] = []  # only the first one counts; None: time is up
         ready = threading.Event()
 
         def on_decision(event: AgentEvent):
             if event.payload.get("tool") == tool_name and event.payload.get("incident_id") == wm.incident_id:
-                approved_container.append(event.payload.get("approved", False))
+                decisions.append(event)
+                if decisions[0] is event:
+                    event.payload["accepted"] = True  # tells the sender that an action was waiting
                 ready.set()
 
         self.event_bus.subscribe("human.gate.decision", on_decision)
@@ -293,12 +294,13 @@ class BaseAgent:
             source_agent=self.name,
         ))
 
-        got = ready.wait(timeout=self.config.gate_timeout_secs)
+        ready.wait(timeout=self.config.gate_timeout_secs)
+        decisions.append(None)
         self.event_bus.unsubscribe("human.gate.decision", on_decision)
 
-        if not got:
+        if decisions[0] is None:
             return _GATE_TIMEOUT
-        return approved_container[0] if approved_container else False
+        return decisions[0].payload.get("approved") is True  # nothing else is a yes
 
     # ── Helpers ────────────────────────────────────────────────────────────────
 

@@ -13,6 +13,12 @@
   and can reject the request, so an agent could fail after its first tool call.
 - When the model declines a request or its answer is cut off, the agent says so. Before, it reported
   "Reached max steps". An answer can have 16,000 tokens instead of 4,096.
+- Over the WebSocket, only `true` approves an action. Before, `null` or a text such as `"no"` did, too.
+- An approval that no agent is waiting for, for example after the time limit, is reported as such.
+  Before, it was confirmed as "approved", although nothing was executed.
+- The scenario runner starts the AI agents with `--no-dry-run` and fails if they make no diagnosis.
+  Before, it never called the model and still passed.
+- `reconfigure_plugin` works with the simulated plugins of the demo and the scenarios.
 
 ## 1.2.0 (2026-12-25)
 

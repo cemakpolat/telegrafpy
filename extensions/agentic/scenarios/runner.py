@@ -44,6 +44,9 @@ sys.path.insert(0, str(_ROOT))
 
 logger = logging.getLogger("scenario_runner")
 
+# How long the agents may still work after the last step of a scenario
+_AGENTS_TIMEOUT_SECS = 180
+
 
 # ── Result dataclass ───────────────────────────────────────────────────────────
 
@@ -71,17 +74,45 @@ class ScenarioResult:
 # ── Incident collector ─────────────────────────────────────────────────────────
 
 class IncidentCollector:
-    """Subscribes to the event bus and buffers incident.detected events."""
+    """Subscribes to the event bus and buffers detected and handled incidents."""
 
     def __init__(self, event_bus):
         self._lock = threading.Lock()
         self._incidents: List[Dict] = []
+        self._handled: set = set()
         event_bus.subscribe("incident.detected", self._on_incident)
+        event_bus.subscribe("incident.handled", self._on_handled)
         self._bus = event_bus
 
     def _on_incident(self, event) -> None:
         with self._lock:
             self._incidents.append(event.payload.get("incident", {}))
+
+    def _on_handled(self, event) -> None:
+        with self._lock:
+            self._handled.add(event.payload["incident_id"])
+
+    def check_agents(self, memory, result: ScenarioResult, timeout_secs: float) -> None:
+        """Wait until the agents are done with all incidents; fail unless the model gave a diagnosis."""
+        deadline = time.time() + timeout_secs
+        while True:
+            with self._lock:
+                ids = [inc["id"] for inc in self._incidents]
+                waiting = [i for i in ids if i not in self._handled]
+            if not waiting:
+                break
+            if time.time() > deadline:
+                result.fail(f"The agents were not done with {len(waiting)} incident(s) after {timeout_secs:.0f}s more")
+                break
+            time.sleep(0.2)
+        diagnoses = [d for d in ((memory.get(i) or {}).get("diagnosis") for i in ids) if d]
+        failed = [d for d in diagnoses if d.startswith("Diagnosis failed")]
+        for text in failed:
+            result.fail(text)
+        if not diagnoses:
+            result.fail("The agents made no diagnosis")
+        for text in diagnoses:
+            logger.info("Diagnosis: %s", text)
 
     def wait_for(
         self,
@@ -109,6 +140,7 @@ class IncidentCollector:
 
     def stop(self) -> None:
         self._bus.unsubscribe("incident.detected", self._on_incident)
+        self._bus.unsubscribe("incident.handled", self._on_handled)
 
 
 # ── Scenario executor ──────────────────────────────────────────────────────────
@@ -257,11 +289,16 @@ class ScenarioRunner:
             # A fresh start each time: open incidents of one scenario would hide those of the next
             with tempfile.TemporaryDirectory() as folder:
                 ext, pipeline, plugin_mgr = self._build_extension(folder)
+                if not self._dry_run:
+                    ext.orchestrator.start()  # before monitoring, so it sees the first incident
                 ext.monitoring_agent.start()  # it will detect anomalies
                 try:
-                    results.append(self._run_scenario(scenario, pipeline, plugin_mgr, ext.event_bus))
+                    results.append(self._run_scenario(scenario, pipeline, plugin_mgr, ext.event_bus,
+                                                      None if self._dry_run else ext.episodic_memory))
                 finally:
                     ext.monitoring_agent.stop()
+                    if not self._dry_run:
+                        ext.orchestrator.stop()
 
         return results
 
@@ -271,6 +308,7 @@ class ScenarioRunner:
         pipeline,
         plugin_mgr,
         event_bus,
+        memory=None,  # set when the agents run: their diagnoses are checked, too
     ) -> ScenarioResult:
         name = scenario.get("name", "unknown")
         logger.info("=" * 60)
@@ -291,6 +329,9 @@ class ScenarioRunner:
             if not ok and step.get("abort_on_failure", True):
                 logger.error("Step %d failed — aborting scenario", i)
                 break
+
+        if memory is not None:
+            collector.check_agents(memory, result, _AGENTS_TIMEOUT_SECS)
 
         result.elapsed_secs = time.time() - t0
         collector.stop()

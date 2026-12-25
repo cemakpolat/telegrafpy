@@ -8,6 +8,8 @@ import threading
 import uuid
 from typing import Any, Callable, Dict, List, Optional
 
+from extensions.agentic.observation.models import AgentEvent
+
 logger = logging.getLogger(__name__)
 
 try:
@@ -146,20 +148,20 @@ class NLInterface:
             }))
 
         elif msg_type == "gate_decision":
-            self._event_bus.emit(
-                __import__(
-                    "extensions.agentic.observation.models", fromlist=["AgentEvent"]
-                ).AgentEvent(
-                    event_type="human.gate.decision",
-                    payload={
-                        "incident_id": msg.get("incident_id"),
-                        "tool": msg.get("tool"),
-                        "approved": msg.get("approved", False),
-                    },
-                    source_agent="Human",
-                )
+            event = AgentEvent(
+                event_type="human.gate.decision",
+                payload={
+                    "incident_id": msg.get("incident_id"),
+                    "tool": msg.get("tool"),
+                    "approved": msg.get("approved") is True,
+                },
+                source_agent="Human",
             )
-            verdict = "approved" if msg.get("approved") else "rejected"
+            self._event_bus.emit(event)
+            if event.payload.get("accepted"):
+                verdict = "approved" if event.payload["approved"] else "rejected"
+            else:
+                verdict = "not_waiting"  # wrong incident or tool, already decided, or the time was up
             await websocket.send(json.dumps({
                 "type": "gate_ack",
                 "tool": msg.get("tool"),

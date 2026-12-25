@@ -9,6 +9,7 @@ import random
 import time
 from dataclasses import dataclass, field
 from enum import Enum
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 
@@ -31,6 +32,9 @@ class FakePluginInfo:
     last_error: str = ""
     metrics_processed: int = 0
     start_time: float = field(default_factory=time.time)
+    config: Dict[str, Any] = field(default_factory=dict)
+    # What reconfigure_plugin can change
+    instance: Any = field(default_factory=lambda: SimpleNamespace(interval=10, timeout=5))
 
 
 class MockPluginManager:
