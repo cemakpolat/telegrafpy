@@ -8,6 +8,8 @@
 - Kubernetes input: InfluxDB no longer rejects values because a field changes between integer and
   decimal. `k8s/rbac.yaml` gives it the permissions that it needs in the cluster.
 - `/health` of the AI agents shows the real uptime instead of 0.
+- Disk input on Windows: `/`, which is also the default, means the system drive (usually `C:`).
+  Before, it reported nothing and gave no error.
 
 ### Changed
 - Docker Compose: the MQTT broker needs a login and `MQTT_PASSWORD`, see the README. Before, it

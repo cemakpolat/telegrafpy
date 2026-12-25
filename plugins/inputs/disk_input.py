@@ -1,4 +1,5 @@
 from base import read_result, Metric, InputPlugin
+import os
 import socket
 import sys
 import psutil
@@ -18,6 +19,8 @@ class DiskInputPlugin(InputPlugin):
                  fieldpass: Optional[List[str]] = None):
         self.interval = interval
         self.mount_points = mount_points or ["/"]
+        if sys.platform == "win32" and "/" in self.mount_points:  # Windows has no "/"
+            self.mount_points = [*self.mount_points, os.environ.get("SystemDrive", "C:") + "\\"]
         self.filter = Filter(namepass, namedrop, tagpass, tagdrop)
         self.namespace = namespace
         self.fielddrop = fielddrop
