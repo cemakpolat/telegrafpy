@@ -659,3 +659,93 @@ claude mcp add --transport http telegrafpy http://127.0.0.1:8081/mcp
 - With `api_key_required = true`, clients send `Authorization: Bearer <key>` or
   `X-API-Key: <key>`. A `mcp_host` other than loopback is refused without it. The server
   speaks plain HTTP, so put TLS in front of it on an untrusted network.
+
+### Connect other agents
+
+Any agent that supports MCP over streamable HTTP can connect. Set the key first; drop the
+header or key option if `api_key_required` is off.
+
+```bash
+export TELEGRAFPY_API_KEY=...   # the key telegrafpy runs with
+
+# Claude Code
+claude mcp add --transport http telegrafpy http://127.0.0.1:8081/mcp \
+  --header "Authorization: Bearer $TELEGRAFPY_API_KEY"
+
+# Codex: reads the variable each time it starts, so keep it set in your shell
+codex mcp add telegrafpy --url http://127.0.0.1:8081/mcp \
+  --bearer-token-env-var TELEGRAFPY_API_KEY
+
+# Gemini CLI
+gemini mcp add --transport http telegrafpy http://127.0.0.1:8081/mcp \
+  --header "Authorization: Bearer $TELEGRAFPY_API_KEY"
+```
+
+Claude Code and Gemini CLI store the key itself in their settings file.
+
+Cursor, `~/.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "telegrafpy": {
+      "url": "http://127.0.0.1:8081/mcp",
+      "headers": { "Authorization": "Bearer ${env:TELEGRAFPY_API_KEY}" }
+    }
+  }
+}
+```
+
+VS Code, `.vscode/mcp.json` (asks for the key once):
+
+```json
+{
+  "inputs": [
+    { "type": "promptString", "id": "telegrafpy-key", "description": "telegrafpy API key", "password": true }
+  ],
+  "servers": {
+    "telegrafpy": {
+      "type": "http",
+      "url": "http://127.0.0.1:8081/mcp",
+      "headers": { "Authorization": "Bearer ${input:telegrafpy-key}" }
+    }
+  }
+}
+```
+
+Apps that only start local (stdio) servers, such as Claude Desktop's config file, need the
+third-party bridge [mcp-remote](https://github.com/geelen/mcp-remote) and Node.js:
+
+```json
+{
+  "mcpServers": {
+    "telegrafpy": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://127.0.0.1:8081/mcp", "--header", "Authorization:${AUTH}"],
+      "env": { "AUTH": "Bearer <key>" }
+    }
+  }
+}
+```
+
+Your own agent, in Python with any model provider (`pip install "mcp<2"`):
+
+```python
+import asyncio, os
+from mcp import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
+
+async def main():
+    headers = {"Authorization": f"Bearer {os.environ['TELEGRAFPY_API_KEY']}"}
+    async with streamablehttp_client("http://127.0.0.1:8081/mcp", headers=headers) as (read, write, _):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            tools = (await session.list_tools()).tools   # name, description, inputSchema (JSON Schema)
+            result = await session.call_tool("get_latest_metrics", {"name": "cpu*"})
+            print(len(tools), result.content[0].text)
+
+asyncio.run(main())
+```
+
+Agents that run in the cloud cannot reach `127.0.0.1`. They need telegrafpy behind an HTTPS
+address, with `api_key_required = true`.
