@@ -12,7 +12,7 @@ import datetime
 from typing import List, Dict, Any, Optional, Tuple
 from urllib.parse import urlparse
 import subprocess
-from base import InputPlugin, Metric
+from base import InputPlugin, Metric, hide_secrets
 
 
 class X509CertInput(InputPlugin):
@@ -328,7 +328,7 @@ class X509CertInput(InputPlugin):
             if not cert_info:
                 # Create metric indicating check failure
                 tags = {
-                    'source': source_value,
+                    'source': hide_secrets(source_value),
                     'source_type': source_type,
                     'check_status': 'failed'
                 }
@@ -354,7 +354,7 @@ class X509CertInput(InputPlugin):
 
             # Build tags
             tags = {
-                'source': source_value,
+                'source': hide_secrets(source_value),
                 'source_type': source_type,
                 'hostname': cert_details.get('hostname', 'unknown'),
                 'check_status': 'success'
@@ -407,7 +407,7 @@ class X509CertInput(InputPlugin):
 
             # Create error metric
             tags = {
-                'source': source_value,
+                'source': hide_secrets(source_value),
                 'source_type': source_type,
                 'check_status': 'error'
             }

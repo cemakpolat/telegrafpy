@@ -6,7 +6,7 @@ import logging
 from typing import Optional, List
 from aiocoap import Context, Message, GET, POST
 from aiocoap.error import Error as CoAPError
-from base import Metric, InputPlugin, ReadError
+from base import Metric, InputPlugin, ReadError, hide_secrets
 from plugins.tls import tls_context
 
 
@@ -102,7 +102,7 @@ class CoAPInputPlugin(InputPlugin):
                     metric = Metric(
                         name="coap",
                         tags={
-                            "uri": self.uri,
+                            "uri": hide_secrets(self.uri),
                             "code": str(response.code),
                             "method": self.method
                         },
@@ -119,7 +119,7 @@ class CoAPInputPlugin(InputPlugin):
                     metric = Metric(
                         name="coap",
                         tags={
-                            "uri": self.uri,
+                            "uri": hide_secrets(self.uri),
                             "code": str(response.code),
                             "method": self.method,
                             "format": "binary"

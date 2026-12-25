@@ -1,7 +1,7 @@
 # plugins/inputs/jenkins_input.py
 from typing import Any, Dict, List, Optional
 import requests
-from base import InputPlugin, Metric
+from base import InputPlugin, Metric, hide_secrets
 from plugins.http_tools import http_auth, requests_tls
 
 RESULTS = {"SUCCESS": 0, "FAILURE": 1, "NOT_BUILT": 2, "UNSTABLE": 3, "ABORTED": 4}
@@ -30,7 +30,7 @@ class JenkinsInput(InputPlugin):
         return response.json()
 
     def gather(self) -> List[Metric]:
-        source = {"source": self.url}
+        source = {"source": hide_secrets(self.url)}
         nodes = self._get("/computer", NODES)
         metrics = [Metric("jenkins", source, {"busy_executors": nodes.get("busyExecutors", 0),
                                               "total_executors": nodes.get("totalExecutors", 0)})]

@@ -5,7 +5,7 @@ import json
 import logging
 import threading
 from typing import Optional, List
-from base import Metric, InputPlugin, ReadError
+from base import Metric, InputPlugin, ReadError, hide_secrets
 from plugins.tls import tls_context
 
 logger = logging.getLogger(__name__)
@@ -161,7 +161,7 @@ class WebSocketInputPlugin(InputPlugin):
 
             return Metric(
                 name="websocket",
-                tags={"uri": self.uri, "state": "connected" if self.connected else "disconnected"},
+                tags={"uri": hide_secrets(self.uri), "state": "connected" if self.connected else "disconnected"},
                 fields=fields
             )
 

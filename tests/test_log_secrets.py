@@ -1,10 +1,18 @@
-"""Logins and tokens in URLs must not get into the log"""
+"""Logins and tokens in URLs must not get into the log or the database"""
+import asyncio
 import logging
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from aiocoap import CONTENT
 
 from agent import LogFormatter
 from base import hide_secrets
+from plugins.inputs.coap_input import CoAPInputPlugin
+from plugins.inputs.http_api_input import Http_apiInputPlugin
+from plugins.inputs.jenkins_input import JenkinsInput
+from plugins.inputs.websocket_input import WebSocketInputPlugin
+from plugins.inputs.x509_cert_input import X509CertInput
 
 
 @pytest.mark.parametrize("text, hidden", [
@@ -32,3 +40,38 @@ def test_log_formatter_covers_arguments_and_tracebacks():
                                    (type(e), e, e.__traceback__))
     text = LogFormatter("%(message)s").format(record)
     assert "S3CRET" not in text and "ConnectionError" in text and "ws://h?token=***" in text
+
+
+def answer(data):
+    response = Mock(status_code=200, headers={"Content-Type": "application/json"}, text="{}")
+    response.json.return_value = data
+    return patch("requests.get", return_value=response), patch("requests.request", return_value=response)
+
+
+def test_secrets_do_not_get_into_tags():
+    """The tags are stored in the database with every value"""
+    login, token = "http://u:S3CRET@127.0.0.1:9", "ws://127.0.0.1:9/?token=S3CRET"
+    websocket = WebSocketInputPlugin(token)
+    websocket.close()
+    found = [websocket._parse_message('{"n": 1}')]
+    for data in ({"n": 1}, [1]):
+        get, request = answer(data)
+        with get, request:
+            found += Http_apiInputPlugin(login).gather()
+    get, request = answer({"computer": [{"displayName": "a"}]})
+    with get, request:
+        found += JenkinsInput(login).gather()
+    found += X509CertInput(sources=[{"type": "url", "source": login.replace("http", "https")}], timeout=1).gather()
+
+    async def coap(payload):
+        plugin = CoAPInputPlugin("coap://127.0.0.1/x?token=S3CRET")
+        reply = asyncio.get_running_loop().create_future()
+        reply.set_result(Mock(payload=payload, code=CONTENT))
+        plugin._get_context = AsyncMock(return_value=Mock(request=Mock(return_value=Mock(response=reply))))
+        return await plugin.gather()
+    found += asyncio.run(coap(b"1")) + asyncio.run(coap(b"\xff"))
+
+    assert {m.name for m in found} >= {"websocket", "http_api", "jenkins", "jenkins_node", "coap"}
+    assert any("x509" in m.name for m in found) and len(found) == 8
+    for metric in found:
+        assert "S3CRET" not in str(metric.tags) and "***" in str(metric.tags), metric

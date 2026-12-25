@@ -2,7 +2,7 @@
 import requests
 import logging
 from typing import Optional, List
-from base import Metric, InputPlugin
+from base import Metric, InputPlugin, hide_secrets
 from plugins.http_tools import http_auth, requests_tls
 
 class Http_apiInputPlugin(InputPlugin):
@@ -68,13 +68,13 @@ class Http_apiInputPlugin(InputPlugin):
             for i, item in enumerate(data):
                 metrics.append(Metric(
                     name="http_api",
-                    tags={"url": self.url, "index": str(i)},
+                    tags={"url": hide_secrets(self.url), "index": str(i)},
                     fields=item if isinstance(item, dict) else {"value": item}
                 ))
         else:
             metrics.append(Metric(
                 name="http_api",
-                tags={"url": self.url, "status_code": str(response.status_code)},
+                tags={"url": hide_secrets(self.url), "status_code": str(response.status_code)},
                 fields=data if isinstance(data, dict) else {"value": data}
             ))
 

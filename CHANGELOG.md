@@ -7,6 +7,10 @@
 ### Fixed
 - Logs and error messages no longer show logins and tokens that are part of a URL, such as
   `http://user:password@host` or `?token=...`. Older log files may still contain them.
+- The HTTP API, WebSocket, Jenkins, CoAP and certificate inputs no longer store them in the database
+  as part of the tag `url`, `uri` or `source`. If your URL contains a login or token, its values
+  continue in a new series, with `***` in the tag: adjust dashboards that filter by it. Older values
+  in the database still contain them.
 
 ## 1.1.0 (2026-12-25)
 
