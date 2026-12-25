@@ -69,6 +69,7 @@ class OrchestratorAgent:
         self._worker_thread: Optional[threading.Thread] = None
 
         self.event_bus.subscribe("incident.detected", self._on_incident_detected)
+        self.event_bus.subscribe("incident.cleared", self._on_incident_cleared)
         self.event_bus.subscribe("query.nl", self._on_nl_query)
 
     # ── Lifecycle ──────────────────────────────────────────────────────────────
@@ -105,7 +106,19 @@ class OrchestratorAgent:
     def _dispatch(self, task: Dict[str, Any]) -> None:
         task_type = task.get("type")
         if task_type == "incident":
-            self._handle_incident(task["incident"], task.get("playbook"))
+            incident = task["incident"]
+            try:
+                self._handle_incident(incident, task.get("playbook"))
+            finally:
+                self.event_bus.emit(AgentEvent(
+                    event_type="incident.handled",
+                    payload={"incident_id": incident["id"],
+                             "dedup_key": f"{incident['plugin']}:{incident['anomaly_type']}"},
+                    source_agent=self.name,
+                    correlation_id=incident["id"],
+                ))
+        elif task_type == "cleared":
+            self._finish_incident(task["incident_id"], task["dedup_key"])
         elif task_type == "nl_query":
             self._handle_nl_query(task["question"], task.get("context", ""), task.get("reply_event_id"))
         else:
@@ -115,6 +128,10 @@ class OrchestratorAgent:
 
     def _handle_incident(self, incident: Dict[str, Any], playbook: Optional[Dict]) -> None:
         incident_id = incident["id"]
+        stored = self.episodic_memory.get(incident_id) or {}
+        if stored.get("status") == IncidentStatus.RESOLVED.value:
+            logger.info("Incident %s ended before the agents looked at it", incident_id)
+            return
         logger.info("Orchestrator handling incident %s: %s", incident_id, incident["description"])
 
         self.episodic_memory.update_status(incident_id, IncidentStatus.INVESTIGATING)
@@ -129,35 +146,43 @@ class OrchestratorAgent:
         diagnosis_result = self.diagnosis_agent.diagnose(incident)
         diagnosis_text = diagnosis_result.conclusion if diagnosis_result.success else f"Diagnosis failed: {diagnosis_result.error}"
 
-        self.episodic_memory.update_status(incident_id, IncidentStatus.REMEDIATING, diagnosis=diagnosis_text)
+        # A failed attempt does not replace what an earlier one found
+        self.episodic_memory.update_status(
+            incident_id, IncidentStatus.REMEDIATING,
+            diagnosis=diagnosis_text if diagnosis_result.success or not stored.get("diagnosis") else None)
 
         # ── Step 2: Remediate ──
         playbook_steps = playbook.get("steps", []) if playbook else None
         remediation_result = self.remediation_agent.remediate(incident, diagnosis_text, playbook_steps)
         resolution_text = remediation_result.conclusion if remediation_result.success else f"Remediation incomplete: {remediation_result.error}"
 
-        # ── Step 3: Resolve incident ──
-        outcome = IncidentStatus.RESOLVED if remediation_result.success else IncidentStatus.ESCALATED
-        self.episodic_memory.update_status(incident_id, outcome, resolution=resolution_text)
+        # The MonitoringAgent closes the incident once the problem is really gone
+        outcome = IncidentStatus.REMEDIATING if remediation_result.success else IncidentStatus.ESCALATED
+        self.episodic_memory.update_status(
+            incident_id, outcome,
+            resolution=resolution_text if remediation_result.success or not stored.get("resolution") else None)
+        logger.info("Incident %s handled → %s", incident_id, outcome.value)
 
-        # ── Step 4: Post-mortem ──
-        post_mortem = self.reporting_agent.write_post_mortem(incident, diagnosis_text, resolution_text)
-
+    def _finish_incident(self, incident_id: str, dedup_key: str) -> None:
+        """The problem is gone: write the post-mortem, if the agents worked on it, and tell clients."""
+        incident = self.episodic_memory.get(incident_id) or {}
+        post_mortem = ""
+        if incident.get("diagnosis"):
+            post_mortem = self.reporting_agent.write_post_mortem(
+                incident, incident["diagnosis"], incident.get("resolution") or "none").conclusion
         self.event_bus.emit(AgentEvent(
             event_type="incident.resolved",
             payload={
                 "incident_id": incident_id,
-                "dedup_key": f"{incident['plugin']}:{incident['anomaly_type']}",
-                "outcome": outcome.value,
-                "diagnosis": diagnosis_text,
-                "resolution": resolution_text,
-                "post_mortem": post_mortem.conclusion,
+                "dedup_key": dedup_key,
+                "outcome": IncidentStatus.RESOLVED.value,
+                "diagnosis": incident.get("diagnosis"),
+                "resolution": incident.get("resolution"),
+                "post_mortem": post_mortem,
             },
             source_agent=self.name,
             correlation_id=incident_id,
         ))
-
-        logger.info("Incident %s → %s", incident_id, outcome.value)
 
     # ── NL query handling ──────────────────────────────────────────────────────
 
@@ -194,6 +219,10 @@ class OrchestratorAgent:
             "Orchestrator queued incident %s (priority=%d, queue_depth=%d)",
             incident.get("id", "?"), priority, self._queue.qsize(),
         )
+
+    def _on_incident_cleared(self, event: AgentEvent) -> None:
+        self._seq += 1
+        self._queue.put((_PRI_LOW, self._seq, {"type": "cleared", **event.payload}))
 
     def _on_nl_query(self, event: AgentEvent) -> None:
         self._seq += 1

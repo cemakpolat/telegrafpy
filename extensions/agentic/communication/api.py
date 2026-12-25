@@ -493,22 +493,21 @@ def create_api_app(agentic_ext) -> "FastAPI":
     async def get_incidents(
         limit: int = 20, status: str = "", api_key_dep=_api_key_dep
     ) -> ApiResponse:
-        """List open incidents.
+        """List open incidents, or those with a given status.
 
         Query parameters:
         - `limit`: Maximum incidents to return (default 20)
-        - `status`: Filter by status (empty = all)
+        - `status`: Only this status, e.g. `resolved` (empty = all open ones)
 
         Returns incidents list and total count.
         """
         trace_id = new_trace_id()
-        open_incidents = agentic_ext.episodic_memory.list_open()
-        if status:
-            open_incidents = [i for i in open_incidents if i.get("status") == status]
+        memory = agentic_ext.episodic_memory
+        incidents = memory.list_by_status(status) if status else memory.list_open()
 
         data = {
-            "incidents": open_incidents[:limit],
-            "total": len(open_incidents),
+            "incidents": incidents[:limit],
+            "total": len(incidents),
             "limit": limit,
         }
         return ApiResponse(success=True, data=data, trace_id=trace_id)

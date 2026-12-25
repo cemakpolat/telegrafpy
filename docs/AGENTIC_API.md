@@ -105,14 +105,14 @@ Current pipeline snapshot and agent memory stats.
 
 ### GET /api/incidents
 
-List open (and recently resolved) incidents from episodic memory.
+List the open incidents, or those with the status you ask for, newest first.
 
 **Query parameters:**
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `limit` | int | 20 | Maximum incidents to return |
-| `status` | string | `""` | Filter by status: `open`, `resolved`, `investigating` |
+| `status` | string | `""` | Only this status, e.g. `resolved`; empty = all that are not over yet |
 
 **Response** `application/json`:
 
@@ -138,7 +138,7 @@ List open (and recently resolved) incidents from episodic memory.
 
 **Severity values:** `low`, `medium`, `high`, `critical`
 
-**Status values:** `open`, `investigating`, `resolved`, `false_positive`
+**Status values:** `open`, `investigating`, `remediating`, `escalated`, `resolved`, `suppressed` (see [Incident Lifecycle](#incident-lifecycle))
 
 ---
 
@@ -519,7 +519,7 @@ MonitoringAgent polls every poll_interval_secs
                 │
                 ├── severity < threshold? ──► discard
                 ├── metric silenced?      ──► discard
-                ├── already open?         ──► deduplicate
+                ├── already open?         ──► deduplicate, until the next attempt is due
                 │
                 └── new incident ──► EpisodicMemory.save()
                                  ──► event_bus.emit(incident.detected)
@@ -538,6 +538,9 @@ MonitoringAgent polls every poll_interval_secs
                          then verify)
                               │
                               ▼
+                  problem gone for 3 polls ──► resolved
+                              │
+                              ▼
                         ReportingAgent
                         (post-mortem)
 ```
@@ -545,9 +548,23 @@ MonitoringAgent polls every poll_interval_secs
 **Incident status transitions:**
 
 ```
-open  →  investigating  →  resolved
-                        →  false_positive
+open  →  investigating  →  remediating  →  resolved
+                        →  escalated    →  resolved
 ```
+
+- `remediating`: the agents gave an answer; the problem may still be there.
+- `escalated`: the agents could not finish, for example because a model call failed.
+- `resolved`: the problem was not seen for three polls. Nothing else closes an incident.
+- `suppressed`: an older duplicate, found at a restart.
+
+Error and drop rates cover the last 5 minutes, so such an incident ends a few minutes
+after the repair.
+
+**Cost control:** while a problem lasts, the agents look at it again after 15 minutes,
+then 30, 60 and so on, up to every 4 hours. The same pause applies to a problem that
+goes away and comes back. All agents and questions together make at most
+`max_llm_calls_per_hour` model calls (default 100, 0 = no limit); beyond it they answer
+that the limit is reached. The count starts again when telegrafpy restarts.
 
 ---
 

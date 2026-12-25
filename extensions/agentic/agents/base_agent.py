@@ -1,7 +1,9 @@
 """BaseAgent — the ReAct loop using Anthropic tool_use."""
 
 import logging
+import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
@@ -18,6 +20,22 @@ logger = logging.getLogger(__name__)
 
 # Human gate timeout signal (returned when gate times out)
 _GATE_TIMEOUT = "__gate_timeout__"
+
+# Times of the model calls of the last hour. Shared by all agents: the limit is on the total.
+_recent_calls: deque = deque()
+_recent_calls_lock = threading.Lock()
+
+
+def _may_call_model(limit: int) -> bool:
+    """Count one model call, or refuse it if `limit` calls were made within the last hour."""
+    now = time.monotonic()
+    with _recent_calls_lock:
+        while _recent_calls and now - _recent_calls[0] >= 3600:
+            _recent_calls.popleft()
+        if limit and len(_recent_calls) >= limit:
+            return False
+        _recent_calls.append(now)
+        return True
 
 
 @dataclass
@@ -100,6 +118,13 @@ class BaseAgent:
         tools_called: List[str] = []
 
         for step in range(self.config.max_react_steps):
+            if not _may_call_model(self.config.max_llm_calls_per_hour):
+                error = (f"Limit of {self.config.max_llm_calls_per_hour} model calls per hour reached "
+                         "(max_llm_calls_per_hour)")
+                logger.warning("%s: %s", self.name, error)
+                span.finish(error=error)
+                return AgentResult(success=False, conclusion=error, steps_taken=step,
+                                   tools_called=tools_called, error=error, trace_id=trace_id)
             wm.step_count = step + 1
             agent_metrics.record_react_step(self.name)
             try:

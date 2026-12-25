@@ -6,7 +6,7 @@
 - `quickstart.py` - Quick start script for easy setup
 - `base.py` - Base classes for plugins (Metric, InputPlugin, OutputPlugin, etc.)
 - `filter.py` - Filter implementation for metrics
-- `setup.py` - Python package setup
+- `pyproject.toml` - Python package setup
 - `requirements.txt` - Python dependencies
 - `run_tests.py` - Test runner
 - `validate_config.py` - Configuration validation utility

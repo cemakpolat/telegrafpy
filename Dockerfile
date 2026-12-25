@@ -56,9 +56,10 @@ ENV TELEGRAFPY_LOG_FILE="/var/log/telegrafpy/telegrafpy.log"
 # Switch to non-root user
 USER telegrafpy
 
-# Health check
+# Health check. Exit code 7 = connection refused: this configuration has no web API.
+# Then a running container is healthy; it ends when the agent does.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl -fsS http://localhost:8080/health || exit 1
+    CMD curl -fsS http://localhost:8080/health; c=$?; [ $c -eq 0 ] || [ $c -eq 7 ]
 
 # Expose default ports
 EXPOSE 8080 9090

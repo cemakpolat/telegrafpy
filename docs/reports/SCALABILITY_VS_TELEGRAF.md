@@ -101,7 +101,6 @@
 | **Human gate / approval** | ❌ N/A | ✅ Yes (configurable risk levels) | Prevents runaway automation |
 | **On-call integration** | ❌ No | ✅ Yes (PagerDuty + webhooks) | TelegrafPy notifies ops |
 | **Playbooks** | ❌ No | ✅ Yes (YAML fast-paths) | TelegrafPy learns incident patterns |
-| **Semantic memory** | ❌ No | ✅ Optional (chromadb) | TelegrafPy can recall similar incidents |
 
 ### Extensibility
 

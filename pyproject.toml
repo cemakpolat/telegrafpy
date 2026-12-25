@@ -69,7 +69,6 @@ omit = [
     "*/test_*",
     "*/.venv/*",
     "*/venv/*",
-    "setup.py",
 ]
 
 [tool.coverage.report]

@@ -115,7 +115,7 @@ Choose the right starting template:
 | `system_basic.toml` | System monitoring | None | Beginner |
 | `ml.toml` | Anomaly detection | ML | Intermediate |
 | `streaming.toml` | Real-time analytics | Streaming | Intermediate |
-| `web_api.toml` | REST API management | Web API | Intermediate |
+| `web_api.toml` | Status over HTTP (read-only) | Web API | Intermediate |
 | `cloud.toml` | AWS monitoring | Cloud | Advanced |
 
 ## Usage Examples
@@ -135,11 +135,12 @@ nano config/my_basic.toml
 python agent.py --config config/my_basic.toml
 ```
 
-**Expected Output**:
+The network input reads `eth0` and `wlan0`; change `interfaces` if yours have other names.
+
+**Expected Output** (shortened):
 ```json
-{"name": "cpu", "fields": {"usage_user": 15.2, "usage_system": 3.1}, "timestamp": 1703123400}
-{"name": "ram", "fields": {"used_percent": 67.8, "available": 2147483648}, "timestamp": 1703123400}
-{"name": "network", "fields": {"bytes_sent": 1024, "bytes_recv": 2048}, "timestamp": 1703123400}
+{"name": "cpu", "tags": {"host": "my-host", "cpu": "cpu-total", "environment": "development"}, "fields": {"usage_percent": 15.2, "cpu_count": 12, "user_time": 343415.4, "system_time": 162130.8, "idle_time": 862689.5}, "timestamp": 1703123400}
+{"name": "ram", "tags": {"host": "my-host", "environment": "development"}, "fields": {"total": 25769803776, "available": 6058311680, "used": 9085960192, "percent": 76.5}, "timestamp": 1703123400}
 ```
 
 ### Example 2: Machine Learning Anomaly Detection
@@ -181,9 +182,9 @@ python agent.py --config config/streaming.toml
 - Outputs real-time aggregations (mean, count, max)
 - Provides 5-minute sliding window trends
 
-**Expected Output**:
+**Expected Output** (shortened):
 ```json
-{"name": "realtime_cpu", "fields": {"usage_mean": 23.4, "usage_count": 6, "usage_max": 45.1}, "tags": {"window_type": "tumbling"}}
+{"name": "realtime_cpu", "tags": {"host": "my-host", "window_type": "tumbling"}, "fields": {"usage_percent_count": 65, "usage_percent_mean": 23.4, "usage_percent_max": 45.1}, "timestamp": 1703123400}
 ```
 
 ### Example 4: Web API Management
@@ -469,12 +470,12 @@ docker-compose ps
 
 ```bash
 # 1. Create custom config
-cp config/ml.toml docker/config/my_config.toml
+cp config/ml.toml config/my_config.toml
 
 # 2. Edit docker-compose.yml to use your config
 nano docker-compose.yml
-# Change: ./config/system_basic.toml:/app/config/system_basic.toml:ro
-# To:     ./docker/config/my_config.toml:/app/config/system_basic.toml:ro
+# Change: ./config/docker.toml:/app/config/telegrafpy.toml:ro
+# To:     ./config/my_config.toml:/app/config/telegrafpy.toml:ro
 
 # 3. Run with custom config
 docker-compose up -d
@@ -584,10 +585,10 @@ flowchart TD
 python agent.py --config your_config.toml --debug
 
 # 2. Check specific plugin logs
-grep "ERROR\|WARN" logs/telegrafpy.log | grep plugin_name
+grep "ERROR\|WARN" telegrafpy.log | grep plugin_name
 
 # 3. Test individual components
-python -c "from plugins.inputs.cpu import CPUInput; print('CPU plugin OK')"
+python -c "from plugins.inputs.cpu_input import CPUInputPlugin; print('CPU plugin OK')"
 
 # 4. Validate configuration
 python agent.py --config your_config.toml --validate-config
@@ -604,11 +605,10 @@ docker-compose logs telegrafpy
 
 # 2. Interactive debugging
 docker-compose run --rm telegrafpy bash
-python agent.py --config /app/config/system_basic.toml --debug
+python agent.py --config /app/config/telegrafpy.toml --debug
 
 # 3. Check file permissions
 ls -la config/
-ls -la docker/
 
 # 4. Rebuild if needed
 docker-compose build --no-cache telegrafpy
@@ -649,7 +649,7 @@ interval = 120
 ### Getting Help
 
 1. **Check logs**: Always start with log files
-2. **Validate config**: Use `--debug` and `--dry-run` flags
+2. **Validate config**: Use the `--validate-config` flag, and `--debug` for more log output
 3. **Test components**: Import and test individual plugins
 4. **Check dependencies**: Verify all required packages are installed
 5. **Review examples**: Compare your config with working templates

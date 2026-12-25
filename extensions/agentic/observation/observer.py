@@ -20,6 +20,7 @@ _THROUGHPUT_DROP_RATIO = 0.40   # alert if throughput falls by >40% vs baseline
 _ERROR_RATE_THRESHOLD = 0.05    # alert if errors/collected > 5%
 _QUEUE_FILL_RATIO = 0.85        # alert if queue > 85% full
 _DROP_RATIO = 0.02              # alert if dropped/collected > 2%
+_RATE_WINDOW_SECS = 300         # error and drop rates cover the last 5 minutes
 
 # ponytail: fixed cap on remembered series, least recently updated goes first
 _MAX_SERIES = 10_000
@@ -199,11 +200,29 @@ class SystemObserver:
             context=snap.to_dict(),
         )]
 
+    def _recent_counts(self, snap: PipelineSnapshot) -> Optional[tuple]:
+        """Metrics collected, errors and drops in the last minutes, None if nothing can be said.
+
+        The counters run since the start: judged by those, an old problem would never end
+        and a new one would go unnoticed.
+        """
+        earlier = [s for s in list(self._history) if s is not snap]
+        if not earlier:
+            if not snap.metrics_collected:
+                return None
+            return snap.metrics_collected, snap.error_counts.get("total", 0), snap.metrics_dropped
+        old = [s for s in earlier if snap.timestamp - s.timestamp >= _RATE_WINDOW_SECS]
+        ref = old[-1] if old else earlier[0]
+        return (max(0, snap.metrics_collected - ref.metrics_collected),
+                max(0, snap.error_counts.get("total", 0) - ref.error_counts.get("total", 0)),
+                max(0, snap.metrics_dropped - ref.metrics_dropped))
+
     def _check_error_rate(self, snap: PipelineSnapshot) -> List[Incident]:
-        total = snap.metrics_collected
-        if total == 0:
+        counts = self._recent_counts(snap)
+        if counts is None:
             return []
-        error_rate = snap.error_counts.get("total", 0) / total
+        collected, errors, _ = counts
+        error_rate = errors / max(1, collected)  # nothing collected, only errors: the worst case
         if error_rate < _ERROR_RATE_THRESHOLD:
             return []
         score = min(1.0, error_rate / 0.20)
@@ -236,10 +255,11 @@ class SystemObserver:
         )]
 
     def _check_metric_drops(self, snap: PipelineSnapshot) -> List[Incident]:
-        total = snap.metrics_collected
-        if total == 0 or snap.metrics_dropped == 0:
+        counts = self._recent_counts(snap)
+        if counts is None:
             return []
-        drop_rate = snap.metrics_dropped / total
+        collected, _, dropped = counts
+        drop_rate = dropped / max(1, collected)
         if drop_rate < _DROP_RATIO:
             return []
         score = min(1.0, drop_rate / 0.10)
@@ -249,7 +269,7 @@ class SystemObserver:
             severity_score=score,
             plugin="pipeline",
             metric="metrics_dropped",
-            description=f"Dropping {drop_rate:.1%} of metrics ({snap.metrics_dropped} dropped)",
+            description=f"Dropping {drop_rate:.1%} of metrics ({dropped} dropped)",
             context=snap.to_dict(),
         )]
 

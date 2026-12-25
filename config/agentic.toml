@@ -28,10 +28,10 @@ anomaly_severity_threshold = 0.6   # 0.0–1.0; below this, incidents are ignore
 # Memory
 episodic_db_path = "./data/incidents.db"
 playbooks_dir = "./extensions/agentic/playbooks"
-semantic_memory_enabled = false     # requires: pip install chromadb
 
 # Safety
 max_react_steps = 12                # prevent runaway LLM loops
+max_llm_calls_per_hour = 100        # all agents and questions together; 0 = no limit
 dry_run_always = false              # if true: non-READ tools are logged, never executed
 audit_log_path = "./data/agent_audit.jsonl"
 

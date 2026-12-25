@@ -211,12 +211,13 @@ extensions/agentic/
 2. detect_anomalies(snap)             — rule detectors (throughput drop, error rate,
                                          queue pressure, drops, plugin health) + optional ML
 3. MonitoringAgent (poll loop)        — dedup, threshold filter, silence check;
+                                         retry with growing pauses; close when the problem is gone;
                                          persist to episodic memory; emit "incident.detected"
 4. OrchestratorAgent (priority queue) — CRITICAL first; pull matching playbook if any
 5. DiagnosisAgent.run(goal)           — ReAct loop with READ-only tools → root cause + confidence
 6. RemediationAgent.run(goal)         — propose action; dry-run; HIGH-risk → human gate;
                                          execute; verify the effect
-7. ReportingAgent                     — post-mortem to episodic memory; answer NL queries
+7. ReportingAgent                     — post-mortem once the problem is gone; answer NL queries
 ```
 
 Every step is recorded: tool calls go to the **audit log** (secrets scrubbed),

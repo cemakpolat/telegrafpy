@@ -26,10 +26,10 @@ class AgenticConfig:
     # Memory
     episodic_db_path: str = "./data/incidents.db"
     playbooks_dir: str = "./extensions/agentic/playbooks"
-    semantic_memory_enabled: bool = False
 
     # Safety
     max_react_steps: int = 12
+    max_llm_calls_per_hour: int = 100       # all agents and questions together; 0 = no limit
     dry_run_always: bool = False
     audit_log_path: str = "./data/agent_audit.jsonl"
 
@@ -66,9 +66,9 @@ class AgenticConfig:
     oncall_webhook_timeout_secs: float = 5.0
 
     def __post_init__(self):
-        if self.anthropic_api_key is None:
+        if not self.anthropic_api_key:
             self.anthropic_api_key = os.environ.get("ANTHROPIC_API_KEY")
-        if self.api_key is None:
+        if not self.api_key:
             self.api_key = os.environ.get("TELEGRAFPY_API_KEY")
         if not self.oncall_pagerduty_routing_key:
             self.oncall_pagerduty_routing_key = os.environ.get("PAGERDUTY_ROUTING_KEY", "")

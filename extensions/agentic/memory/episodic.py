@@ -93,11 +93,16 @@ class EpisodicMemory:
         diagnosis: Optional[str] = None,
         resolution: Optional[str] = None,
     ) -> None:
+        """Texts left out keep their stored value. A resolved incident stays resolved."""
         resolved_at = time.time() if status == IncidentStatus.RESOLVED else None
         with self._lock:
             with self._connect() as conn:
                 conn.execute(
-                    """UPDATE incidents SET status=?, diagnosis=?, resolution=?, resolved_at=?
+                    """UPDATE incidents SET
+                         status = CASE WHEN status='resolved' THEN status ELSE ? END,
+                         diagnosis = COALESCE(?, diagnosis),
+                         resolution = COALESCE(?, resolution),
+                         resolved_at = COALESCE(resolved_at, ?)
                        WHERE id=?""",
                     (status.value, diagnosis, resolution, resolved_at, incident_id),
                 )
@@ -134,6 +139,14 @@ class EpisodicMemory:
             with self._connect() as conn:
                 rows = conn.execute(
                     "SELECT * FROM incidents WHERE status NOT IN ('resolved','suppressed') ORDER BY timestamp DESC"
+                ).fetchall()
+        return [self._row_to_dict(r) for r in rows]
+
+    def list_by_status(self, status: str) -> List[Dict[str, Any]]:
+        with self._lock:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM incidents WHERE status=? ORDER BY timestamp DESC", (status,)
                 ).fetchall()
         return [self._row_to_dict(r) for r in rows]
 
