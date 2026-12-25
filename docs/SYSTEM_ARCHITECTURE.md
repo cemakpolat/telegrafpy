@@ -270,8 +270,7 @@ non-READ tool into simulation mode.
 
 The agentic layer never imports pipeline internals directly. It talks through a
 **read-only adapter** (`observation/v2_adapter.py`) that duck-types whatever the
-running pipeline exposes (`PipelineOrchestrator` or the v2 `MetricBuffer` +
-`AsyncOutputManager`). The observer only ever *reads*; the only way the agents
+running pipeline exposes (`MetricBuffer` + `AsyncOutputManager`). The observer only ever *reads*; the only way the agents
 *change* anything is through the **tool registry**, where every action is
 risk-tagged, gated, and audited.
 

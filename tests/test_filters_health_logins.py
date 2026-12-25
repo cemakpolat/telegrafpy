@@ -160,6 +160,13 @@ retries = 1
     assert 'telegrafpy_output_metrics_dropped_total{output="output_http"} 0' in lines
 
 
+def test_plugin_without_a_constructor():
+    class Plain(InputPlugin):
+        def gather(self):
+            return []
+    assert isinstance(PluginManager()._create_plugin_instance(Plain, {"interval": 1, "typo": 2}), Plain)
+
+
 # ------------------------------------------------------------------ logins and TLS
 
 @pytest.fixture(scope="module")

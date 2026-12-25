@@ -514,7 +514,9 @@ class PluginManager:
         sig = inspect.signature(plugin_class.__init__)
 
         params = sig.parameters.values()
-        accepts_kwargs = any(p.kind is p.VAR_KEYWORD for p in params)
+        # object.__init__ claims to take any argument, but takes none
+        accepts_kwargs = (plugin_class.__init__ is not object.__init__
+                          and any(p.kind is p.VAR_KEYWORD for p in params))
 
         valid_params = {}
         for param in params:

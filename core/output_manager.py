@@ -5,12 +5,17 @@ Handles parallel, fault-tolerant metric output processing
 
 import asyncio
 import copy
+import json
 import logging
+import os
 import time
 import threading
 from typing import List, Dict, Any, Optional, Callable
 from dataclasses import dataclass, field
+from decimal import Decimal
 from enum import Enum
+from pathlib import Path
+from urllib.parse import quote
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import traceback
 
@@ -123,6 +128,8 @@ class OutputSlot:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     pending: list = field(default_factory=list)
     backlog: list = field(default_factory=list)
+    sending: list = field(default_factory=list)  # taken from the backlog by the running write
+    saved: bool = False  # there is a file with undelivered metrics
     tasks: set = field(default_factory=set)
 
 
@@ -138,13 +145,24 @@ class AsyncOutputManager:
                  enable_circuit_breaker: bool = True,
                  retry_attempts: int = 3,
                  retry_delay: float = 1.0,
-                 metric_buffer_limit: int = 10000):
+                 metric_buffer_limit: int = 10000,
+                 undelivered_path: Optional[str] = None):
 
         self.output_timeout = output_timeout
         self.enable_circuit_breaker = enable_circuit_breaker
         self.retry_attempts = retry_attempts
         self.retry_delay = retry_delay
         self.metric_buffer_limit = metric_buffer_limit  # undelivered metrics kept per output
+
+        # Folder that keeps undelivered metrics while the agent is stopped, or None
+        self.undelivered_path = Path(undelivered_path) if undelivered_path else None
+        if self.undelivered_path:
+            try:
+                self.undelivered_path.mkdir(parents=True, exist_ok=True)
+                if not os.access(self.undelivered_path, os.W_OK):
+                    raise PermissionError("not writable")
+            except OSError as e:  # say so now, not when the metrics are about to get lost
+                logging.error(f"[output_manager] undelivered_path {undelivered_path} cannot be used: {e}")
 
         # Output management
         self.output_stats: Dict[str, OutputStats] = {}
@@ -169,7 +187,9 @@ class AsyncOutputManager:
         name = getattr(output, 'name', f"{output.__class__.__name__}_{len(self._slots)}")
         self.output_stats[name] = OutputStats(name=name, state=OutputState.HEALTHY)
         self.circuit_breakers[name] = CircuitBreaker()
-        self._slots.append(OutputSlot(name, output, self._new_executor(name)))
+        slot = OutputSlot(name, output, self._new_executor(name))
+        self._slots.append(slot)
+        self._load(slot)
 
     async def remove_output(self, name: str):
         """Stop sending to an output, after what is already queued for it is written"""
@@ -178,7 +198,7 @@ class AsyncOutputManager:
         if slot.tasks:
             await asyncio.wait(slot.tasks, timeout=self.output_timeout)
         slot.executor.shutdown(wait=False, cancel_futures=True)
-        if slot.backlog:
+        if not self._save(slot):
             logging.error(f"Output {name} removed with {len(slot.backlog)} undelivered metrics")
         self.output_stats.pop(name, None)
         self.circuit_breakers.pop(name, None)
@@ -194,6 +214,7 @@ class AsyncOutputManager:
             slot.executor = self._new_executor(name)  # a hung write may own the old thread
             if slot.output is None:
                 self._slots.remove(slot)
+                self._save(slot)
                 return
         self.enable_output(name)
 
@@ -281,20 +302,77 @@ class AsyncOutputManager:
         while slot.backlog:
             chunk = slot.backlog[:self.MAX_MERGED_METRICS]
             del slot.backlog[:len(chunk)]
-            left = chunk
+            slot.sending = left = chunk
             try:
                 left, error = await self._write_to_output(slot, chunk, attempts)
             finally:  # also when cancelled: nothing gets lost
                 slot.backlog[:0] = left
+                slot.sending = []
             failure = error or failure
             if left:
                 self._keep(slot, [])
                 break
+        if slot.saved and not slot.backlog:
+            self._save(slot)  # everything arrived: remove the file
         return failure
+
+    def _file(self, slot: OutputSlot) -> Path:
+        return self.undelivered_path / f"{quote(slot.name, safe='')}.jsonl"
+
+    def _load(self, slot: OutputSlot):
+        """Continue with what an earlier run could not deliver. The file stays until all of
+        it has arrived: after a crash some metrics are sent twice, but none are lost."""
+        if not self.undelivered_path or not self._file(slot).exists():
+            return
+        try:
+            with open(self._file(slot), encoding="utf-8") as f:
+                metrics = [Metric(*json.loads(line)) for line in f]
+        except (OSError, ValueError, TypeError) as e:
+            logging.error(f"Output {slot.name}: cannot read the saved metrics in {self._file(slot)}: {e}")
+            return
+        slot.saved = True
+        logging.info(f"Output {slot.name}: {len(metrics)} undelivered metrics loaded, they are sent first")
+        self._keep(slot, metrics)
+
+    def _save(self, slot: OutputSlot) -> bool:
+        """Put everything that waits for an output into its file, or remove the file if
+        nothing does. Returns False if metrics are waiting and could not be saved."""
+        waiting = slot.sending + slot.backlog + [m for batch, _ in slot.pending for m in batch]
+        if not self.undelivered_path:
+            return not waiting
+        path = self._file(slot)
+        try:
+            if waiting:
+                new = path.with_suffix(".tmp")  # never leave half a file behind
+                with open(new, "w", encoding="utf-8") as f:
+                    f.writelines(json.dumps([m.name, m.tags, m.fields, m.timestamp], default=self._plain) + "\n"
+                                 for m in waiting)
+                os.replace(new, path)
+            elif slot.saved:
+                path.unlink(missing_ok=True)
+            slot.saved = bool(waiting)
+            return True
+        except (OSError, ValueError, TypeError) as e:
+            logging.error(f"Output {slot.name}: cannot save undelivered metrics to {path}: {e}")
+            return not waiting
+
+    @staticmethod
+    def _plain(value):
+        """Field values that JSON does not know; numbers must stay numbers"""
+        if isinstance(value, Decimal):
+            return float(value)
+        return value.item() if hasattr(value, "item") else str(value)  # item(): NumPy
+
+    def save_undelivered(self):
+        """Called as soon as the agent stops: the last attempts can take longer than
+        Docker or Kubernetes wait before they kill it"""
+        if self.undelivered_path:
+            for slot in self._slots:
+                self._save(slot)
 
     def _keep(self, slot: OutputSlot, metrics: List[Metric]):
         """Keep metrics for an output that is down, dropping the oldest beyond the limit"""
-        # ponytail: in memory, so lost when the agent stops during an outage
+        # ponytail: in memory until the agent stops, so a crash loses them even with undelivered_path
         slot.backlog.extend(metrics)
         excess = len(slot.backlog) - self.metric_buffer_limit
         stats = self.output_stats.get(slot.name)
@@ -467,8 +545,10 @@ class AsyncOutputManager:
                 await asyncio.wait_for(self._send_backlog(slot, attempts=1), min(self.output_timeout, 10.0))
             except asyncio.TimeoutError:
                 pass
-            if slot.backlog:
+            if not self._save(slot):
                 logging.error(f"Output {slot.name}: {len(slot.backlog)} metrics lost, not delivered before shutdown")
+            elif slot.backlog:
+                logging.warning(f"Output {slot.name}: {len(slot.backlog)} undelivered metrics saved for the next start")
 
         await asyncio.gather(*(last_try(s) for s in self._slots if s.backlog and s.output is not None))
 

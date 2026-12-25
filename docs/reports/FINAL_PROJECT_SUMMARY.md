@@ -1,5 +1,7 @@
 # TelegrafPy - Final Project Summary
 
+> **Outdated (December 2026):** `core/pipeline_orchestrator.py` was removed because the agent never used it. The agent runs the pipeline itself, see `agent.py`.
+
 **Project:** Telegraf Python Clone with SOLID Architecture & Production Pipeline
 **Date:** 2026-01-21
 **Status:** ✅ **COMPLETE & PRODUCTION READY**

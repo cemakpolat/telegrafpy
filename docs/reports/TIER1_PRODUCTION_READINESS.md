@@ -1,5 +1,7 @@
 # Tier 1 Production Readiness — Implementation Summary
 
+> **Outdated (December 2026):** The write-ahead log (sections 3 and "Next") was removed because the agent never used it. Undelivered metrics are kept across a restart with `undelivered_path` in `[output_manager]`.
+
 Four critical enhancements for production deployment:
 
 ---

@@ -235,7 +235,7 @@ Save the config file and the agent applies it, usually within a second:
 - Plugins are added, removed or restarted as needed. Unchanged plugins keep running, and metrics wait while a plugin is swapped.
 - An invalid configuration is rejected as a whole and the running one stays active. If a plugin does not start with its new settings, it goes back to the old ones. Both are logged as errors.
 - `[output_manager]`, `[plugin_manager]`, `log_level` and the `batch_size`, `flush_interval` and `backpressure_policy` of `[buffer]` are applied too.
-- Changes to `[buffer]` `max_size` and `num_partitions`, `[logging]`, `[agentic]`, `[extensions.web]` and switching an extension on or off need a restart of the agent. A warning says so.
+- Changes to `[buffer]` `max_size` and `num_partitions`, `[output_manager]` `undelivered_path`, `[logging]`, `[agentic]`, `[extensions.web]` and switching an extension on or off need a restart of the agent. A warning says so.
 
 To restart failing plugins automatically, including those that could not start because a server was down:
 
@@ -543,9 +543,17 @@ timeout = 30.0         # Adjust based on output latency
 circuit_breaker = true # Enable fault tolerance
 retry_attempts = 3     # Retry failed operations
 metric_buffer_limit = 10000 # Undelivered metrics kept per output (default)
+# undelivered_path = "/var/lib/telegrafpy/data/undelivered" # Keep them while the agent is stopped
 ```
 
-When a server is down, its output keeps the metrics in memory and sends them, oldest first, once the server is back. Beyond `metric_buffer_limit` the oldest are dropped. Metrics still waiting when the agent stops are lost, after one last attempt. Data that the server refuses as invalid is logged and skipped.
+When a server is down, its output keeps the metrics in memory and sends them, oldest first, once the server is back. Beyond `metric_buffer_limit` the oldest are dropped. Data that the server refuses as invalid is logged and skipped.
+
+When the agent stops, it tries once more to send what is waiting. The rest is lost unless you set `undelivered_path`: then it is saved there, one readable file per output, and sent first after the next start.
+
+- Give every agent its own folder. In Docker and Kubernetes it must be on a volume.
+- A crash or power failure still loses what was waiting in memory.
+- If the agent crashes while it sends saved metrics, some of them are sent twice.
+- The S3, cloud storage and Slack outputs collect metrics before an upload. Those are not saved if the last upload fails.
 
 ## 🔧 Troubleshooting
 

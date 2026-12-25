@@ -377,3 +377,77 @@ def test_whole_outage_through_a_real_plugin(web):
 
     managed(scenario, out, retry_attempts=1)
     assert sorted(m["fields"]["n"] for body in web.bodies for m in json.loads(body)) == list(range(60))
+
+
+# ------------------------------------------------------------------ undelivered_path
+
+def test_undelivered_metrics_survive_a_restart(tmp_path):
+    import datetime
+    from decimal import Decimal
+    folder = tmp_path / "new" / "folder"
+    values = Metric("m", {"host": "ä"}, {"n": 1, "d": Decimal("1.5"), "t": datetime.date(2026, 1, 2), "b": True}, 1700000001)
+
+    async def outage(manager, name):
+        await manager.write_metrics([values])
+        await manager.write_metrics(series(2))
+    managed(outage, Server(ConnectionError("down")), retry_attempts=1, undelivered_path=str(folder))
+    file, = folder.iterdir()
+
+    received = []
+
+    class Recorder(Server):
+        def write(self, metrics):
+            super().write(metrics)
+            received.extend(metrics)
+    Recorder.__name__ = "Server"  # the file belongs to the output's name
+
+    async def restart(manager, name):
+        assert details(manager, name) == (0, 2, 0) and file.exists()
+        await manager.write_metrics(series(3))
+        assert not file.exists()  # delivered: must not be sent again
+    server = Recorder()
+    managed(restart, server, undelivered_path=str(folder))
+    assert server.got == [1, 2, 3] and not list(folder.iterdir())
+    assert received[0].fields == {"n": 1, "d": 1.5, "t": "2026-01-02", "b": True}
+    assert (received[0].tags, received[0].timestamp) == ({"host": "ä"}, 1700000001)
+
+
+def test_saved_before_a_slow_shutdown_is_killed(tmp_path):
+    """A write that hangs: what it is sending and what waits behind it are in the file at once"""
+    hang = threading.Event()
+
+    class Hanging(Server):
+        def write(self, metrics):
+            hang.wait(5)
+
+    async def scenario(manager, name):
+        writes = [asyncio.create_task(manager.write_metrics(series(n))) for n in (1, 2)]
+        await asyncio.sleep(0.05)
+        manager.save_undelivered()
+        file, = tmp_path.iterdir()
+        assert [json.loads(line)[2] for line in file.read_text().splitlines()] == [{"n": 1}, {"n": 2}]
+        hang.set()
+        await asyncio.gather(*writes)
+        assert not file.exists()  # delivered after all
+    managed(scenario, Hanging(), undelivered_path=str(tmp_path))
+
+
+def test_removed_output_and_unusable_files(tmp_path, caplog):
+    async def removed(manager, name):
+        await manager.write_metrics(series(1))
+        await manager.remove_output(name)
+    managed(removed, Server(ConnectionError("down")), retry_attempts=1, undelivered_path=str(tmp_path))
+    file, = tmp_path.iterdir()
+
+    async def nothing(manager, name):
+        return details(manager, name)[1]
+    server = Server()
+    assert managed(nothing, server, undelivered_path=str(tmp_path)) == 1
+    assert server.got == [1] and not file.exists()  # the last attempt at shutdown delivered it
+
+    file.write_text("not json\n")
+    assert managed(nothing, Server(), undelivered_path=str(tmp_path)) == 0 and file.exists()
+    assert "cannot read the saved metrics" in caplog.text
+    file.write_text("")
+    managed(nothing, Server(), undelivered_path=str(file))  # a file instead of a folder
+    assert "undelivered_path" in caplog.text and "cannot be used" in caplog.text

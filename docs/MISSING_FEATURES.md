@@ -33,7 +33,7 @@ PostgreSQL and MySQL are read with your own SQL queries; there are no ready-made
 
 | Function | Today |
 |----------|-------|
-| Metrics kept across a restart | Waiting metrics are kept in memory only and are lost when the agent stops |
+| Metrics kept after a crash | Undelivered metrics survive a normal stop if `undelivered_path` is set, but not a crash |
 | Remote control | The web API is read-only. Change the configuration file instead |
 | Encryption settings | AMQP, Kafka, MQTT, Redis, TimescaleDB and VictoriaMetrics have the common `tls` settings. Other plugins have their own or none |
 | OAuth2 logins | Not available |

@@ -345,7 +345,8 @@ class TelegrafPyV2:
                 enable_circuit_breaker=output_config.get('circuit_breaker', True),
                 retry_attempts=output_config.get('retry_attempts', 3),
                 retry_delay=output_config.get('retry_delay', 1.0),
-                metric_buffer_limit=output_config.get('metric_buffer_limit', 10000)
+                metric_buffer_limit=output_config.get('metric_buffer_limit', 10000),
+                undelivered_path=output_config.get('undelivered_path')
             )
 
             # Agentic extension (optional); last, because it is handed the components above
@@ -1135,6 +1136,8 @@ class TelegrafPyV2:
         """Changed settings that _handle_config_change cannot apply"""
         found = [f"[buffer] {key}" for key in ("max_size", "num_partitions")
                  if old.get("buffer", {}).get(key) != new.get("buffer", {}).get(key)]
+        if old.get("output_manager", {}).get("undelivered_path") != new.get("output_manager", {}).get("undelivered_path"):
+            found.append("[output_manager] undelivered_path")
         found += [f"[{section}]" for section in ("agentic", "logging") if old.get(section) != new.get(section)]
         before, after = old.get("extensions", {}), new.get("extensions", {})
         found += [f"[extensions] {key}" for key in sorted({*before, *after})
@@ -1164,6 +1167,9 @@ class TelegrafPyV2:
         # Let a plugin change that is under way finish; later ones see _stopped
         async with self._reload_lock:
             pass
+
+        if self.output_manager:
+            self.output_manager.save_undelivered()
 
         # Stop components in reverse order
         if self.metric_buffer:

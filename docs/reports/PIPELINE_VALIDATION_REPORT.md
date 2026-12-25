@@ -1,5 +1,7 @@
 # TelegrafPy Pipeline System - Validation Report
 
+> **Outdated (December 2026):** `core/pipeline_orchestrator.py` was removed because the agent never used it. The agent runs the pipeline itself, see `agent.py`.
+
 **Date:** 2026-01-21
 **Status:** ✅ ALL TESTS PASSED - PRODUCTION READY
 **Performance:** 812,550 metrics/second
