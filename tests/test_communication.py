@@ -134,6 +134,7 @@ class TestInputPlugins:
         assert metrics[0].name == "websocket"
         assert metrics[0].fields["sensor"] == "data"
         assert plugin.gather() == []  # buffer drained
+        plugin.close()  # or it keeps reconnecting, also while Python exits
 
     @patch('plugins.inputs.kafka_input.KafkaConsumer')
     def test_kafka_input_consumer_management(self, mock_consumer_class):
