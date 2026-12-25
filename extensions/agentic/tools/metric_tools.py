@@ -199,7 +199,7 @@ def build_metric_tools(observer, episodic_memory) -> List[ToolDefinition]:
                     "plugin": {"type": "string", "description": "Plugin name to filter by", "default": ""},
                     "anomaly_type": {
                         "type": "string",
-                        "description": "Type: spike, drop, drift, error_rate, circuit_open, queue_full, plugin_down, throughput_drop",
+                        "description": "Type: spike, drop, drift, error_rate, circuit_open, queue_full, plugin_down, throughput_drop, slow_output",
                         "default": "",
                     },
                     "limit": {"type": "integer", "description": "Max results", "default": 10},

@@ -25,6 +25,7 @@ _ERROR_RATE_THRESHOLD = 0.05    # alert if errors/collected > 5%
 _QUEUE_FILL_RATIO = 0.85        # alert if queue > 85% full
 _DROP_RATIO = 0.02              # alert if dropped/collected > 2%
 _RATE_WINDOW_SECS = 300         # error and drop rates cover the last 5 minutes
+_SLOW_OUTPUT_RATIO = 0.20       # alert if a write takes >20% of the output timeout on average
 
 # ponytail: fixed cap on remembered series, least recently updated goes first
 _MAX_SERIES = 10_000
@@ -142,6 +143,7 @@ class SystemObserver:
             plugin_states={n: p.state.value for n, p in plugins.items()},
             plugin_errors={n: p.error_count for n, p in plugins.items()},
             component_counts=status.get("components", {}),
+            output_write_seconds=getattr(self._pipeline, "output_write_seconds", lambda secs: {})(_RATE_WINDOW_SECS),
         )
         with self._rates_lock:
             self._update_rates(snap, time.monotonic())
@@ -158,6 +160,7 @@ class SystemObserver:
         incidents.extend(self._check_queue_pressure(snap))
         incidents.extend(self._check_metric_drops(snap))
         incidents.extend(self._check_plugin_health(snap))
+        incidents.extend(self._check_slow_outputs(snap))
 
         # ML-based detectors
         incidents.extend(self._check_ml_anomalies(snap))
@@ -285,6 +288,25 @@ class SystemObserver:
                     description=f"Plugin '{name}' is in error state (errors={err_count})",
                     context=snap.to_dict(),
                 ))
+        return incidents
+
+    def _check_slow_outputs(self, snap: PipelineSnapshot) -> List[Incident]:
+        """Judged by the timeout: writes that reach it fail, and their metrics start to pile up"""
+        incidents = []
+        timeout = getattr(self._pipeline, "output_timeout", 0.0)
+        for name, seconds in snap.output_write_seconds.items():
+            if not timeout or seconds < _SLOW_OUTPUT_RATIO * timeout:
+                continue
+            score = min(1.0, 0.5 + 0.5 * seconds / timeout)  # 0.6 at the threshold, 1 at the timeout
+            incidents.append(Incident(
+                anomaly_type=AnomalyType.SLOW_OUTPUT,
+                severity=Severity.from_score(score),
+                severity_score=score,
+                plugin=name,
+                metric="output_write_seconds",
+                description=f"Output '{name}' is slow: a write takes {seconds:.1f}s on average (timeout {timeout:g}s)",
+                context=snap.to_dict(),
+            ))
         return incidents
 
     def _check_ml_anomalies(self, snap: PipelineSnapshot) -> List[Incident]:

@@ -2,6 +2,17 @@
 
 `python agent.py --version` shows the version that is running.
 
+## Unreleased
+
+### Added
+- The agentic extension reports an output as slow (`slow_output`) when its writes take more than a
+  fifth of the output timeout on average, 6 seconds by default.
+
+### Fixed
+- `get_output_health` shows AI agents the real write times, counts and last error of each output.
+  Before, they were always 0 or empty.
+- The average write time of an output includes writes that timed out.
+
 ## 1.1.1 (2026-12-25)
 
 If a URL in your configuration contains a login or token, update, and then change that password or

@@ -43,6 +43,18 @@ class V2PipelineAdapter:
              if info.state.value == "paused"},
         )
 
+    @property
+    def output_timeout(self) -> float:
+        manager = self._agent.output_manager
+        return manager.output_timeout if manager else 0.0
+
+    def output_write_seconds(self, active_secs: float) -> Dict[str, float]:
+        """Average write time of the enabled outputs that tried to write in the last `active_secs`."""
+        manager = self._agent.output_manager
+        since = time.time() - active_secs
+        return {name: s.avg_write_time for name, s in (manager.get_output_stats() if manager else {}).items()
+                if s.state.value != "disabled" and max(s.last_success_time, s.last_error_time) >= since}
+
     # ── Pipeline-like interface ────────────────────────────────────────────────
 
     def get_stats(self) -> "_FakeStats":

@@ -482,6 +482,7 @@ class AsyncOutputManager:
                 return [], ""
 
             except asyncio.TimeoutError as e:
+                self._update_write_time(name, time.time() - start_time)  # or a hung output looks fast
                 error, bad_data = str(e) or f"timed out after {self.output_timeout}s", False
             except Exception as e:
                 logging.debug(traceback.format_exc())

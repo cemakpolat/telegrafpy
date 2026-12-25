@@ -125,6 +125,7 @@ def _goals(playbook, incident, episodic_memory, event_bus):
      "For inputs: if paused >5 min, disable and reroute"),     # YAML reads this step as a dict
     ("queue_full", "queue_pressure", "Is a specific output slow?", "Temporarily increase buffer size"),
     ("error_rate", "high_error_rate", "Which plugin is failing?", "Isolate the failing plugin"),
+    ("slow_output", "slow_output", "Which output is slow?", "Restart the slow output plugin"),
     ("throughput_drop", "throughput_drop", "Is the buffer full?", "Restart the suspect input plugin"),
 ])
 def test_bundled_playbook_reaches_both_agents(store, episodic_memory, event_bus, kind, name, hint, step):

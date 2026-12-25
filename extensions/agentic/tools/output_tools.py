@@ -24,11 +24,11 @@ def build_output_tools(output_manager) -> List[ToolDefinition]:
             "circuit_breakers": cb_states,
             "output_details": {
                 name: {
-                    "state": s.state.value if hasattr(s, "state") else "unknown",
-                    "success_count": getattr(s, "success_count", 0),
-                    "failure_count": getattr(s, "failure_count", 0),
-                    "avg_write_time_ms": round(getattr(s, "avg_write_time_ms", 0.0), 2),
-                    "last_error": getattr(s, "last_error", ""),
+                    "state": s.state.value,
+                    "success_count": s.total_metrics_sent,
+                    "failure_count": s.total_errors,
+                    "avg_write_time_ms": round(s.avg_write_time * 1000, 2),
+                    "last_error": s.last_error_message,
                 }
                 for name, s in stats.items()
             },

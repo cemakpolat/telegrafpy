@@ -3,7 +3,7 @@ description: An output plugin is responding slowly (latency spike)
 match:
   anomaly_type: slow_output
   operator: ">="
-  threshold: 0.60  # latency p99 >60s = CRITICAL
+  threshold: 0.60  # severity score: 0.6 = writes take 20% of the output timeout, 1 = all of it
 
 diagnosis_hints: |
   Investigate:

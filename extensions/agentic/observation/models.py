@@ -33,6 +33,7 @@ class AnomalyType(Enum):
     QUEUE_FULL = "queue_full"
     PLUGIN_DOWN = "plugin_down"
     THROUGHPUT_DROP = "throughput_drop"
+    SLOW_OUTPUT = "slow_output"
 
 
 class IncidentStatus(Enum):
@@ -59,6 +60,7 @@ class PipelineSnapshot:
     plugin_states: Dict[str, str]         # name → state
     plugin_errors: Dict[str, int]         # name → error_count
     component_counts: Dict[str, int]      # inputs, outputs, processors, aggregators
+    output_write_seconds: Dict[str, float] = field(default_factory=dict)  # active output → average write time
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -74,6 +76,7 @@ class PipelineSnapshot:
             "plugin_states": self.plugin_states,
             "plugin_errors": self.plugin_errors,
             "component_counts": self.component_counts,
+            "output_write_seconds": self.output_write_seconds,
         }
 
 
