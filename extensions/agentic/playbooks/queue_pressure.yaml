@@ -1,7 +1,7 @@
 name: queue_pressure
 description: Metric buffer queue is backing up (likely slow output or input burst)
 match:
-  anomaly_type: queue_pressure
+  anomaly_type: queue_full
   operator: ">="
   threshold: 0.80  # queue at 80% capacity
 

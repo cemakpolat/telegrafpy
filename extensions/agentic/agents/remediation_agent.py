@@ -8,6 +8,15 @@ from extensions.agentic.memory.working import WorkingMemory
 
 logger = logging.getLogger(__name__)
 
+
+def _step_text(step: Any) -> str:
+    """A playbook step is {tool, args} or plain text; YAML reads text with ': ' in it as a dict."""
+    if not isinstance(step, dict):
+        return str(step)
+    if "tool" in step:
+        return f"{step['tool']}({step.get('args') or {}})"
+    return "; ".join(f"{k}: {v}" for k, v in step.items())
+
 _SYSTEM_PROMPT = """You are the RemediationAgent for TelegrafPy.
 
 You receive a diagnosis (ROOT_CAUSE + RECOMMENDATION) and must execute a safe remediation.
@@ -71,7 +80,7 @@ class RemediationAgent(BaseAgent):
         self,
         incident: Dict[str, Any],
         diagnosis: str,
-        playbook_steps: Optional[List[Dict]] = None,
+        playbook_steps: Optional[List[Any]] = None,
     ) -> AgentResult:
         wm = WorkingMemory(
             incident_id=incident["id"],
@@ -81,10 +90,8 @@ class RemediationAgent(BaseAgent):
 
         playbook_info = ""
         if playbook_steps:
-            steps_str = "\n".join(
-                f"  - {s['tool']}({s.get('args', {})})" for s in playbook_steps
-            )
-            playbook_info = f"\nSuggested playbook steps:\n{steps_str}"
+            steps_str = "\n".join(f"  - {_step_text(s)}" for s in playbook_steps)
+            playbook_info = f"\nSuggested playbook steps (advice; skip what your tools can't do):\n{steps_str}"
 
         goal = (
             f"Incident: {incident['description']}\n"

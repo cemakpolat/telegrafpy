@@ -67,7 +67,7 @@ class DiagnosisAgent(BaseAgent):
         self.model = self.config.model
         self.system_prompt = _SYSTEM_PROMPT
 
-    def diagnose(self, incident: Dict[str, Any]) -> AgentResult:
+    def diagnose(self, incident: Dict[str, Any], hints: Optional[str] = None) -> AgentResult:
         wm = WorkingMemory(
             incident_id=incident["id"],
             goal=f"Diagnose: {incident['description']}",
@@ -84,7 +84,8 @@ class DiagnosisAgent(BaseAgent):
         goal = (
             f"Incident detected on plugin '{incident['plugin']}': {incident['description']}\n"
             f"Anomaly type: {incident['anomaly_type']}, severity score: {incident['severity_score']:.2f}.\n"
-            "Diagnose the root cause using the available tools."
+            + (f"Playbook hints (advice, not evidence):\n{hints}\n" if hints else "")
+            + "Diagnose the root cause using the available tools."
         )
 
         result = self.run(goal=goal, working_memory=wm, tool_names=_ALLOWED_TOOLS)

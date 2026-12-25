@@ -143,7 +143,7 @@ class OrchestratorAgent:
         ))
 
         # ── Step 1: Diagnose ──
-        diagnosis_result = self.diagnosis_agent.diagnose(incident)
+        diagnosis_result = self.diagnosis_agent.diagnose(incident, (playbook or {}).get("diagnosis_hints"))
         diagnosis_text = diagnosis_result.conclusion if diagnosis_result.success else f"Diagnosis failed: {diagnosis_result.error}"
 
         # A failed attempt does not replace what an earlier one found
@@ -152,7 +152,7 @@ class OrchestratorAgent:
             diagnosis=diagnosis_text if diagnosis_result.success or not stored.get("diagnosis") else None)
 
         # ── Step 2: Remediate ──
-        playbook_steps = playbook.get("steps", []) if playbook else None
+        playbook_steps = (playbook or {}).get("steps") or (playbook or {}).get("remediation_steps")
         remediation_result = self.remediation_agent.remediate(incident, diagnosis_text, playbook_steps)
         resolution_text = remediation_result.conclusion if remediation_result.success else f"Remediation incomplete: {remediation_result.error}"
 

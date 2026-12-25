@@ -18,16 +18,18 @@ class PlaybookStore:
     Loads YAML playbooks from a directory and matches them against incidents.
 
     Playbook format:
-        name: disk_pressure
+        name: plugin_down
         match:
-          metric: disk_usage_percent
-          operator: ">="       # >=, <=, ==, contains
-          threshold: 90.0
-        steps:
-          - tool: silence_alert
-            args: {metric: disk_usage_percent, duration_secs: 300}
-        confidence_required: 0.8
-        human_gate: false
+          anomaly_type: plugin_down   # a value of AnomalyType
+          operator: ">="              # >=, <=, >, <, ==
+          threshold: 0.5              # compared with the severity score, 0 to 1
+        diagnosis_hints: |            # for the DiagnosisAgent
+          How long has it been down?
+        remediation_steps:            # for the RemediationAgent: text or {tool, args}
+          - Attempt a restart
+
+    Playbooks are advice. Approval depends only on each tool's risk level and
+    human_gate_risk_level: human_gate and confidence_required are not read.
     """
 
     def __init__(self, playbooks_dir: str):

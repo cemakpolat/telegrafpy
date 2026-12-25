@@ -22,7 +22,7 @@ class Agents:
         self.runs.append(what)
         return AgentResult(success=self.ok, conclusion=what, error=None if self.ok else "failed")
 
-    def diagnose(self, incident): return self._run("diagnosis")
+    def diagnose(self, incident, hints=None): return self._run("diagnosis")
     def remediate(self, incident, diagnosis, steps): return self._run("fix")
     def write_post_mortem(self, incident, diagnosis, fix): return self._run("post-mortem")
 
