@@ -16,7 +16,7 @@ pika>=1.2.0
 
 # Databases
 influxdb>=5.3.1
-elasticsearch>=8.0.0
+elasticsearch>=8.0.0,<9  # client 9 is refused by the 8.x server in docker-compose.yml
 redis>=4.0.0
 psycopg2-binary>=2.9          # PostgreSQL and TimescaleDB
 mysql-connector-python>=8.0   # MySQL
