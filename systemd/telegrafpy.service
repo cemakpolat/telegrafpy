@@ -7,10 +7,12 @@ After=network-online.target
 [Service]
 User=telegrafpy
 Group=telegrafpy
-WorkingDirectory=/opt/telegrafpy
+# Relative paths in the configuration start here. The program folder is read-only
+WorkingDirectory=/var/lib/telegrafpy
+Environment=TELEGRAFPY_LOG_FILE=/var/log/telegrafpy/telegrafpy.log
 # Secrets as NAME=value lines, for ${secret:env:NAME} in the configuration. Optional
 EnvironmentFile=-/etc/telegrafpy/environment
-ExecStart=/opt/telegrafpy/.venv/bin/python agent.py --config /etc/telegrafpy/telegrafpy.toml
+ExecStart=/opt/telegrafpy/.venv/bin/python /opt/telegrafpy/agent.py --config /etc/telegrafpy/telegrafpy.toml
 Restart=on-failure
 RestartSec=5
 # Time to deliver or save what is waiting

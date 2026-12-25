@@ -503,7 +503,8 @@ systemctl status telegrafpy
 journalctl -u telegrafpy -f
 ```
 
-- The service can only write to `/var/lib/telegrafpy` and `/var/log/telegrafpy`. Use absolute paths there for file outputs and `undelivered_path`.
+- The service can only write to `/var/lib/telegrafpy` and `/var/log/telegrafpy`. Relative paths, such as those of file outputs, start in `/var/lib/telegrafpy`.
+- The agent's log is in the journal and in `/var/log/telegrafpy/telegrafpy.log`.
 - Put secrets as `NAME=value` lines into `/etc/telegrafpy/environment`, make it readable for root only, and use them as `${secret:env:NAME}`.
 
 ## Troubleshooting
