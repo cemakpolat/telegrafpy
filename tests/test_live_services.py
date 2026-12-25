@@ -4,7 +4,8 @@ docker run -d -p 5672:5672 rabbitmq:4-alpine
 TEST_AMQP=localhost:5672 pytest tests/test_live_services.py
 
 TEST_AMQP, TEST_KAFKA: host:port. TEST_POSTGRES: host:port of a TimescaleDB, user postgres,
-password pw. If Docker opens ports on IPv4 only, use 127.0.0.1: localhost can mean IPv6."""
+password pw. TEST_INFLUXDB: host:port, 1.x or 2.x with database or bucket "metrics", password or
+token "admin-token" of user admin. If Docker opens ports on IPv4 only, use 127.0.0.1: localhost can mean IPv6."""
 
 import os
 import time
@@ -85,3 +86,14 @@ def test_timescaledb_output_and_database_input():
     assert [m.fields for m in rows] == [{"n": 250, "total": 375.0}, {"n": 250, "total": 31125.0}, {"n": 1}]
     assert rows[0].tags["host"] == "a"
     output.close()
+
+
+def test_influxdb_output_stores_the_exact_time():
+    host, port = address("TEST_INFLUXDB")
+    from plugins.outputs.influxdb_output import InfluxdbOutputPlugin
+
+    name, now = f"m{uuid.uuid4().hex}", round(time.time(), 3)
+    output = InfluxdbOutputPlugin(host, port, "metrics", username="admin", password="admin-token")
+    output.write([Metric(name, {"host": "a"}, {"v": 1}, now)])
+    points = list(output.client.query(f'SELECT * FROM "{name}"', epoch="ms").get_points())
+    assert points == [{"time": round(now * 1000), "host": "a", "v": 1}]

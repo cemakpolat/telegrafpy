@@ -99,7 +99,7 @@ class TestInfluxDBOutputPlugin:
         assert cpu_point["measurement"] == "cpu"
         assert cpu_point["tags"]["host"] == "server1"
         assert cpu_point["fields"]["usage"] == 45.2
-        assert cpu_point["time"] == 1234567890 * 1_000_000
+        assert cpu_point["time"] == 1234567890 * 1_000_000_000
 
     @patch('plugins.outputs.influxdb_output.InfluxDBClient')
     def test_data_type_validation(self, mock_client_class):
@@ -215,6 +215,16 @@ class TestInfluxDBOutputPlugin:
         mock_client.write_points.side_effect = InfluxDBClientError("field type conflict", 400)
         plugin.write([metric])
         assert mock_client.write_points.call_count == 1
+
+    @patch('plugins.outputs.influxdb_output.InfluxDBClient')
+    def test_writes_although_the_database_cannot_be_listed_or_created(self, mock_client_class):
+        """As with a write-only token on InfluxDB 2.x"""
+        from influxdb.exceptions import InfluxDBClientError
+        mock_client = mock_client_class.return_value
+        mock_client.get_list_database.return_value = []
+        mock_client.create_database.side_effect = InfluxDBClientError("not implemented: CREATE DATABASE")
+        InfluxDBOutputPlugin("localhost", 8086, "test_db").write([Metric("test", {}, {"value": 42})])
+        mock_client.write_points.assert_called_once()
 
     @patch('plugins.outputs.influxdb_output.InfluxDBClient')
     def test_authentication_parameters(self, mock_client_class):

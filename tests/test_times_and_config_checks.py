@@ -32,8 +32,8 @@ def test_influxdb_gets_microseconds():
         out = influxdb_output.InfluxdbOutputPlugin("h", 1, "db")
         out.write([Metric("m", {}, {"v": 1}, 1700000000.000001), Metric("m", {}, {"v": 2}, 1700000000)])
     points, settings = client.return_value.write_points.call_args
-    assert [p["time"] for p in points[0]] == [1700000000000001, 1700000000000000]
-    assert settings["time_precision"] == "u"
+    assert [p["time"] for p in points[0]] == [1700000000000001000, 1700000000000000000]
+    assert settings["time_precision"] == "n"  # InfluxDB 2.x ignores "u" and stores 1970
 
 
 def test_redis_keys_do_not_overwrite_each_other():

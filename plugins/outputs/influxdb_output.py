@@ -49,8 +49,14 @@ class InfluxdbOutputPlugin(OutputPlugin):
         self.client.ping()
         databases = self.client.get_list_database()
         if not any(db['name'] == self.database for db in databases):
-            self.client.create_database(self.database)
-            logging.info(f"Created InfluxDB database: {self.database}")
+            try:
+                self.client.create_database(self.database)
+                logging.info(f"Created InfluxDB database: {self.database}")
+            except InfluxDBClientError as e:
+                # A write-only token cannot list databases, and InfluxDB 2.x cannot create
+                # one here. Writing may still work; if not, the write reports why.
+                logging.warning(f"InfluxDB database {self.database} was not found and cannot be created ({e}), "
+                                "writing anyway. Create the InfluxDB 2.x bucket yourself if it is missing.")
         self.connected = True
         logging.info(f"Connected to InfluxDB: {self.host}:{self.port}/{self.database}")
 
@@ -85,7 +91,7 @@ class InfluxdbOutputPlugin(OutputPlugin):
                     "measurement": metric.name,
                     "tags": {str(k): str(v) for k, v in metric.tags.items()},  # Ensure strings
                     "fields": validated_fields,
-                    "time": round(metric.timestamp * 1_000_000),
+                    "time": round(metric.timestamp * 1_000_000) * 1000,  # exact to the microsecond
                 }
                 points.append(point)
 
@@ -97,7 +103,8 @@ class InfluxdbOutputPlugin(OutputPlugin):
 
         for attempt in range(1, self.retries + 1):
             try:
-                if self.client.write_points(points, time_precision='u', database=self.database):
+                # Nanoseconds: InfluxDB 2.x ignores 'u' and would store the points in 1970
+                if self.client.write_points(points, time_precision='n', database=self.database):
                     logging.debug(f"Successfully wrote {len(points)} points to InfluxDB")
                     return
                 error = RuntimeError("InfluxDB write returned False")
