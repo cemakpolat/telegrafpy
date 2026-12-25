@@ -310,7 +310,15 @@ def test_tls_of_graphite_and_websocket(cert):  # noqa: F811
         second = await websockets.serve(push, "127.0.0.1", 0, ssl=context)
         ports.extend(next(iter(s.sockets)).getsockname()[1] for s in (first, second))
         return first, second
-    servers = loop.run_until_complete(start())  # noqa: F841 (keeps them alive)
+
+    async def stop():  # a task left behind is reported in the middle of a later test
+        for server in servers:
+            server.close()
+        tasks = asyncio.all_tasks() - {asyncio.current_task()}
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    servers = loop.run_until_complete(start())
     threading.Thread(target=loop.run_forever, daemon=True).start()
     try:
         out = GraphiteOutputPlugin("localhost", ports[0], tls_ca_cert=cert[0])
@@ -331,6 +339,7 @@ def test_tls_of_graphite_and_websocket(cert):  # noqa: F811
         with pytest.raises(ValueError):
             WebSocketInputPlugin("ws://localhost", tls_ca_cert=cert[0])
     finally:
+        asyncio.run_coroutine_threadsafe(stop(), loop).result(10)
         loop.call_soon_threadsafe(loop.stop)
 
 
