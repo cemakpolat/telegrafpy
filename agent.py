@@ -564,6 +564,18 @@ class TelegrafPyV2:
 
         return True
 
+    def _record_plugin(self, plugin, metrics: int = 0, error: Any = None):
+        """Add to a plugin's own counters: metrics gathered (inputs), received
+        (processors, aggregators) or written (outputs), and failures."""
+        manager = getattr(self, "plugin_manager", None)
+        # By instance: only outputs carry their configured name
+        for info in manager.get_all_plugins().values() if manager else ():
+            if info.instance is plugin:
+                info.metrics_processed += metrics
+                if error is not None:
+                    info.error_count += 1
+                    info.last_error = str(error)
+
     async def _run_async_input_plugin(self, plugin):
         """Run an async input plugin"""
         interval = getattr(plugin, 'interval', 5.0)
@@ -571,6 +583,7 @@ class TelegrafPyV2:
         while self.running:
             try:
                 metrics = await plugin.gather()
+                self._record_plugin(plugin, len(metrics or []))
                 await self._handle_input_metrics(metrics)
 
                 await asyncio.sleep(interval)
@@ -579,6 +592,7 @@ class TelegrafPyV2:
                 break
             except Exception as e:
                 logging.error(f"Error in async input plugin {plugin.__class__.__name__}: {e}")
+                self._record_plugin(plugin, error=e)
                 await asyncio.sleep(1.0)  # Brief pause on error
 
     async def _run_sync_input_plugin(self, plugin):
@@ -590,6 +604,7 @@ class TelegrafPyV2:
                 # Run in the inputs' thread pool to avoid blocking the event loop
                 loop = asyncio.get_event_loop()
                 metrics = await loop.run_in_executor(self._input_executor, plugin.gather)
+                self._record_plugin(plugin, len(metrics or []))
                 await self._handle_input_metrics(metrics)
 
                 await asyncio.sleep(interval)
@@ -598,6 +613,7 @@ class TelegrafPyV2:
                 break
             except Exception as e:
                 logging.error(f"Error in sync input plugin {plugin.__class__.__name__}: {e}")
+                self._record_plugin(plugin, error=e)
                 await asyncio.sleep(1.0)  # Brief pause on error
 
     async def _handle_input_metrics(self, metrics: List[Metric]):
@@ -653,11 +669,14 @@ class TelegrafPyV2:
                 # A processor might filter, add, or modify metrics,
                 # so the list length might change. One that raises is skipped for
                 # this batch: its failure must not cost the other plugins their data.
+                received = len(current_metrics_in_pipeline)
                 try:
                     current_metrics_in_pipeline = processor.process(current_metrics_in_pipeline) or []
+                    self._record_plugin(processor, received)
                 except Exception as e:
                     logging.error(f"Processor {processor.__class__.__name__} failed, skipped for this batch: {e}")
                     self.internal_metrics["errors"] += 1
+                    self._record_plugin(processor, error=e)
 
             # Remember current values for the agentic tools. Here, so that processors have
             # already filtered them and aggregators have not yet dropped the originals.
@@ -682,9 +701,11 @@ class TelegrafPyV2:
                     # original metrics (if drop_original is False for that aggregator).
                     try:
                         aggregated_and_original_metrics = aggregator.process_metrics(current_metrics_in_pipeline)
+                        self._record_plugin(aggregator, len(current_metrics_in_pipeline))
                     except Exception as e:
                         logging.error(f"Aggregator {aggregator.__class__.__name__} failed on this batch: {e}")
                         self.internal_metrics["errors"] += 1
+                        self._record_plugin(aggregator, error=e)
                         # It aggregated nothing, so it has no claim to drop the raw metrics
                         aggregated_and_original_metrics = current_metrics_in_pipeline
                     returned = {id(m) for m in aggregated_and_original_metrics or []}
@@ -727,6 +748,14 @@ class TelegrafPyV2:
         """Send metrics to outputs via output manager"""
         try:
             results = await self.output_manager.write_metrics(metrics)
+
+            outputs = {getattr(o, "name", None): o for o in self.output_manager.outputs}
+            for name, success in results.items():
+                if success:
+                    self._record_plugin(outputs.get(name), len(metrics))
+                else:
+                    self._record_plugin(outputs.get(name), error=self.output_manager.output_stats[name].last_error_message
+                                        or "write failed")
 
             # Count successful sends
             successful_outputs = sum(1 for success in results.values() if success)
