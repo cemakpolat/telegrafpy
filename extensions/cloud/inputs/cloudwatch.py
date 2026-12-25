@@ -40,6 +40,7 @@ class CloudWatchInput(CloudInput):
                  resource_types: List[str] = None,
                  timeout: float = 30.0,
                  retry_attempts: int = 3,
+                 resource_discovery_ttl: int = 3600,
                  **kwargs):
         """
         Initialize CloudWatch input plugin
@@ -58,6 +59,7 @@ class CloudWatchInput(CloudInput):
             resource_types: Resource types to discover (if auto_discover is True)
             timeout: Provider request timeout (seconds)
             retry_attempts: Provider retry attempts
+            resource_discovery_ttl: How long discovered resources are cached (seconds)
             **kwargs: agent-level keys (interval, namepass, ...), applied by the agent
         """
         if not AWS_AVAILABLE:
@@ -106,7 +108,7 @@ class CloudWatchInput(CloudInput):
         # Resource discovery cache
         self._discovered_resources: Dict[str, List[Dict[str, Any]]] = {}
         self._last_discovery = 0
-        self._discovery_ttl = 3600  # 1 hour
+        self._discovery_ttl = resource_discovery_ttl
 
         logging.info(f"CloudWatch input initialized: {len(metrics_config)} metrics, region {region}")
 

@@ -10,9 +10,9 @@ data_format = "json"
 # Phase 2 Extensions Configuration (completely optional)
 [extensions]
 ml_enabled = true           # Enable ML extension
-streaming_enabled = false   # Disable streaming (not implemented yet)
-web_enabled = false        # Disable web API (not implemented yet)
-cloud_enabled = false      # Disable cloud extensions (not implemented yet)
+streaming_enabled = false   # Disable streaming
+web_enabled = false        # Disable web API
+cloud_enabled = false      # Disable cloud extensions
 
 # ML Extension Configuration (only processed if ml_enabled = true)
 [extensions.ml]
@@ -99,7 +99,8 @@ namepass = ["cpu", "ram"]
 
 [outputs.console]
 format = "json"
-namepass = ["*anomaly*"]  # Show anomaly detection results
+[outputs.console.tagpass]        # Show only the metrics flagged as anomalies
+anomaly_severity = ["minor", "warning", "critical"]
 
 [outputs.file]
 path = "/var/log/telegrafpy/phase2_ml_metrics.jsonl"

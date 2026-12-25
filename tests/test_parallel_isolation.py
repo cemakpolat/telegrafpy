@@ -41,11 +41,11 @@ def test_hung_output_does_not_delay_healthy_output():
         mgr = AsyncOutputManager([hung, fast], output_timeout=0.3, retry_attempts=1)
         start = time.monotonic()
         tasks = [asyncio.create_task(mgr.write_metrics(metrics(1))) for _ in range(30)]
-        while len(fast.batches) < 30 and time.monotonic() - start < 2.0:
+        while sum(map(len, fast.batches)) < 30 and time.monotonic() - start < 2.0:
             await asyncio.sleep(0.01)
         elapsed = time.monotonic() - start
         await asyncio.gather(*tasks)
-        return len(fast.batches), elapsed
+        return sum(map(len, fast.batches)), elapsed
 
     delivered, elapsed = asyncio.run(run())
     assert delivered == 30 and elapsed < 1.0, (delivered, elapsed)
@@ -60,7 +60,7 @@ def test_one_output_is_never_written_concurrently():
         return out
 
     out = asyncio.run(run())
-    assert len(out.batches) == 8 and out.max_active == 1
+    assert sum(map(len, out.batches)) == 8 and out.max_active == 1
 
 
 def test_output_cannot_change_what_other_outputs_see():
@@ -209,3 +209,52 @@ def test_agent_keeps_flowing_with_hung_and_failing_plugins(tmp_path, monkeypatch
     assert delivered >= 10, delivered
     # Shutdown lost nothing: both outputs got every batch
     assert sum(map(len, slow.batches)) == sum(map(len, fast.batches)) == counters["total_metrics_received"]
+
+
+def test_slow_output_catches_up_by_merging_queued_batches():
+    async def run():
+        out = Recorder(delay=0.2)  # 20 batches one by one would take 4s
+        mgr = AsyncOutputManager([out], output_timeout=1.0, retry_attempts=1)
+        start = time.monotonic()
+        results = await asyncio.gather(*(mgr.write_metrics(metrics(5)) for _ in range(20)))
+        elapsed = time.monotonic() - start
+        await mgr.close()
+        return out, results, elapsed
+
+    out, results, elapsed = asyncio.run(run())
+    assert all(all(r.values()) and r for r in results)
+    assert sum(map(len, out.batches)) == 100 and out.max_active == 1
+    assert elapsed < 1.0, elapsed
+
+
+def test_merged_write_is_capped(monkeypatch):
+    monkeypatch.setattr(AsyncOutputManager, "MAX_MERGED_METRICS", 10, raising=False)
+
+    async def run():
+        out = Recorder(delay=0.02)
+        mgr = AsyncOutputManager([out])
+        await asyncio.gather(*(mgr.write_metrics([Metric("m", {}, {"n": i})] * 4) for i in range(6)))
+        await mgr.close()
+        return out
+
+    out = asyncio.run(run())
+    assert max(map(len, out.batches)) <= 10
+    assert [m.fields["n"] for b in out.batches for m in b] == [i for i in range(6) for _ in range(4)]
+
+
+def test_disabled_output_gets_nothing_until_enabled():
+    async def run():
+        a, b = Recorder(delay=0.05), Recorder()
+        a.name, b.name = "a", "b"
+        mgr = AsyncOutputManager([a, b])
+        in_flight = asyncio.create_task(mgr.write_metrics(metrics(1)))
+        await asyncio.sleep(0.01)
+        mgr.disable_output("a")
+        await in_flight  # finishing a write must not re-enable the output
+        assert await mgr.write_metrics(metrics(1)) == {"b": True}
+        mgr.enable_output("a")
+        assert await mgr.write_metrics(metrics(1)) == {"a": True, "b": True}
+        await mgr.close()
+        assert (len(a.batches), len(b.batches)) == (2, 3)
+
+    asyncio.run(run())

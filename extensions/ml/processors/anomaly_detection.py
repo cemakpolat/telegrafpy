@@ -4,7 +4,11 @@ Uses machine learning to detect anomalies in metric streams
 """
 
 import logging
+import math
+import os
+import pickle
 import time
+from pathlib import Path
 from typing import List, Dict, Any, Optional, Union, Tuple
 import numpy as np
 
@@ -141,11 +145,13 @@ class AnomalyDetectionModel(MLModel):
 
         try:
             # Scale features
-            X_scaled = self.scaler.transform(X)
+            # The forest works in float32: clip so one huge value cannot fail the batch
+            X_scaled = np.clip(self.scaler.transform(X), -1e30, 1e30)
 
-            # Get predictions and scores
-            predictions = self.isolation_forest.predict(X_scaled)
+            # A negative score is what IsolationForest.predict() calls an anomaly;
+            # calling predict() as well would score everything twice
             scores = self.isolation_forest.decision_function(X_scaled)
+            predictions = np.where(scores < 0, -1, 1)
 
             return predictions, scores
 
@@ -228,12 +234,14 @@ class AnomalyDetectionProcessor(MLProcessor):
                  include_context: bool = True,
                  namespace: Optional[str] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 training_window: Optional[int] = None):
         """
         Initialize anomaly detection processor
 
         Args:
-            model_path: Path to save/load model
+            model_path: File the trained models are kept in across restarts. It is a
+                pickle, and loading one can run code: only use a path others cannot write to
             contamination: Expected proportion of anomalies (0.0-0.5)
             sensitivity: Detection sensitivity (0.0-1.0)
             min_training_samples: Minimum samples before training
@@ -248,6 +256,8 @@ class AnomalyDetectionProcessor(MLProcessor):
             namespace: Optional namespace filter
             fielddrop: Optional field drop filter
             fieldpass: Optional field pass filter
+            training_window: Most recent samples kept per series for training
+                (default 2 x min_training_samples, and never below min_training_samples)
         """
         if not ML_AVAILABLE:
             raise ImportError("scikit-learn required for AnomalyDetectionProcessor")
@@ -258,17 +268,11 @@ class AnomalyDetectionProcessor(MLProcessor):
             n_estimators=max(50, int(100 * sensitivity))
         )
 
-        if model_path:
-            # ponytail: models live in memory and are retrained after a restart;
-            # persist per-series models here if warm-up time becomes a problem.
-            logging.warning("Anomaly detection: model_path is not used "
-                            "(model persistence is not implemented)")
-
         super().__init__(
             model=model,
-            model_path=None,
+            model_path=None,  # the base class handles one model; here there is one per series
             training_enabled=training_enabled,
-            training_window=min_training_samples * 2,
+            training_window=max(training_window or min_training_samples * 2, min_training_samples),
             update_interval=update_interval,
             feature_fields=feature_fields,
             namepass=namepass,
@@ -293,6 +297,8 @@ class AnomalyDetectionProcessor(MLProcessor):
         # ponytail: series are not split by tags (all CPUs share one model); key on
         # selected tags too if per-host/per-core baselines are needed.
         self._series: Dict[tuple, Dict[str, Any]] = {}
+        self.model_path = Path(model_path) if model_path else None
+        self._load_series()
 
         # Anomaly tracking
         self.anomaly_count = 0
@@ -300,6 +306,28 @@ class AnomalyDetectionProcessor(MLProcessor):
         self.recent_anomalies = []  # Keep last 100 anomalies
 
         logging.info(f"Anomaly detection processor initialized (contamination={contamination})")
+
+    def _load_series(self):
+        if not self.model_path or not self.model_path.exists():
+            return
+        try:
+            with open(self.model_path, 'rb') as f:
+                self._series = pickle.load(f)
+            logging.info(f"Loaded {len(self._series)} anomaly models from {self.model_path}")
+        except Exception as e:
+            logging.error(f"Cannot load anomaly models from {self.model_path}, training new ones: {e}")
+
+    def _save_series(self):
+        if not self.model_path:
+            return
+        try:
+            self.model_path.parent.mkdir(parents=True, exist_ok=True)
+            partial = self.model_path.with_name(self.model_path.name + '.tmp')
+            with open(partial, 'wb') as f:
+                pickle.dump(self._series, f)
+            os.replace(partial, self.model_path)  # a crash never leaves half a file
+        except Exception as e:
+            logging.error(f"Cannot save anomaly models to {self.model_path}: {e}")
 
     def should_process_metric(self, metric: Metric) -> bool:
         return self._name_filter.filter_metric(metric)
@@ -311,8 +339,11 @@ class AnomalyDetectionProcessor(MLProcessor):
             value = metric.fields.get(field_name)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue
+            value = float(value)
+            if not math.isfinite(value):
+                continue
             names.append(field_name)
-            values.append(float(value))
+            values.append(value)
         return tuple(names), values
 
     def process(self, metrics: List[Metric]) -> List[Metric]:
@@ -320,54 +351,70 @@ class AnomalyDetectionProcessor(MLProcessor):
 
         A series is scored once its model has seen `min_training_samples` samples;
         until then metrics pass through unchanged. The model is refitted on the
-        most recent samples every `update_interval` seconds."""
-        processed_metrics = []
+        most recent samples every `update_interval` seconds.
 
-        for metric in metrics:
+        Each series is scored in one call per batch (scoring one metric at a time is
+        about 100 times slower), and refitted only after its batch has been scored."""
+        processed_metrics = list(metrics)  # anything not scored passes through
+        groups: Dict[tuple, Tuple[List[int], List[List[float]]]] = {}
+
+        for index, metric in enumerate(metrics):
             try:
                 names, values = self._features(metric) if self.should_process_metric(metric) else ((), [])
-                if not values:
-                    processed_metrics.append(metric)
-                    continue
+            except Exception as e:
+                logging.error(f"Error processing metric with anomaly detection: {e}")
+                continue
+            if values:
+                indexes, rows = groups.setdefault((metric.name, names), ([], []))
+                indexes.append(index)
+                rows.append(values)
 
-                series = self._series.setdefault((metric.name, names), {
+        for key, (indexes, rows) in groups.items():
+            try:
+                series = self._series.setdefault(key, {
                     'model': None, 'samples': [], 'trained_at': 0.0})
                 model = series['model']
 
                 if model is not None:
-                    prediction = model.predict(np.array([values]))
-                    self.prediction_count += 1
-                    processed_metrics.append(self.process_prediction(metric, prediction, model=model))
+                    predictions, scores = model.predict(np.array(rows))
+                    self.prediction_count += len(rows)
+                    for i, index in enumerate(indexes):
+                        processed_metrics[index] = self.process_prediction(
+                            metrics[index], (predictions[i:i + 1], scores[i:i + 1]), model=model)
                 else:
                     # Warm-up: same tag keys as scored metrics, so outputs with a fixed
                     # label set per metric (Prometheus) keep accepting the series
-                    metric.tags = {**metric.tags, 'anomaly_severity': 'none', 'anomaly_type': 'statistical'}
-                    processed_metrics.append(metric)
-                self.processed_count += 1
+                    for index in indexes:
+                        metric = metrics[index]
+                        metric.tags = {**metric.tags, 'anomaly_severity': 'none', 'anomaly_type': 'statistical'}
+                self.processed_count += len(rows)
 
-                if not self.training_enabled:
-                    continue
-                samples = series['samples']
-                samples.append(values)
-                del samples[:-self.training_window]
-
-                due = model is None or (time.time() - series['trained_at']) >= self.update_interval
-                if due and len(samples) >= self.min_training_samples:
-                    candidate = AnomalyDetectionModel(
-                        name=f"anomaly_{metric.name}",
-                        contamination=self.contamination,
-                        n_estimators=self.model.n_estimators,
-                    ).fit(np.array(samples))
-                    series['trained_at'] = time.time()
-                    if candidate.is_trained():
-                        series['model'] = candidate
-                        self.training_count += len(samples)
+                if self.training_enabled:
+                    self._learn(key[0], series, rows)
 
             except Exception as e:
                 logging.error(f"Error processing metric with anomaly detection: {e}")
-                processed_metrics.append(metric)  # Pass through on error
 
         return processed_metrics
+
+    def _learn(self, name: str, series: Dict[str, Any], rows: List[List[float]]):
+        """Add samples to a series and refit its model when due"""
+        samples = series['samples']
+        samples.extend(rows)
+        del samples[:-self.training_window]
+
+        due = series['model'] is None or (time.time() - series['trained_at']) >= self.update_interval
+        if due and len(samples) >= self.min_training_samples:
+            candidate = AnomalyDetectionModel(
+                name=f"anomaly_{name}",
+                contamination=self.contamination,
+                n_estimators=self.model.n_estimators,
+            ).fit(np.array(samples))
+            series['trained_at'] = time.time()
+            if candidate.is_trained():
+                series['model'] = candidate
+                self.training_count += len(samples)
+                self._save_series()
 
     def process_prediction(self, metric: Metric, prediction: Tuple[np.ndarray, np.ndarray],
                            confidence: float = None, model=None) -> Metric:

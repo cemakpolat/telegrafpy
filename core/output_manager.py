@@ -105,6 +105,9 @@ class CircuitBreaker:
 class AsyncOutputManager:
     """Manages async output processing with fault tolerance"""
 
+    # Upper bound for one write made of several queued batches
+    MAX_MERGED_METRICS = 5000
+
     def __init__(self,
                  outputs: List[OutputPlugin],
                  max_concurrent_outputs: int = 10,
@@ -132,6 +135,10 @@ class AsyncOutputManager:
             ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"output-{i}")
             for i in range(len(outputs))
         ]
+        # Batches that arrive while an output is busy wait here, as (metrics, future),
+        # and go out merged in its next write, so a slow output can catch up.
+        self._pending = [[] for _ in outputs]
+        self._write_locks = [asyncio.Lock() for _ in outputs]
 
         # Initialize stats and circuit breakers
         for i, output in enumerate(outputs):
@@ -154,6 +161,9 @@ class AsyncOutputManager:
         for i, output in enumerate(self.outputs):
             name = getattr(output, 'name', f"{output.__class__.__name__}_{i}")
 
+            if self.output_stats[name].state is OutputState.DISABLED:
+                continue
+
             # Check circuit breaker
             if self.enable_circuit_breaker:
                 circuit_breaker = self.circuit_breakers.get(name)
@@ -163,7 +173,7 @@ class AsyncOutputManager:
 
             # Create async task for this output
             task = asyncio.create_task(
-                self._write_to_output(output, name, metrics, self._executors[i])
+                self._enqueue_write(i, output, name, metrics)
             )
             tasks.append(task)
             output_names.append(name)
@@ -191,6 +201,31 @@ class AsyncOutputManager:
 
         return output_results
 
+    async def _enqueue_write(self, i: int, output: OutputPlugin, name: str, metrics: List[Metric]) -> bool:
+        """Write metrics once output i is free, together with whatever else queued up"""
+        done = asyncio.get_running_loop().create_future()
+        self._pending[i].append((metrics, done))
+
+        async with self._write_locks[i]:
+            if not done.done():  # not already sent by an earlier waiter's merged write
+                queue = self._pending[i]
+                count, size = 1, len(queue[0][0])
+                while count < len(queue) and size + len(queue[count][0]) <= self.MAX_MERGED_METRICS:
+                    size += len(queue[count][0])
+                    count += 1
+                batches, queue[:count] = queue[:count], []
+
+                success = False
+                try:
+                    merged = [m for batch, _ in batches for m in batch]
+                    success = await self._write_to_output(output, name, merged, self._executors[i])
+                finally:
+                    for _, future in batches:
+                        if not future.done():
+                            future.set_result(success)
+
+        return done.result()
+
     async def _write_to_output(self, output: OutputPlugin, name: str, metrics: List[Metric],
                                executor: ThreadPoolExecutor) -> bool:
         """Write metrics to a single output with timeout and retry"""
@@ -201,8 +236,8 @@ class AsyncOutputManager:
                 # Execute output write in thread pool
                 loop = asyncio.get_event_loop()
 
-                # The timeout includes time queued behind this output's earlier
-                # writes; a write that times out while still queued is cancelled.
+                # After a timeout the hung write still occupies this output's thread;
+                # a retry queued behind it is cancelled if it times out too.
                 success = await asyncio.wait_for(
                     loop.run_in_executor(
                         executor,
@@ -263,7 +298,7 @@ class AsyncOutputManager:
             self.circuit_breakers[name].record_success()
 
         # Update state based on circuit breaker
-        if name in self.circuit_breakers:
+        if name in self.circuit_breakers and stats.state is not OutputState.DISABLED:
             stats.state = self.circuit_breakers[name].state
 
     def _record_output_failure(self, name: str, error_message: str):
@@ -279,7 +314,7 @@ class AsyncOutputManager:
             self.circuit_breakers[name].record_failure()
 
         # Update state based on circuit breaker
-        if name in self.circuit_breakers:
+        if name in self.circuit_breakers and stats.state is not OutputState.DISABLED:
             stats.state = self.circuit_breakers[name].state
 
     def _update_write_time(self, name: str, write_time: float):

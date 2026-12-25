@@ -153,6 +153,23 @@ def test_ml_processor_trains_then_scores_metrics():
     assert other.fields == {"used": 1.0} and other.tags == {}  # filtered out by namepass
 
 
+def test_ml_batch_scores_match_single_scores_and_survive_bad_values():
+    noise = random.Random(0)
+    warmup = [noise.gauss(50.0, 2.0) for _ in range(100)]
+    values = [50.0, 1e300, 51.0, float("nan"), 90.0]
+
+    def run(batches):
+        processor = AnomalyDetectionProcessor(min_training_samples=100, contamination=0.05)
+        processor.process([Metric("cpu", {}, {"usage": v}) for v in warmup])
+        return [m for batch in batches
+                for m in processor.process([Metric("cpu", {}, {"usage": v}) for v in batch])]
+
+    batched, single = run([values]), run([[v] for v in values])
+    assert [m.fields.get("anomaly_score") for m in batched] == pytest.approx(
+        [m.fields.get("anomaly_score") for m in single])
+    assert [m.fields.get("anomaly_detected") for m in batched] == [0, 1, 0, None, 1]  # order kept
+
+
 CLOUD = {"extensions": {"cloud_enabled": True, "cloud": {"inputs": {"cloudwatch": {
     "region": "us-east-1", "collection_interval": 300,
     "metrics": [{"namespace": "AWS/EC2", "metric_name": "CPUUtilization",

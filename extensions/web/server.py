@@ -3,6 +3,7 @@ Web API Server for TelegrafPy
 Read-only REST API for monitoring a running agent
 """
 
+import asyncio
 import hmac
 import logging
 import threading
@@ -38,7 +39,8 @@ class WebAPIServer:
                  api_key: Optional[str] = None,
                  telegraf_instance=None,
                  max_connections: Optional[int] = None,
-                 security: Optional[Dict[str, Any]] = None):
+                 security: Optional[Dict[str, Any]] = None,
+                 request_timeout: Optional[float] = None):
         """
         Initialize Web API Server
 
@@ -53,6 +55,7 @@ class WebAPIServer:
                 require_api_key (default: true when api_key is set),
                 allowed_origins (CORS, default any),
                 rate_limiting + max_requests_per_minute (per client address)
+            request_timeout: Seconds before a request is answered with 504 (default: no limit)
         """
         if not WEB_DEPENDENCIES_AVAILABLE:
             raise ImportError("Web dependencies not available. Install: pip install fastapi uvicorn")
@@ -64,6 +67,7 @@ class WebAPIServer:
         self.api_key = api_key
         self.telegraf_instance = telegraf_instance
         self.max_connections = max_connections
+        self.request_timeout = request_timeout
         self.require_api_key = security.get("require_api_key", bool(api_key))
         self.allowed_origins = security.get("allowed_origins") or ["*"]
         self.max_requests_per_minute = (
@@ -71,6 +75,9 @@ class WebAPIServer:
 
         if self.require_api_key and not api_key:
             raise ValueError("web: require_api_key is set but no api_key is configured")
+        if api_key and api_key.startswith("${secret:"):
+            # An unresolved reference would make its own text, public in the config, the key
+            raise ValueError(f"web: the secret for api_key was not found: {api_key}")
 
         # Server state
         self._server: Optional["uvicorn.Server"] = None
@@ -101,7 +108,10 @@ class WebAPIServer:
                 if not self._key_matches(request.headers):
                     return JSONResponse({"detail": "Invalid or missing API key"}, status_code=401,
                                         headers={"WWW-Authenticate": "Bearer"})
-            return await call_next(request)
+            try:
+                return await asyncio.wait_for(call_next(request), self.request_timeout)
+            except asyncio.TimeoutError:
+                return JSONResponse({"detail": "Request timed out"}, status_code=504)
 
         # Added last so it wraps the guard: CORS preflight requests carry no key
         if self.enable_cors:

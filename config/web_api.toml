@@ -17,9 +17,9 @@ cloud_enabled = false       # Disable cloud extensions
 # Web API Extension Configuration
 [extensions.web]
 port = 8080
-host = "0.0.0.0"
+host = "127.0.0.1"          # "0.0.0.0" to serve other machines
 enable_cors = true
-api_key = "your-secure-api-key-here"  # Optional authentication
+api_key = "${secret:env:TELEGRAFPY_API_KEY}"  # export TELEGRAFPY_API_KEY first; the API does not start without it
 max_connections = 100
 request_timeout = 30.0
 
@@ -112,12 +112,9 @@ path = "/metrics"
 
 # NOTE: Web API provides additional REST endpoints at http://localhost:8080/
 # Available endpoints:
-# - GET  /health                    - Basic health check
-# - GET  /health/detailed           - Detailed health information
-# - GET  /api/metrics/status        - Metrics processing status
-# - GET  /api/metrics/recent        - Recent metrics (if buffered)
-# - GET  /api/plugins/status        - Plugin status information
-# - POST /api/plugins/{name}/restart - Restart specific plugin
-# - GET  /api/extensions/status     - Extension status
-# - GET  /api/config/summary        - Configuration summary
-# - POST /api/config/reload         - Reload configuration
+# - GET  /health, /health/detailed   - Liveness and component health (no key needed)
+# - GET  /status                     - Agent status
+# - GET  /plugins                    - Configured plugins and their state
+# - GET  /metrics                    - The agent's own counters, Prometheus text format
+# - GET  /api/extensions/status      - Extension status
+# - GET  /api/config/summary         - Configuration section and plugin names

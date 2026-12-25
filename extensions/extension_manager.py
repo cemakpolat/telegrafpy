@@ -11,6 +11,28 @@ from pathlib import Path
 from base import Processor
 
 
+# Extension-wide settings that are defaults for each of its plugins:
+# {(extension, section): {setting in [extensions.<extension>]: plugin parameter}}
+PLUGIN_DEFAULTS = {
+    ('streaming', 'processors'): {
+        'default_window_size': 'window_size',
+        'default_processing_interval': 'processing_interval',
+        'max_active_windows': 'max_active_windows',
+    },
+    ('ml', 'processors'): {
+        'auto_training': 'training_enabled',
+        'training_window': 'training_window',
+    },
+    ('cloud', 'inputs'): {
+        'default_collection_interval': 'collection_interval',
+        'default_period': 'period',
+        'default_delay': 'delay',
+        'auto_discover_resources': 'auto_discover_resources',
+        'resource_discovery_ttl': 'resource_discovery_ttl',
+    },
+}
+
+
 class ExtensionManager:
     """
     Manages TelegrafPy extensions in a modular way
@@ -308,17 +330,28 @@ class ExtensionManager:
         loaded extension, as (extension, key, class_or_None, config).
 
         The class is looked up by the config's `processor_type`/`type` key, falling
-        back to the section key. Used for both 'inputs' and 'processors'."""
+        back to the section key. Used for both 'inputs' and 'processors'. An array of
+        tables ([[...]]) gives one entry per table. Extension-wide settings fill in
+        whatever the plugin's own table does not set."""
         specs = []
         for ext in self.loaded_extensions:
             ext_config = self.extensions_config.get(ext, {})
             if not isinstance(ext_config, dict):
                 continue
             classes = self.extension_plugins.get(ext, {}).get(section, {})
-            for key, config in (ext_config.get(section) or {}).items():
-                config = dict(config)
-                type_name = config.pop('processor_type', None) or config.pop('type', None) or key
-                specs.append((ext, key, classes.get(type_name), config))
+            defaults = {param: ext_config[setting]
+                        for setting, param in PLUGIN_DEFAULTS.get((ext, section), {}).items()
+                        if setting in ext_config}
+            for key, tables in (ext_config.get(section) or {}).items():
+                for table in tables if isinstance(tables, list) else [tables]:
+                    # [extensions.cloud.aws] holds the credentials and region for cloudwatch
+                    shared = ext_config.get('aws', {}) if (ext, key) == ('cloud', 'cloudwatch') else {}
+                    config = {**defaults, **shared, **table}
+                    if ext == 'ml' and ext_config.get('models_path') and 'model_path' not in config:
+                        name = table.get('alias') or key
+                        config['model_path'] = str(Path(ext_config['models_path']) / f"{name}.pkl")
+                    type_name = config.pop('processor_type', None) or config.pop('type', None) or key
+                    specs.append((ext, key, classes.get(type_name), config))
         return specs
 
     def create_extension_processor(self, processor_type: str, name: str, config: Dict[str, Any]) -> Optional[Processor]:
@@ -348,6 +381,7 @@ class ExtensionManager:
                 api_key=web_config.get('api_key'),
                 max_connections=web_config.get('max_connections'),
                 security=web_config.get('security'),
+                request_timeout=web_config.get('request_timeout'),
                 telegraf_instance=agent,
             )
             if server.start_server_background():

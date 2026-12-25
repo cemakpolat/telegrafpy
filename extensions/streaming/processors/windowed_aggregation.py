@@ -31,6 +31,7 @@ class WindowedAggregationProcessor(StreamProcessor):
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
                  fieldpass: Optional[List[str]] = None,
+                 max_active_windows: Optional[int] = None,
                  **kwargs):
         """
         Initialize windowed aggregation processor
@@ -45,6 +46,7 @@ class WindowedAggregationProcessor(StreamProcessor):
             namedrop: Optional name drop filter
             fielddrop: Optional field drop filter
             fieldpass: Optional field pass filter
+            max_active_windows: Most windows kept open; beyond it the oldest is emitted early
         """
         # Agent-level keys the base class does not take; the agent applies them
         for agent_key in ('interval', 'tagpass', 'tagdrop'):
@@ -70,6 +72,8 @@ class WindowedAggregationProcessor(StreamProcessor):
         self.namedrop = namedrop
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
+        self.max_active_windows = max_active_windows
+        self._last_check = 0.0  # when closed windows were last looked for
 
         # Validate aggregation functions
         valid_functions = {'mean', 'sum', 'count', 'min', 'max', 'stddev', 'median'}
@@ -138,11 +142,21 @@ class WindowedAggregationProcessor(StreamProcessor):
 
     def process(self, metrics: List[Metric]) -> List[Metric]:
         """Window the metrics, pass them through, and append the aggregates of every
-        window that has closed since the last batch."""
+        window that has closed, looking for those every `processing_interval` seconds."""
         # ponytail: windows are closed when a batch arrives (plus flush() on shutdown),
         # not by the base class's async loop, which discards its results; add a timer
         # if an idle pipeline must still emit on time.
-        return super().process(metrics) + self._emit_closed_windows(time.time())
+        result = super().process(metrics)
+        now = time.time()
+        if now - self._last_check >= self.processing_interval:
+            self._last_check = now
+            result = result + self._emit_closed_windows(now)
+        if self.max_active_windows:
+            excess = len(self.active_windows) - self.max_active_windows
+            if excess > 0:
+                oldest = sorted(self.active_windows.values(), key=lambda w: w.end_time)[:excess]
+                result = result + self._emit([w.window_id for w in oldest])
+        return result
 
     def flush(self) -> List[Metric]:
         """Aggregate every open window now (called by the agent on shutdown)."""
@@ -153,8 +167,11 @@ class WindowedAggregationProcessor(StreamProcessor):
         return self._emit_closed_windows(float('inf'))
 
     def _emit_closed_windows(self, now: float) -> List[Metric]:
+        return self._emit([wid for wid, w in self.active_windows.items() if w.is_complete(now)])
+
+    def _emit(self, window_ids: List[str]) -> List[Metric]:
         emitted = []
-        for window_id in [wid for wid, w in self.active_windows.items() if w.is_complete(now)]:
+        for window_id in window_ids:
             window = self.active_windows.pop(window_id)
             emitted.extend(self.aggregate_window(window))
             self.processed_windows += 1
