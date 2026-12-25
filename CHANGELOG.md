@@ -2,9 +2,13 @@
 
 `python agent.py --version` shows the version that is running.
 
-## Unreleased
+## 1.1.0 (2026-12-25)
 
 ### Added
+- Describe sensors and machines in `[[devices]]`, with location, units and normal ranges. AI agents
+  read them, with the current values, through the MCP server: see "Describe devices" in
+  `docs/AGENTIC_API.md`.
+- Docker Compose: Grafana starts with a dashboard for CPU, memory, disk and network.
 - `.deb` and `.rpm` packages for Linux on Intel/AMD and ARM, with the systemd service. See "Running as
   a Linux Service" in `docs/GETTING_STARTED.md`.
 
@@ -12,10 +16,14 @@
 - Kubernetes input: InfluxDB no longer rejects values because a field changes between integer and
   decimal. `k8s/rbac.yaml` gives it the permissions that it needs in the cluster.
 - `/health` of the AI agents shows the real uptime instead of 0.
+- With AI agents enabled, the agent stops at once instead of after up to 10 seconds.
 - Disk input on Windows: `/`, which is also the default, means the system drive (usually `C:`).
   Before, it reported nothing and gave no error.
 
 ### Changed
+- `/health` of the AI agents, which the Kubernetes setup uses, is `degraded` when an input or output
+  failed three times in a row or could not start. `checks.plugins.failing` has the number. It still
+  answers with HTTP 200.
 - Docker Compose: the MQTT broker needs a login and `MQTT_PASSWORD`, see the README. Before, it
   accepted everyone on this machine.
 - `k8s/`: the tag `host` is always `telegrafpy-agent`. Before, it was the name of the pod, which

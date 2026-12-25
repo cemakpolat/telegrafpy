@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass
 from enum import Enum
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"
 
 
 class Metric:
