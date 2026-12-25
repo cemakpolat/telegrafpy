@@ -56,7 +56,8 @@ class KafkaInputPlugin(InputPlugin):
 
     def gather(self) -> list[Metric]:
         if not self.consumer:
-            logging.warning("Kafka consumer not initialized")
+            self._initialize_consumer()  # broker was unreachable earlier, e.g. at startup
+        if not self.consumer:
             return []
 
         metrics = []
@@ -77,8 +78,7 @@ class KafkaInputPlugin(InputPlugin):
                             name="kafka",
                             tags={
                                 "topic": message.topic,
-                                "partition": str(message.partition),
-                                "offset": str(message.offset)
+                                "partition": str(message.partition)
                             },
                             fields=data if isinstance(data, dict) else {"value": data}
                         )

@@ -244,3 +244,26 @@ def test_aws_secrets_may_be_plain_text_or_json(monkeypatch):
     backend = AWSSecretsManagerBackend({})
     assert backend.get_secret("plain") == "p@ss"
     assert backend.get_secret("db:password") == "x1"
+
+
+def test_kafka_output_connects_late_and_reports_undelivered_metrics(monkeypatch):
+    kafka_output = pytest.importorskip("plugins.outputs.kafka_output")
+    from base import Metric
+    state = {"up": False, "delivered": True}
+
+    def producer(**config):
+        if not state["up"]:
+            raise kafka_output.KafkaError("no broker")
+        future = SimpleNamespace(succeeded=lambda: state["delivered"], exception=None)
+        return SimpleNamespace(send=lambda topic, **message: future, flush=lambda timeout: None)
+
+    monkeypatch.setattr(kafka_output, "KafkaProducer", producer)
+    output = kafka_output.KafkaOutputPlugin("broker:9092", "t")
+    batch = [Metric("cpu", {}, {"v": 1})]
+    with pytest.raises(kafka_output.KafkaError):
+        output.write(batch)
+    state["up"] = True
+    output.write(batch)
+    state["delivered"] = False
+    with pytest.raises(kafka_output.KafkaError, match="1 of 1 metrics not delivered"):
+        output.write(batch)

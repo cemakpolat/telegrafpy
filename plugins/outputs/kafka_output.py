@@ -1,6 +1,6 @@
 # plugins/outputs/kafka_output.py
 from kafka import KafkaProducer
-from kafka.errors import KafkaError, KafkaTimeoutError
+from kafka.errors import KafkaError
 import json
 import logging
 from typing import Optional, List
@@ -29,24 +29,26 @@ class KafkaOutputPlugin(OutputPlugin):
         if isinstance(acks, str) and acks.lstrip('-').isdigit():
             acks = int(acks)
 
+        self.producer_config = dict(
+            bootstrap_servers=self.bootstrap_servers,
+            value_serializer=self._serialize_metric,
+            key_serializer=lambda k: k.encode('utf-8') if k else None,
+            acks=acks,
+            retries=retries,
+            batch_size=batch_size,
+            linger_ms=linger_ms,
+            compression_type=compression_type,
+            request_timeout_ms=30000,
+        )
         try:
-            self.producer = KafkaProducer(
-                bootstrap_servers=self.bootstrap_servers,
-                value_serializer=self._serialize_metric,
-                key_serializer=lambda k: k.encode('utf-8') if k else None,
-                acks=acks,
-                retries=retries,
-                batch_size=batch_size,
-                linger_ms=linger_ms,
-                compression_type=compression_type,
-                request_timeout_ms=30000,
-                api_version=(0, 10, 1)
-            )
-            logging.info(f"Kafka producer initialized for topic: {topic}")
-
+            self._connect()
         except Exception as e:
-            logging.error(f"Failed to initialize Kafka producer: {e}")
-            self.producer = None
+            # write() tries again, so a broker that is down at startup is picked up later
+            logging.error(f"Failed to connect to Kafka at {bootstrap_servers}: {e}")
+
+    def _connect(self):
+        self.producer = KafkaProducer(**self.producer_config)
+        logging.info(f"Kafka producer initialized for topic: {self.topic}")
 
     def _serialize_metric(self, metric_data):
         """Custom serializer for metrics"""
@@ -57,55 +59,26 @@ class KafkaOutputPlugin(OutputPlugin):
             return json.dumps({"error": "serialization_failed"}).encode('utf-8')
 
     def write(self, metrics: list[Metric]):
-        if not self.producer:
-            logging.warning("Kafka producer not initialized, skipping metrics")
-            return
-
+        """Send metrics, keyed by name. Raises when any was not delivered, so that the
+        output manager retries and counts the failure."""
         if not metrics:
             return
+        if not self.producer:
+            self._connect()
 
-        for metric in metrics:
-            try:
-                # Prepare metric data
-                metric_data = {
-                    "name": metric.name,
-                    "tags": metric.tags,
-                    "fields": metric.fields,
-                    "timestamp": metric.timestamp
-                }
-
-                # Use metric name as key for partitioning
-                key = metric.name
-
-                # Send with callback for delivery confirmation
-                future = self.producer.send(
-                    self.topic,
-                    value=metric_data,
-                    key=key
-                )
-
-                # Add callback for success/error handling
-                future.add_callback(self._on_success)
-                future.add_errback(self._on_error)
-
-            except KafkaTimeoutError:
-                logging.error(f"Kafka timeout sending metric: {metric.name}")
-            except KafkaError as e:
-                logging.error(f"Kafka error sending metric: {e}")
-            except Exception as e:
-                logging.error(f"Unexpected error sending metric to Kafka: {e}")
-
-        # Flush to ensure delivery
-        try:
-            self.producer.flush(timeout=10)
-        except Exception as e:
-            logging.error(f"Error flushing Kafka producer: {e}")
-
-    def _on_success(self, metadata):
-        logging.debug(f"Message sent to topic {metadata.topic} partition {metadata.partition} offset {metadata.offset}")
-
-    def _on_error(self, exception):
-        logging.error(f"Failed to send message to Kafka: {exception}")
+        futures = [
+            self.producer.send(self.topic, key=metric.name, value={
+                "name": metric.name,
+                "tags": metric.tags,
+                "fields": metric.fields,
+                "timestamp": metric.timestamp
+            }) for metric in metrics
+        ]
+        self.producer.flush(timeout=10)
+        failed = [f for f in futures if not f.succeeded()]
+        if failed:
+            raise KafkaError(f"{len(failed)} of {len(metrics)} metrics not delivered to "
+                             f"{self.topic}: {failed[0].exception or 'timed out'}")
 
     def close(self):
         """Close the producer gracefully"""
