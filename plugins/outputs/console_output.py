@@ -71,3 +71,4 @@ class ConsoleOutputPlugin(OutputPlugin):
                 line = serialize(metric)
                 if line is not None:
                     print(line)
+        print(end="", flush=True)  # without a terminal (Docker, systemd) Python would hold them back

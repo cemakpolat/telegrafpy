@@ -2,6 +2,12 @@
 
 `python agent.py --version` shows the version that is running.
 
+## Unreleased
+
+### Fixed
+- The console output shows metrics at once in Docker, under systemd and in pipes. Before, they were held
+  back until enough had collected, and were lost if the agent was killed.
+
 ## 1.3.0 (2026-12-25)
 
 Check these before you update:

@@ -291,3 +291,14 @@ def test_add_tag_tags_respect_filter():
 def test_add_tag_requires_something_to_add(kw):
     with pytest.raises(ValueError):
         Add_tagProcessor(**kw)
+
+
+def test_console_output_is_not_held_back_without_a_terminal(monkeypatch):
+    import io
+    import sys
+    from base import Metric
+    from plugins.outputs.console_output import ConsoleOutputPlugin
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BufferedWriter(raw), encoding="utf-8"))
+    ConsoleOutputPlugin().write([Metric("m", {}, {"n": 1})])
+    assert b"name=m" in raw.getvalue()
