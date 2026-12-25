@@ -1,4 +1,5 @@
 """An incident lasts as long as its problem, and a lasting problem does not run up costs"""
+import json
 import time
 from types import SimpleNamespace
 
@@ -6,6 +7,7 @@ import pytest
 
 from extensions.agentic.agents import base_agent, monitoring_agent
 from extensions.agentic.agents.base_agent import AgentResult, BaseAgent
+from extensions.agentic.agents.diagnosis_agent import DiagnosisAgent
 from extensions.agentic.agents.monitoring_agent import MonitoringAgent
 from extensions.agentic.agents.orchestrator_agent import OrchestratorAgent
 from extensions.agentic.config import AgenticConfig
@@ -67,6 +69,20 @@ def test_incident_ends_with_the_problem_and_keeps_its_diagnosis(world):
     assert world.resolved[0]["post_mortem"] == "post-mortem"
     world.poll(5)
     assert len(world.resolved) == 1
+
+
+def test_diagnosis_gets_the_whole_snapshot(world):
+    goals = []
+    agent = DiagnosisAgent.__new__(DiagnosisAgent)
+    agent.run = lambda goal, **_: goals.append(goal) or AgentResult(success=True, conclusion="ok")
+    world.orchestrator.diagnosis_agent = agent
+    snap = _snap(1, 100, 7)
+    snap.plugin_errors = {f"input_{i}": i for i in range(50)}
+    incident = Incident(plugin="p", severity_score=0.9, description="d", context=snap.to_dict())
+    world.monitor.observer = SimpleNamespace(snapshot=lambda: None, detect_anomalies=lambda snap: [incident])
+    world.poll()
+    text = goals[0].split("Pipeline when it was detected:\n")[1].split("\n")[0]
+    assert json.loads(text) == snap.to_dict()
 
 
 def test_next_attempts_wait_longer_and_longer(world, monkeypatch):

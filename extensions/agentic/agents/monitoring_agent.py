@@ -168,7 +168,7 @@ class MonitoringAgent:
             self.event_bus.emit(AgentEvent(
                 event_type="incident.detected",
                 payload={
-                    "incident": incident.to_dict(),
+                    "incident": {**incident.to_dict(), "context": incident.context},
                     "playbook": playbook,
                 },
                 source_agent=self.name,

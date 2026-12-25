@@ -1,5 +1,6 @@
 """DiagnosisAgent — multi-step root cause analysis using the ReAct loop."""
 
+import json
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -74,16 +75,12 @@ class DiagnosisAgent(BaseAgent):
             human_context=f"Anomaly type: {incident['anomaly_type']}, plugin: {incident['plugin']}, severity: {incident['severity']}",
         )
 
-        # Pre-populate working memory with incident snapshot
-        wm.add_tool_result(
-            tool="incident_context",
-            args={},
-            result=incident.get("context", {}),
-        )
-
+        # In the goal: working memory shows only the start of long results
+        snapshot = incident.get("context")
         goal = (
             f"Incident detected on plugin '{incident['plugin']}': {incident['description']}\n"
             f"Anomaly type: {incident['anomaly_type']}, severity score: {incident['severity_score']:.2f}.\n"
+            + (f"Pipeline when it was detected:\n{json.dumps(snapshot, default=str)}\n" if snapshot else "")
             + (f"Playbook hints (advice, not evidence):\n{hints}\n" if hints else "")
             + "Diagnose the root cause using the available tools."
         )
