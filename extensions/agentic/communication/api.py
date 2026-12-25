@@ -529,7 +529,7 @@ def create_api_app(agentic_ext) -> "FastAPI":
 
     # ── Agent Interface ────────────────────────────────────────────────────────
     @app.post("/api/query", response_model=ApiResponse, tags=["Query"])
-    async def query(
+    def query(  # not async: it blocks for as long as the agent works, so it needs its own thread
         req: QueryRequest, api_key_dep=_write_dep
     ) -> ApiResponse:
         """Ask the agent a natural-language question.
@@ -538,14 +538,18 @@ def create_api_app(agentic_ext) -> "FastAPI":
         - `question` (required): The question to ask the agent
         - `context` (optional): Additional context for the query
 
-        Returns the agent's answer and trace ID for debugging.
+        Returns the agent's answer and trace ID for debugging; 500 if the agent failed.
         """
         trace_id = new_trace_id()
-        answer = agentic_ext.orchestrator.handle_query(req.question, req.context)
+        result = agentic_ext.orchestrator.handle_query(req.question, req.context)
+        if not result.success:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=result.conclusion
+            )
 
         data = {
             "question": req.question,
-            "answer": answer,
+            "answer": result.conclusion,
             "context_provided": bool(req.context),
         }
         return ApiResponse(success=True, data=data, trace_id=trace_id)

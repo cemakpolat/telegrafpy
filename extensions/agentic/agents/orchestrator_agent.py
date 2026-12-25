@@ -5,6 +5,7 @@ import threading
 from queue import Empty, PriorityQueue
 from typing import Any, Dict, Optional, Tuple
 
+from extensions.agentic.agents.base_agent import AgentResult
 from extensions.agentic.agents.diagnosis_agent import DiagnosisAgent
 from extensions.agentic.agents.remediation_agent import RemediationAgent
 from extensions.agentic.agents.reporting_agent import ReportingAgent
@@ -198,10 +199,9 @@ class OrchestratorAgent:
             source_agent=self.name,
         ))
 
-    def handle_query(self, question: str, context: str = "") -> str:
-        """Blocking version for direct calls (e.g. from NL interface)."""
-        result = self.reporting_agent.answer_query(question, context)
-        return result.conclusion
+    def handle_query(self, question: str, context: str = "") -> AgentResult:
+        """Blocking version for direct calls (e.g. from NL interface). Can take minutes."""
+        return self.reporting_agent.answer_query(question, context)
 
     # ── Event handlers ─────────────────────────────────────────────────────────
 

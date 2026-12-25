@@ -254,4 +254,4 @@ class AgenticExtension:
         """Convenience method — ask a question and get a plain-text answer."""
         if not self._available:
             return "AgenticExtension is not available."
-        return self.orchestrator.handle_query(question)
+        return self.orchestrator.handle_query(question).conclusion

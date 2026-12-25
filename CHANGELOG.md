@@ -2,6 +2,17 @@
 
 `python agent.py --version` shows the version that is running.
 
+## Unreleased
+
+### Fixed
+- A question to the AI agents no longer blocks the REST API, the dashboard and the health check until
+  it is answered. Over the WebSocket, approvals no longer wait for the answer to a question either.
+- `POST /api/query` answers with status 500 and the reason if the agent failed. Before, it reported
+  success. WebSocket answers have a new field `success`.
+- The WebSocket accepts questions in the form that the documentation showed (`question`, `request_id`).
+  Before, they got no answer. The documentation of the API matches the code again.
+- `/health` shows that the monitoring agent runs. Before, it always said `stopped` and `degraded`.
+
 ## 1.2.1 (2026-12-25)
 
 If you approve actions of the AI agents over the WebSocket, update: a rejection sent as `null` or as

@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from extensions.agentic.agents import diagnosis_agent, remediation_agent, reporting_agent
-from extensions.agentic.agents.base_agent import BaseAgent
+from extensions.agentic.agents.base_agent import AgentResult, BaseAgent
 from extensions.agentic.communication.audit_log import AuditLog
 from extensions.agentic.config import AgenticConfig
 from extensions.agentic.memory.working import WorkingMemory
@@ -146,7 +146,7 @@ def test_only_a_clear_yes_in_time_approves(registry, event_bus, tmp_path, mock_p
 
 # ── API key enforcement ───────────────────────────────────────────────────────
 
-def serve(event_bus=None, **config):
+def serve(event_bus=None, answer=None, **config):
     """Run the API on a free local port; returns (base_url, server)."""
     uvicorn = pytest.importorskip("uvicorn")
     from extensions.agentic.communication.api import create_api_app
@@ -155,7 +155,7 @@ def serve(event_bus=None, **config):
     ext.config = AgenticConfig(enabled=True, anthropic_api_key="x", **config)
     ext.audit_log.tail.return_value = []
     ext.event_bus = event_bus or ext.event_bus
-    ext.orchestrator.handle_query.return_value = "ok"
+    ext.orchestrator.handle_query = answer or (lambda q, c: AgentResult(success=True, conclusion="ok"))
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -236,6 +236,66 @@ def test_websocket_checks_key_and_origin(event_bus):
     with connect(url) as ws, pytest.raises(ConnectionClosed):
         ws.recv()
     nl.stop()
+
+
+def test_a_question_blocks_nothing_and_its_failure_is_reported(event_bus):
+    pytest.importorskip("websockets.sync.client")
+    from websockets.sync.client import connect
+
+    from extensions.agentic.communication.nl_interface import NLInterface
+
+    asked, go_on = threading.Event(), threading.Event()
+
+    def answer(question, context):
+        asked.set()
+        assert go_on.wait(10)
+        return AgentResult(success=question == "good", conclusion="the reason")
+
+    base, server = serve(event_bus, answer)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    nl = NLInterface("127.0.0.1", port, answer, event_bus)
+    nl.start()
+    deadline = time.time() + 5
+    while nl._server is None and time.time() < deadline:
+        time.sleep(0.01)
+    try:
+        statuses = []
+        question = threading.Thread(target=lambda: statuses.append(status_of(base + "/api/query", {"question": "bad"})))
+        question.start()
+        assert asked.wait(5)
+        assert status_of(base + "/api/gate", {"incident_id": "i", "tool": "t", "approved": True}) == 404
+        assert question.is_alive()                                     # answered while the question waits
+        with connect(f"ws://127.0.0.1:{port}") as ws:
+            def receive():
+                return json.loads(ws.recv(timeout=5))
+            assert receive()["type"] == "welcome"
+            ws.send(json.dumps({"type": "query", "text": "good", "id": "1"}))
+            ws.send(json.dumps({"type": "gate_decision", "incident_id": "i", "tool": "t", "approved": True}))
+            assert receive()["type"] == "gate_ack"
+            go_on.set()
+            assert receive() == {"type": "response", "id": "1", "text": "the reason", "success": True}
+            ws.send(json.dumps({"type": "query", "question": "bad", "request_id": "2"}))  # as documented before
+            assert receive() == {"type": "response", "id": "2", "text": "the reason", "success": False}
+            for bad in ("5", "no json", '{"type": "query"}'):
+                ws.send(bad)
+                assert receive()["type"] == "error"
+        question.join(5)
+        assert statuses == [500]
+    finally:
+        go_on.set()
+        server.should_exit = True
+        nl.stop()
+
+
+def test_health_sees_the_monitoring_agent():
+    from extensions.agentic.observability.health import HealthChecker
+
+    ext = MagicMock()
+    for thread, expected in ((None, "stopped"), (threading.current_thread(), "ok"), (threading.Thread(), "stopped")):
+        ext.monitoring_agent = SimpleNamespace(_thread=thread)
+        assert HealthChecker(ext).check()["checks"]["monitoring_agent"]["status"] == expected
 
 
 def test_exposed_listener_needs_a_key():

@@ -18,6 +18,9 @@ alongside the five AI agents.
    - [POST /api/gate](#post-apigate)
    - [GET /api/tools](#get-apitools)
    - [GET /api/playbooks](#get-apiplaybooks)
+   - [GET /health](#get-health)
+   - [GET /api/metrics/summary](#get-apimetricssummary)
+   - [GET /api/traces/{trace_id}](#get-apitracestrace_id)
    - [GET /metrics](#get-metrics)
 3. [WebSocket NL Interface](#websocket-nl-interface)
 4. [Human Gate Flow](#human-gate-flow)
@@ -42,6 +45,14 @@ Configure host/port in `config/agentic.toml` or the `[agentic]` section.
 ---
 
 ## REST Endpoints
+
+All answers below `/api/` have the same outer form. The examples show only what is in `data`:
+
+```json
+{"success": true, "data": {}, "error": null, "trace_id": "e6fedcf8", "timestamp": 1719000000.0}
+```
+
+Errors have an HTTP status of 400 or more, usually with `{"detail": "..."}`.
 
 ### GET /
 
@@ -90,12 +101,12 @@ Current pipeline snapshot and agent memory stats.
     "total": 12,
     "open": 1,
     "resolved": 11,
-    "playbooks": 4,
-    "tools": 25
+    "playbooks": 7,
+    "tools": 28
   },
   "agents": {
     "model": "claude-sonnet-4-6",
-    "max_react_steps": 10
+    "max_react_steps": 12
   }
 }
 ```
@@ -120,7 +131,7 @@ List the open incidents, or those with the status you ask for, newest first.
   "incidents": [
     {
       "id": "inc_1a2b3c4d",
-      "anomaly_type": "THROUGHPUT_DROP",
+      "anomaly_type": "throughput_drop",
       "severity": "high",
       "severity_score": 0.82,
       "plugin": "pipeline",
@@ -157,11 +168,16 @@ Recent tool-call audit log entries.
 {
   "entries": [
     {
-      "timestamp": 1719000123.4,
+      "ts": 1719000123.4,
       "agent": "RemediationAgent",
       "tool": "restart_plugin",
-      "args": {"plugin_name": "input_cpu"},
-      "result": {"success": true, "plugin": "input_cpu", "new_state": "running"},
+      "args": {"name": "input_cpu"},
+      "result": {
+        "success": true,
+        "data": {"success": true, "plugin": "input_cpu", "action": "restarted"},
+        "error": null,
+        "duration_ms": 12
+      },
       "duration_ms": 12,
       "incident_id": "inc_1a2b3c4d",
       "dry_run": false
@@ -198,11 +214,13 @@ full ReAct loop (using configured tools) and returns a plain-text answer.
 {
   "question": "What is the current pipeline throughput and are there any open incidents?",
   "answer": "Current throughput is 2,001 metrics/sec (baseline 2,000). There are no open incidents. Queue is at 1.2% capacity.",
-  "success": true
+  "context_provided": false
 }
 ```
 
-**Error response** (HTTP 500):
+An answer can take minutes. Other requests are answered meanwhile.
+
+**Error response** (HTTP 500), if the agent could not finish:
 
 ```json
 {
@@ -249,7 +267,7 @@ decided, or the time was up. Nothing is executed then.
 
 The agent waiting on this gate will unblock within milliseconds of this
 response being received.  If no response arrives within `gate_timeout_secs`
-(default: 120s), the agent discards the action and continues.
+(default: 300s), the agent discards the action and continues.
 
 ---
 
@@ -261,7 +279,7 @@ List all registered tools with their risk levels and categories.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `category` | string | `""` | Filter by category: `pipeline`, `metrics`, `device`, `plugin`, `config`, `output` |
+| `category` | string | `""` | Filter by category: `pipeline`, `metrics`, `device`, `plugins`, `config`, `outputs` |
 
 **Response** `application/json`:
 
@@ -270,8 +288,8 @@ List all registered tools with their risk levels and categories.
   "tools": [
     {"name": "get_pipeline_status",   "risk": "READ", "category": "pipeline"},
     {"name": "get_latest_metrics",    "risk": "READ", "category": "metrics"},
-    {"name": "reconfigure_plugin",    "risk": "HIGH", "category": "plugin"},
-    {"name": "disable_output",        "risk": "HIGH", "category": "output"},
+    {"name": "reconfigure_plugin",    "risk": "HIGH", "category": "plugins"},
+    {"name": "disable_output",        "risk": "HIGH", "category": "outputs"},
     {"name": "rollback_config",       "risk": "HIGH", "category": "config"}
   ],
   "count": 28
@@ -289,13 +307,49 @@ List all loaded YAML playbooks.
 ```json
 {
   "playbooks": [
-    {"name": "disk_pressure",    "match": {"anomaly_type": "eq:DISK_PRESSURE"}},
-    {"name": "high_error_rate",  "match": {"anomaly_type": "eq:ERROR_RATE"}},
-    {"name": "throughput_drop",  "match": {"anomaly_type": "eq:THROUGHPUT_DROP"}},
-    {"name": "plugin_down",      "match": {"anomaly_type": "eq:PLUGIN_DOWN"}}
-  ]
+    {"name": "high_error_rate", "match": {"anomaly_type": "error_rate", "operator": ">=", "threshold": 0.05}},
+    {"name": "plugin_down",     "match": {"anomaly_type": "plugin_down", "operator": ">=", "threshold": 0.5}}
+  ],
+  "count": 2
 }
 ```
+
+---
+
+### GET /health
+
+For liveness and readiness probes, without an API key. Status 503 if `status` is `unhealthy`, otherwise 200.
+`degraded` means that the agent works, but something needs attention, for example a failing plugin.
+Not wrapped in `data`:
+
+```json
+{
+  "status": "healthy",
+  "checks": {
+    "plugins": {"status": "ok", "failing": 0},
+    "episodic_memory": {"status": "ok"},
+    "monitoring_agent": {"status": "ok"},
+    "orchestrator": {"status": "ok"},
+    "observer": {"status": "ok", "last_snapshot_age_secs": 12.3},
+    "tool_registry": {"status": "ok", "count": 28}
+  },
+  "open_incidents": 0,
+  "uptime_seconds": 3721.4,
+  "version": "1.2.1"
+}
+```
+
+---
+
+### GET /api/metrics/summary
+
+The most important figures of `/metrics` as JSON.
+
+---
+
+### GET /api/traces/{trace_id}
+
+The recorded steps of one agent run; 404 if the trace is unknown.
 
 ---
 
@@ -312,8 +366,8 @@ agentic_uptime_seconds 3721.45
 
 # HELP agentic_incidents_total Total incidents detected by MonitoringAgent
 # TYPE agentic_incidents_total counter
-agentic_incidents_total{severity="high",anomaly_type="THROUGHPUT_DROP"} 3
-agentic_incidents_total{severity="medium",anomaly_type="ERROR_RATE"} 1
+agentic_incidents_total{severity="high",anomaly_type="throughput_drop"} 3
+agentic_incidents_total{severity="medium",anomaly_type="error_rate"} 1
 
 # HELP agentic_incidents_open Currently open (unresolved) incidents
 # TYPE agentic_incidents_open gauge
@@ -380,10 +434,13 @@ Ask the agent a question.
 ```json
 {
   "type": "query",
-  "question": "Why is the error rate elevated?",
-  "request_id": "req_abc123"
+  "text": "Why is the error rate elevated?",
+  "id": "req_abc123"
 }
 ```
+
+`id` is optional and comes back with the answer. An answer can take minutes; other messages, such as
+a `gate_decision`, are handled meanwhile.
 
 #### gate_decision
 
@@ -399,41 +456,69 @@ Respond to a human gate request (same semantics as `POST /api/gate`).
 ```
 
 Only `true` approves. The reply is a `gate_ack` message with `verdict` set to `approved`, `rejected`
-or, if no agent is waiting for this decision, `not_waiting`.
+or, if no agent is waiting for this decision, `not_waiting`:
+
+```json
+{"type": "gate_ack", "tool": "disable_output", "verdict": "approved"}
+```
 
 ### Server → Client messages
 
-#### answer
+#### welcome
 
-Response to a `query` message.
+Sent once after the connection is made: `{"type": "welcome", "text": "..."}`.
+
+#### error
+
+The message was not valid JSON or the question was empty: `{"type": "error", "text": "..."}`.
+
+#### response
+
+Response to a `query` message. If the agent could not finish, `success` is `false` and `text` says why.
 
 ```json
 {
-  "type": "answer",
-  "request_id": "req_abc123",
-  "answer": "The error rate is 8.3% — above the 5% threshold. Root cause appears to be output_influxdb timing out. I recommend restarting the output plugin.",
+  "type": "response",
+  "id": "req_abc123",
+  "text": "The error rate is 8.3% — above the 5% threshold. Root cause appears to be output_influxdb timing out. I recommend restarting the output plugin.",
   "success": true
 }
 ```
 
-#### event
+#### incident
 
-Pushed unsolicited when significant pipeline events occur.
+Pushed when a new incident is detected. `playbook` is the matching playbook or `null`.
 
 ```json
 {
-  "type": "event",
-  "event_type": "incident.detected",
-  "payload": {
+  "type": "incident",
+  "data": {
     "incident": {
       "id": "inc_1a2b3c4d",
-      "anomaly_type": "THROUGHPUT_DROP",
+      "anomaly_type": "throughput_drop",
       "severity": "high",
       "description": "Throughput dropped 78%"
-    }
-  },
-  "source_agent": "MonitoringAgent",
-  "timestamp": 1719000000.0
+    },
+    "playbook": null
+  }
+}
+```
+
+#### incident_resolved
+
+Pushed when the problem is gone.
+
+```json
+{
+  "type": "incident_resolved",
+  "data": {
+    "incident_id": "inc_1a2b3c4d",
+    "dedup_key": "pipeline:throughput_drop",
+    "outcome": "resolved",
+    "diagnosis": "...",
+    "resolution": "...",
+    "post_mortem": "..."
+  }
 }
 ```
 
@@ -448,12 +533,11 @@ Pushed when an agent needs human approval before executing a high-risk tool.
   "tool": "disable_output",
   "args": {"output_name": "output_influxdb"},
   "risk": "HIGH",
-  "agent": "RemediationAgent",
-  "timeout_secs": 120
+  "agent": "RemediationAgent"
 }
 ```
 
-Respond with a `gate_decision` message before the timeout, or the agent will
+Respond with a `gate_decision` message within `gate_timeout_secs`, or the agent will
 discard the action.
 
 ---
@@ -474,9 +558,9 @@ RemediationAgent
       YES ──► emit  human.gate.request  event
       │              │
       │              ├─► WebSocket push → connected clients
-      │              └─► Available via GET /api/incidents
+      │              └─► on-call message (PagerDuty, webhook), if configured
       │
-      │       wait up to gate_timeout_secs (default 120s)
+      │       wait up to gate_timeout_secs (default 300s)
       │
       ├── POST /api/gate {approved: true}  ──► tool executes
       ├── POST /api/gate {approved: false} ──► tool skipped
@@ -623,7 +707,7 @@ curl -s http://localhost:8080/metrics
 ```bash
 npm install -g wscat
 wscat -c ws://localhost:8765
-# then type: {"type":"query","question":"Are there any open incidents?","request_id":"1"}
+# then type: {"type":"query","text":"Are there any open incidents?","id":"1"}
 ```
 
 ### 7. Run a scenario test

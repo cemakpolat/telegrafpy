@@ -38,7 +38,8 @@ class HealthChecker:
             any_error = True
 
         # Monitoring agent
-        running = getattr(self._ext.monitoring_agent, "_running", False)
+        thread = getattr(self._ext.monitoring_agent, "_thread", None)
+        running = thread is not None and thread.is_alive()
         checks["monitoring_agent"] = {"status": "ok" if running else "stopped"}
         if not running:
             any_degraded = True

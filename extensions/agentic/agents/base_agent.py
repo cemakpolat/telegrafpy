@@ -145,7 +145,7 @@ class BaseAgent:
                 span.finish(error=str(e))
                 return AgentResult(
                     success=False,
-                    conclusion="LLM call failed",
+                    conclusion=f"LLM call failed: {e}",
                     steps_taken=step,
                     tools_called=tools_called,
                     error=str(e),

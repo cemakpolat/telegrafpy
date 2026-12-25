@@ -32,7 +32,7 @@ class NLInterface:
       {"type": "gate_decision", "incident_id": "...", "tool": "...", "approved": true}
 
     Server → Client:
-      {"type": "response", "id": "...", "text": "..."}
+      {"type": "response", "id": "...", "text": "...", "success": true}
       {"type": "incident", "data": {...}}
       {"type": "gate_request", "incident_id": "...", "tool": "...", "args": {...}, "risk": "HIGH"}
     """
@@ -41,7 +41,7 @@ class NLInterface:
         self,
         host: str,
         port: int,
-        query_handler: Callable[[str, str], str],
+        query_handler: Callable[[str, str], Any],  # returns an AgentResult
         event_bus,
         api_key: Optional[str] = None,
         allowed_origins: Optional[List[str]] = None,
@@ -117,34 +117,52 @@ class NLInterface:
             "text": "Connected to TelegrafPy Agent. Ask me anything about the pipeline.",
         }))
 
+        tasks: set = set()
+
+        def done(task) -> None:
+            tasks.discard(task)
+            if not task.cancelled() and task.exception():
+                logger.error("NL client %s error", conn_id, exc_info=task.exception())
+
         try:
             async for raw in websocket:
                 try:
                     msg = json.loads(raw)
-                    await self._handle_message(websocket, msg, conn_id)
                 except json.JSONDecodeError:
+                    msg = None
+                if not isinstance(msg, dict):
                     await websocket.send(json.dumps({"type": "error", "text": "Invalid JSON"}))
+                    continue
+                # As a task: an approval must not wait until a question is answered
+                task = asyncio.create_task(self._handle_message(websocket, msg, conn_id))
+                tasks.add(task)
+                task.add_done_callback(done)
         except Exception:
             logger.exception("NL client %s error", conn_id)
         finally:
+            for task in list(tasks):
+                task.cancel()
             del self._clients[conn_id]
             logger.info("NL client disconnected: %s", conn_id)
 
     async def _handle_message(self, websocket, msg: Dict, conn_id: str) -> None:
         msg_type = msg.get("type", "query")
-        msg_id = msg.get("id", str(uuid.uuid4())[:8])
+        # request_id and question: names that the documentation used up to 1.2.1
+        msg_id = msg.get("id") or msg.get("request_id") or str(uuid.uuid4())[:8]
 
         if msg_type == "query":
-            question = msg.get("text", "")
-            if not question.strip():
+            question = msg.get("text") or msg.get("question")
+            if not isinstance(question, str) or not question.strip():
+                await websocket.send(json.dumps({"type": "error", "id": msg_id, "text": "The question is empty"}))
                 return
             # Run in executor to avoid blocking the event loop
             loop = asyncio.get_event_loop()
-            answer = await loop.run_in_executor(None, self._query_handler, question, "")
+            result = await loop.run_in_executor(None, self._query_handler, question, "")
             await websocket.send(json.dumps({
                 "type": "response",
                 "id": msg_id,
-                "text": answer,
+                "text": result.conclusion,
+                "success": result.success,
             }))
 
         elif msg_type == "gate_decision":
