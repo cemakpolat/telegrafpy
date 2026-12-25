@@ -54,11 +54,11 @@ git clone <repository-url>
 cd telegrafpy
 
 # 2. Start with Docker Compose
-docker-compose up -d telegrafpy-core
+docker-compose up -d telegrafpy
 
 # 3. Check status
 docker-compose ps
-docker-compose logs telegrafpy-core
+docker-compose logs telegrafpy
 ```
 
 ### Method 3: System-wide Installation
@@ -442,10 +442,10 @@ resource_types = ["ec2", "rds", "lambda"]
 
 ```bash
 # 1. Build and run
-docker-compose up -d telegrafpy-core
+docker-compose up -d telegrafpy
 
 # 2. View logs
-docker-compose logs -f telegrafpy-core
+docker-compose logs -f telegrafpy
 
 # 3. Stop
 docker-compose down
@@ -601,10 +601,10 @@ python agent.py --config your_config.toml --validate-config
 **Debug Steps**:
 ```bash
 # 1. Check container logs
-docker-compose logs telegrafpy-core
+docker-compose logs telegrafpy
 
 # 2. Interactive debugging
-docker-compose run --rm telegrafpy-core bash
+docker-compose run --rm telegrafpy bash
 python agent.py --config /app/config/system_basic.toml --debug
 
 # 3. Check file permissions
@@ -612,7 +612,7 @@ ls -la config/
 ls -la docker/
 
 # 4. Rebuild if needed
-docker-compose build --no-cache telegrafpy-core
+docker-compose build --no-cache telegrafpy
 ```
 
 ### Performance Optimization

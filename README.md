@@ -30,7 +30,7 @@ telegrafpy --config config/system_basic.toml          # or: python agent.py --co
 telegrafpy --config config/system_basic.toml --validate-config   # check a config without starting
 
 # 5. Or start with Docker
-docker-compose up telegrafpy-core
+docker-compose up telegrafpy
 ```
 
 ## 🌟 System Architecture
@@ -422,7 +422,7 @@ graph TB
 
 ```mermaid
 graph LR
-    BASE[Base: telegrafpy-core]
+    BASE[Base: telegrafpy]
 
     BASE --> MON[+ monitoring<br/>Grafana]
     BASE --> ELASTIC[+ elastic<br/>Elasticsearch]
@@ -465,11 +465,9 @@ graph LR
 - System health: Overall agent status
 
 ### Grafana Dashboard
-Pre-configured Grafana dashboards for:
-- System metrics visualization
-- Plugin performance monitoring
-- Alert configuration
-- Custom metric exploration
+`docker-compose --profile monitoring up -d` starts Grafana on http://localhost:3000
+(user `admin`) with the InfluxDB data source already set up. It ships no dashboards;
+build your own on the `metrics` bucket.
 
 ## ⚡ Performance Tuning
 
@@ -588,7 +586,7 @@ While TelegrafPy provides robust functionality, here are areas where it differs 
 
 - [Plugin Development Guide](docs/plugin-development.md)
 - [Configuration Reference](docs/configuration.md)
-- [Docker Deployment Guide](docs/docker-deployment.md)
+- [Docker Deployment Guide](docs/GETTING_STARTED.md#docker-deployment)
 - [Performance Tuning](docs/performance.md)
 - [Troubleshooting Guide](docs/troubleshooting.md)
 

@@ -184,13 +184,37 @@ class TestInfluxDBOutputPlugin:
         mock_client_class.return_value = mock_client
 
         plugin = InfluxDBOutputPlugin("localhost", 8086, "test_db")
-        plugin.connected = False
 
+        # Still down: nothing is sent, and the output manager is told
         metric = Metric("test", {"host": "server1"}, {"value": 42})
-        plugin.write([metric])
-
-        # Should not attempt to write when disconnected
+        with pytest.raises(Exception, match="Connection failed"):
+            plugin.write([metric])
         mock_client.write_points.assert_not_called()
+
+        # Server came up later: the same plugin connects and delivers
+        mock_client.ping.side_effect = None
+        mock_client.get_list_database.return_value = []
+        plugin.write([metric])
+        mock_client.create_database.assert_called_once_with("test_db")
+        mock_client.write_points.assert_called_once()
+
+    @patch('plugins.outputs.influxdb_output.InfluxDBClient')
+    def test_failed_write_is_reported_but_rejected_data_is_dropped(self, mock_client_class):
+        from influxdb.exceptions import InfluxDBClientError
+        mock_client = mock_client_class.return_value
+        mock_client.get_list_database.return_value = [{"name": "test_db"}]
+        plugin = InfluxDBOutputPlugin("localhost", 8086, "test_db", retries=2)
+        metric = Metric("test", {}, {"value": 42})
+
+        mock_client.write_points.side_effect = InfluxDBClientError("unauthorized", 401)
+        with pytest.raises(InfluxDBClientError):
+            plugin.write([metric])
+        assert mock_client.write_points.call_count == 2
+
+        mock_client.write_points.reset_mock()
+        mock_client.write_points.side_effect = InfluxDBClientError("field type conflict", 400)
+        plugin.write([metric])
+        assert mock_client.write_points.call_count == 1
 
     @patch('plugins.outputs.influxdb_output.InfluxDBClient')
     def test_authentication_parameters(self, mock_client_class):

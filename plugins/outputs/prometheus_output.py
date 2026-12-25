@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 class PrometheusOutputPlugin(OutputPlugin):
     def __init__(self, port: int = 8000,
-                 listen_address: str = '',
+                 listen_address: str = '0.0.0.0',
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
@@ -22,7 +22,7 @@ class PrometheusOutputPlugin(OutputPlugin):
         self.expiration_interval = self._parse_seconds(expiration_interval)
         self._last_seen: Dict[tuple, float] = {}  # (metric_name, field_name, label values) -> monotonic time
         self.port = port
-        self.listen_address = listen_address
+        self.listen_address = listen_address or '0.0.0.0'  # Linux cannot resolve ''
         self.namespace = namespace
         self.namedrop = namedrop
         self.fielddrop = fielddrop

@@ -262,4 +262,4 @@ expiration = 3600  # 1 hour TTL
 web_enabled = true # <-- ADDED: To make the Dockerfile healthcheck work
 
 [extensions.web]
-port = 8086 # This must match the port exposed in docker-compose.yml and used by the Dockerfile healthcheck
+port = 8080 # This must match the port exposed in docker-compose.yml and used by the Dockerfile healthcheck

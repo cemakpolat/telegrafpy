@@ -63,7 +63,7 @@ spec:
                   key: INFLUXDB_TOKEN
             - name: PYTHONUNBUFFERED
               value: "1"
-            - name: LOG_LEVEL
+            - name: TELEGRAFPY_LOG_LEVEL
               value: "INFO"
 
           volumeMounts:

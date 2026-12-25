@@ -5,7 +5,7 @@ import logging
 import time
 from datetime import datetime
 from typing import Optional, List
-from base import Metric, OutputPlugin
+from base import Metric, OutputPlugin, WriteError
 
 logger = logging.getLogger(__name__)
 
@@ -34,25 +34,21 @@ class RedisOutputPlugin(OutputPlugin):
         self.fielddrop = fielddrop
         self.fieldpass = fieldpass
 
+        # redis-py connects (and reconnects) by itself on each command
+        self.client = redis.Redis(
+            host=host,
+            port=port,
+            db=db,
+            password=password,
+            decode_responses=False,
+            socket_timeout=5,
+            socket_connect_timeout=5
+        )
         try:
-            self.client = redis.Redis(
-                host=host,
-                port=port,
-                db=db,
-                password=password,
-                decode_responses=False,
-                socket_timeout=5,
-                socket_connect_timeout=5
-            )
-            # Test connection
             self.client.ping()
             logger.info(f"RedisOutputPlugin connected to {host}:{port}/{db}")
-        except redis.ConnectionError as e:
-            logger.error(f"Failed to connect to Redis at {host}:{port}: {e}")
-            raise
-        except Exception as e:
-            logger.error(f"Failed to initialize Redis client: {e}")
-            raise
+        except redis.RedisError as e:
+            logger.error(f"Redis {host}:{port} not reachable yet, will retry on write: {e}")
 
     def _apply_filters(self, metrics: List[Metric]) -> List[Metric]:
         """Apply namespace, namedrop, fielddrop, fieldpass filters"""
@@ -97,74 +93,60 @@ class RedisOutputPlugin(OutputPlugin):
 
     def _write_to_stream(self, metric: Metric):
         """Write metric to Redis Stream"""
-        try:
-            stream_key = f"{self.key_prefix}stream:{metric.name}"
-            metric_data = {
-                "name": metric.name,
-                "tags": json.dumps(metric.tags if hasattr(metric, 'tags') else {}),
-                "fields": json.dumps(metric.fields),
-                "timestamp": getattr(metric.timestamp, 'isoformat', lambda: metric.timestamp)() if hasattr(metric, 'timestamp') and metric.timestamp else datetime.utcnow().isoformat()
-            }
+        stream_key = f"{self.key_prefix}stream:{metric.name}"
+        metric_data = {
+            "name": metric.name,
+            "tags": json.dumps(metric.tags if hasattr(metric, 'tags') else {}),
+            "fields": json.dumps(metric.fields),
+            "timestamp": getattr(metric.timestamp, 'isoformat', lambda: metric.timestamp)() if hasattr(metric, 'timestamp') and metric.timestamp else datetime.utcnow().isoformat()
+        }
 
-            # Add to stream with maxlen to prevent unbounded growth
-            self.client.xadd(
-                stream_key,
-                metric_data,
-                maxlen=self.stream_maxlen,
-                approximate=True
-            )
+        # Add to stream with maxlen to prevent unbounded growth
+        self.client.xadd(
+            stream_key,
+            metric_data,
+            maxlen=self.stream_maxlen,
+            approximate=True
+        )
 
-            # Set TTL on the stream key
-            if self.ttl > 0:
-                self.client.expire(stream_key, self.ttl)
-
-        except redis.RedisError as e:
-            logger.error(f"Failed to write metric to Redis stream: {e}")
-        except Exception as e:
-            logger.error(f"Unexpected error writing to Redis stream: {e}")
+        # Set TTL on the stream key
+        if self.ttl > 0:
+            self.client.expire(stream_key, self.ttl)
 
     def _write_to_key(self, metric: Metric):
         """Write metric to Redis key with timestamp"""
-        try:
-            # Use timestamp in key to make it unique
-            timestamp = int(time.time() * 1000)  # milliseconds
-            key = f"{self.key_prefix}{metric.name}:{timestamp}"
+        # Use timestamp in key to make it unique
+        timestamp = int(time.time() * 1000)  # milliseconds
+        key = f"{self.key_prefix}{metric.name}:{timestamp}"
 
-            metric_json = self._serialize_metric(metric)
+        # Use pipeline for atomic operations
+        pipe = self.client.pipeline()
+        pipe.set(key, self._serialize_metric(metric))
 
-            # Use pipeline for atomic operations
-            pipe = self.client.pipeline()
-            pipe.set(key, metric_json)
+        # Set TTL to prevent unbounded growth
+        if self.ttl > 0:
+            pipe.expire(key, self.ttl)
 
-            # Set TTL to prevent unbounded growth
-            if self.ttl > 0:
-                pipe.expire(key, self.ttl)
-
-            pipe.execute()
-
-        except redis.RedisError as e:
-            logger.error(f"Failed to write metric to Redis key: {e}")
-        except Exception as e:
-            logger.error(f"Unexpected error writing to Redis: {e}")
+        pipe.execute()
 
     def write(self, metrics: list[Metric]):
-        """Write metrics to Redis"""
-        try:
-            # Apply filters
-            filtered_metrics = self._apply_filters(metrics)
-
-            if not filtered_metrics:
-                return
-
-            # Write metrics using either streams or keys
-            for metric in filtered_metrics:
+        """Write metrics; raises WriteError with the rest when Redis stops accepting them"""
+        metrics = self._apply_filters(metrics)
+        for i, metric in enumerate(metrics):
+            try:
                 if self.use_streams:
                     self._write_to_stream(metric)
                 else:
                     self._write_to_key(metric)
-
-        except Exception as e:
-            logger.error(f"Error in Redis write: {e}")
+            except redis.RedisError as e:
+                # A metric Redis can never take is skipped; anything else (down, out of
+                # memory, read-only, wrong password) affects every metric
+                if isinstance(e, redis.DataError) or "WRONGTYPE" in str(e):
+                    logger.error(f"Redis rejected metric {metric.name}: {e}")
+                    continue
+                raise WriteError(f"Redis write failed: {e}", undelivered=metrics[i:]) from e
+            except (TypeError, ValueError) as e:
+                logger.error(f"Cannot serialize metric {metric.name} for Redis: {e}")
 
     def close(self):
         """Close Redis connection"""

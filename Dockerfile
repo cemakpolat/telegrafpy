@@ -1,5 +1,5 @@
 # Multi-stage build for TelegrafPy
-FROM python:3.11-slim as builder
+FROM python:3.11-slim AS builder
 
 # Set working directory
 WORKDIR /app
@@ -38,6 +38,9 @@ COPY --from=builder /root/.local /home/telegrafpy/.local
 # Copy application code
 COPY . .
 
+# Default configuration; mount your own over it
+RUN cp config/docker.toml config/telegrafpy.toml
+
 # Create necessary directories and set permissions
 RUN mkdir -p /var/log/telegrafpy /var/lib/telegrafpy/data \
     && chown -R telegrafpy:telegrafpy /app /var/log/telegrafpy /var/lib/telegrafpy \
@@ -55,10 +58,10 @@ USER telegrafpy
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "import requests; requests.get('http://localhost:8086/health', timeout=5)" || exit 1
+    CMD curl -fsS http://localhost:8080/health || exit 1
 
 # Expose default ports
-EXPOSE 8086 9090
+EXPOSE 8080 9090
 
 # Use dumb-init for proper signal handling
 ENTRYPOINT ["dumb-init", "--"]

@@ -93,7 +93,7 @@ queue = "metrics_queue"
 host = "rabbitmq.example.com"
 port = 5672
 username = "telegrafpy"
-password = "${TELEGRAFPY_PASSWORD}"
+password = "${secret:env:TELEGRAFPY_PASSWORD}"
 vhost = "/telemetry"
 
 # Network monitoring
@@ -177,7 +177,7 @@ host = "influxdb.example.com"
 port = 8086
 database = "telemetry"
 username = "telegrafpy"
-password = "${TELEGRAFPY_PASSWORD}"
+password = "${secret:env:TELEGRAFPY_PASSWORD}"
 timeout = 10
 retries = 3
 ssl = true
@@ -190,7 +190,7 @@ index_pattern = "telegrafpy-metrics-%Y.%m.%d"
 timeout = 30
 max_retries = 3
 username = "telegrafpy"
-password = "${TELEGRAFPY_PASSWORD}"
+password = "${secret:env:TELEGRAFPY_PASSWORD}"
 
 # Kafka for streaming to other systems
 [outputs.kafka]
@@ -243,6 +243,6 @@ username = "TelegrafPy-V2"
 host = "redis.example.com"
 port = 6379
 db = 0
-password = "${TELEGRAFPY_PASSWORD}"
+password = "${secret:env:TELEGRAFPY_PASSWORD}"
 key_prefix = "telegrafpy:"
 expiration = 3600  # 1 hour TTL

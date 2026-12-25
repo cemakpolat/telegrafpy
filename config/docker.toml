@@ -51,19 +51,21 @@ interval = 30
 mount_points = ["/", "/var/log", "/var/lib"]
 
 # Docker container monitoring
-[inputs.docker]
-endpoint = "unix:///var/run/docker.sock"
-gather_services = true
-timeout = 5
+# Needs the Docker socket, which gives full control of the host: see docker-compose.yml
+# [inputs.docker]
+# endpoint = "unix:///var/run/docker.sock"
+# gather_services = true
+# timeout = 5
 
 # MQTT for IoT data
-[inputs.mqtt]
-broker = "mosquitto"
-port = 1883
-topic = "sensors/+/data"
-qos = 1
-keepalive = 60
-client_id = "telegrafpy_docker"
+# Start the broker with: docker compose --profile mqtt up -d
+# [inputs.mqtt]
+# broker = "mosquitto"
+# port = 1883
+# topic = "sensors/+/data"
+# qos = 1
+# keepalive = 60
+# client_id = "telegrafpy_docker"
 
 # ====================
 # PROCESSOR PLUGINS
@@ -102,9 +104,9 @@ format = "json"
 [outputs.influxdb]
 host = "influxdb"
 port = 8086
-database = "telegrafpy"
+database = "metrics"          # the InfluxDB 2.x bucket
 username = "admin"
-password = "telegrafpy123"
+password = "${secret:env:INFLUXDB_TOKEN}"   # InfluxDB 2.x takes the API token here
 timeout = 10
 retries = 3
 
@@ -113,7 +115,7 @@ retries = 3
 host = "redis"
 port = 6379
 db = 0
-password = "telegrafpy123"
+password = "${secret:env:REDIS_PASSWORD}"
 key_prefix = "telegrafpy:"
 expiration = 3600
 
@@ -129,3 +131,23 @@ rotation_max_archives = 12
 port = 9090
 path = "/metrics"
 expiration_interval = "60s"
+
+# Status API; the image's health check calls /health on this port
+[extensions]
+web_enabled = true
+
+[extensions.web]
+host = "0.0.0.0"
+port = 8080
+
+# MCP server: lets an external agent such as Claude Code query this agent.
+# Set TELEGRAFPY_API_KEY in the environment of docker compose, then uncomment.
+# [agentic]
+# enabled = true
+# mcp_enabled = true
+# mcp_host = "0.0.0.0"
+# mcp_port = 8081
+# api_key_required = true
+# api_port = 8082                # 8080 is the status API above
+# episodic_db_path = "/var/lib/telegrafpy/data/incidents.db"
+# audit_log_path = "/var/lib/telegrafpy/data/agent_audit.jsonl"
