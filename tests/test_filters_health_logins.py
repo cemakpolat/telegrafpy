@@ -113,6 +113,8 @@ def test_kubernetes_keeps_its_own_namespace():
 
 def test_health_and_metrics_show_failing_plugins(tmp_path):
     pytest.importorskip("fastapi")
+    from extensions.agentic.observability.health import HealthChecker
+    from extensions.agentic.observation.v2_adapter import V2PluginManagerAdapter
     from extensions.web.routes.health import component_health
     from extensions.web.routes.metrics import prometheus_text
 
@@ -149,6 +151,16 @@ retries = 1
         assert agent.failing_plugins() == ["input_redis", "output_http"]
         assert health["plugins"]["healthy"] is False and health["plugins"]["error"] == 2
         assert health["outputs"]["healthy"] is False  # although the file output works
+
+        # The /health of the agentic extension, which Kubernetes uses
+        ext = MagicMock()
+        ext.observer._plugin_manager = V2PluginManagerAdapter(agent)
+        ext.observer._history = [MagicMock(timestamp=time.time())]
+        ext.episodic_memory.list_open.return_value = []
+        result = HealthChecker(ext).check()
+        assert result["status"] == "degraded" and result["checks"]["plugins"]["failing"] == 2
+        agent.failing_plugins = lambda: []
+        assert HealthChecker(ext).check()["status"] == "healthy"
         await agent.stop()
         return text
 

@@ -111,6 +111,9 @@ class V2PluginManagerAdapter:
             return self._agent.plugin_manager.get_performance_metrics()
         return {"total_plugins": 0, "running_plugins": 0, "error_plugins": 0, "plugin_details": {}}
 
+    def failing_plugins(self) -> List[str]:
+        return self._agent.failing_plugins()
+
     # These act on the running pipeline, so they belong to the agent
     def pause_plugin(self, name: str) -> bool:
         return self._agent.pause_plugin(name)

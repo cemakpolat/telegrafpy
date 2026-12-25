@@ -19,6 +19,16 @@ class HealthChecker:
         any_error = False
         any_degraded = False
 
+        # The pipeline itself: inputs that cannot read, outputs that cannot deliver.
+        # Only the number, because this needs no API key; the log has the names
+        try:
+            failing = len(self._ext.observer._plugin_manager.failing_plugins())
+            checks["plugins"] = {"status": "failing" if failing else "ok", "failing": failing}
+            any_degraded = failing > 0
+        except Exception as exc:
+            checks["plugins"] = {"status": "error", "detail": str(exc)}
+            any_degraded = True
+
         # Episodic memory
         try:
             self._ext.episodic_memory.stats()

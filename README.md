@@ -588,6 +588,8 @@ With the web extension:
 - `/plugins`: state, error count and last error of each plugin
 - `/metrics`: the agent's counters for Prometheus, including errors per plugin and undelivered metrics per output
 
+With the agentic extension, which the Kubernetes setup uses, `/health` is `degraded` for the same reasons, and `checks.plugins.failing` says how many plugins fail. The log names them.
+
 ### Grafana Dashboard
 `docker-compose --profile monitoring up -d` starts Grafana on http://localhost:3000
 (user `admin`) with the InfluxDB data source already set up. It ships no dashboards;
