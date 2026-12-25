@@ -2,6 +2,7 @@
 import json
 import time
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -176,6 +177,37 @@ def test_limit_of_model_calls_is_shared_by_all_agents(tool_registry, episodic_me
     assert agents[2].run("hello").success
     config.max_llm_calls_per_hour = 0
     assert all(agents[0].run("hello").success for _ in range(5))
+
+
+def test_model_loop_keeps_its_instructions_and_names_the_stop_reason(tool_registry, episodic_memory, event_bus):
+    def run(*answers):
+        requests, answers = [], iter(answers)
+        create = lambda **kw: requests.append({**kw, "messages": list(kw["messages"])}) or next(answers)
+        agent = BaseAgent(AgenticConfig(max_react_steps=2, max_llm_calls_per_hour=0), tool_registry,
+                          episodic_memory, event_bus, MagicMock())
+        agent._client = SimpleNamespace(messages=SimpleNamespace(create=create))
+        return agent.run("hello"), requests
+
+    use = SimpleNamespace(stop_reason="tool_use", content=[
+        SimpleNamespace(type="tool_use", id="t1", name="does_not_exist", input={})])
+    end = SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="fine")])
+    result, (first, second) = run(use, end)
+    assert result.success and result.conclusion == "fine"
+    # Newer models reject a conversation whose earlier parts changed
+    assert (first["system"], first["tools"]) == (second["system"], second["tools"])
+    assert second["messages"][:len(first["messages"])] == first["messages"]
+    assert second["messages"][-1]["content"][0]["tool_use_id"] == "t1"
+
+    refusal = SimpleNamespace(stop_reason="refusal", content=[], stop_details=SimpleNamespace(category="cyber"))
+    for answers, steps, text in [
+        ([refusal], 1, "declined the request (cyber)"),
+        ([SimpleNamespace(stop_reason="max_tokens", content=[])], 1, "cut off"),
+        ([SimpleNamespace(stop_reason="something_new", content=[])], 1, "something_new"),
+        ([use, use], 2, "Reached max steps (2)"),
+    ]:
+        result, _ = run(*answers)
+        assert not result.success and result.steps_taken == steps
+        assert text in result.conclusion and result.error == result.conclusion
 
 
 def test_empty_keys_come_from_the_environment(monkeypatch):

@@ -229,11 +229,12 @@ Each agent run is a bounded reason-act loop against the Anthropic tool-use API:
 
 ```
 start span ─► loop up to max_react_steps:
-   call LLM with system prompt + working memory + tool schemas
+   call LLM with system prompt + working memory (both fixed for the run) + tool schemas + messages so far
    ├─ stop_reason == "end_turn"  → done, return conclusion
-   └─ stop_reason == "tool_use"  → for each requested tool:
-         risk ≥ human_gate_risk_level?  → emit gate request, WAIT for approval
-         execute tool → record (audit + metrics) → feed result back
+   ├─ stop_reason == "tool_use"  → for each requested tool:
+   │     risk ≥ human_gate_risk_level?  → emit gate request, WAIT for approval
+   │     execute tool → record (audit + metrics) → feed result back
+   └─ anything else (refusal, answer too long)  → fail with the reason
 finish span
 ```
 

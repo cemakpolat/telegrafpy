@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 # Human gate timeout signal (returned when gate times out)
 _GATE_TIMEOUT = "__gate_timeout__"
 
+# Limit for one answer, thinking included
+_MAX_TOKENS = 16000
+
 # Times of the model calls of the last hour. Shared by all agents: the limit is on the total.
 _recent_calls: deque = deque()
 _recent_calls_lock = threading.Lock()
@@ -114,6 +117,8 @@ class BaseAgent:
         tools = self.tool_registry.as_anthropic_tools(tool_names)
         messages: List[Dict[str, Any]] = [{"role": "user", "content": goal}]
 
+        # Fixed for the whole run: newer models reject a conversation whose earlier parts changed.
+        # What the tools return is in the messages.
         system = self._build_system(wm)
         tools_called: List[str] = []
 
@@ -130,7 +135,7 @@ class BaseAgent:
             try:
                 response = self._get_client().messages.create(
                     model=self.model,
-                    max_tokens=4096,
+                    max_tokens=_MAX_TOKENS,
                     system=system,
                     tools=tools,
                     messages=messages,
@@ -166,21 +171,24 @@ class BaseAgent:
                 )
                 messages.append({"role": "assistant", "content": response.content})
                 messages.append({"role": "user", "content": tool_results})
-                # Refresh system with updated working memory
-                system = self._build_system(wm)
                 continue
 
-            # Unexpected stop reason
+            if response.stop_reason == "refusal":
+                category = getattr(getattr(response, "stop_details", None), "category", None)
+                error = "The model declined the request" + (f" ({category})" if category else "")
+            elif response.stop_reason == "max_tokens":
+                error = f"The model's answer was cut off at {_MAX_TOKENS} tokens"
+            else:
+                error = f"The model stopped unexpectedly ({response.stop_reason})"
             break
+        else:
+            step = self.config.max_react_steps - 1
+            error = f"Reached max steps ({self.config.max_react_steps}) without resolution"
 
-        span.finish(error="max_react_steps_reached")
-        return AgentResult(
-            success=False,
-            conclusion=f"Reached max steps ({self.config.max_react_steps}) without resolution",
-            steps_taken=self.config.max_react_steps,
-            tools_called=tools_called,
-            trace_id=trace_id,
-        )
+        logger.warning("%s: %s", self.name, error)
+        span.finish(error=error)
+        return AgentResult(success=False, conclusion=error, steps_taken=step + 1,
+                           tools_called=tools_called, error=error, trace_id=trace_id)
 
     # ── Tool execution ─────────────────────────────────────────────────────────
 

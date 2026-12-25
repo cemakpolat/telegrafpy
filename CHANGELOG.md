@@ -8,6 +8,12 @@
 - The agentic extension reports bad data (`bad_data`): when at least 10% of the metrics with one name
   have no values, NaN or infinity, or text in a field that was a number before.
 
+### Fixed
+- The AI agents no longer change their instructions during a run. Claude 5.5 and newer check for this
+  and can reject the request, so an agent could fail after its first tool call.
+- When the model declines a request or its answer is cut off, the agent says so. Before, it reported
+  "Reached max steps". An answer can have 16,000 tokens instead of 4,096.
+
 ## 1.2.0 (2026-12-25)
 
 ### Added
