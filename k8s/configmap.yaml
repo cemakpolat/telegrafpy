@@ -38,9 +38,11 @@ data:
     username = "telegrafpy"
     password = "${secret:env:INFLUXDB_TOKEN}"
 
-    # Keeps metrics on the volume while an output is down, so a restart does not lose them
+    # Keeps metrics on the volume, so that neither a restart while an output is down nor a
+    # crash loses them. After a crash the last 10 seconds can be sent twice.
     [output_manager]
     undelivered_path = "/data/undelivered"
+    crash_safe = true
 
     [agentic]
     enabled = true
