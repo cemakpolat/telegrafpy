@@ -10,6 +10,9 @@
   `interval`. With a short global interval, give Kubernetes and certificates a longer one:
   `interval = 3600`. Cloud inputs keep their `collection_interval`.
 
+### Added
+- The Docker image also runs on ARM, such as Apple Silicon Macs and Raspberry Pi (64-bit).
+
 ## 1.0.0 (2026-12-25)
 
 ### Changed
