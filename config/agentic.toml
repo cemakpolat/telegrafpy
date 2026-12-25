@@ -26,7 +26,7 @@ anomaly_severity_threshold = 0.6   # 0.0–1.0; below this, incidents are ignore
 
 # Memory
 episodic_db_path = "./data/incidents.db"
-playbooks_dir = "./extensions/agentic/playbooks"
+# playbooks_dir = "/etc/telegrafpy/playbooks"   # your own; default: the bundled ones
 
 # Safety
 max_react_steps = 12                # prevent runaway LLM loops

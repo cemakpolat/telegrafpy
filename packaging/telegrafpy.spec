@@ -14,6 +14,7 @@ a = Analysis(
     # Plugins are found by looking at the files in plugins/, and imported by name
     datas=[(str(root / "plugins" / kind / "*.py"), f"plugins/{kind}")
            for kind in ("inputs", "outputs", "processors", "aggregators")]
+    + [(str(root / "extensions/agentic/playbooks/*.yaml"), "extensions/agentic/playbooks")]
     + collect_data_files("kafka"),  # it reads its protocol from files
     hiddenimports=collect_submodules("kafka") + [name for package in ("plugins", "core", "extensions") for name in collect_submodules(package)],
 )

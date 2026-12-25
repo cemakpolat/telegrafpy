@@ -42,7 +42,7 @@ class PlaybookStore:
             logger.warning("PyYAML not installed — playbooks disabled")
             return
         if not os.path.isdir(self._dir):
-            logger.debug("Playbooks dir not found: %s", self._dir)
+            logger.warning("Playbooks dir not found: %s", self._dir)
             return
         for fname in os.listdir(self._dir):
             if not fname.endswith((".yaml", ".yml")):

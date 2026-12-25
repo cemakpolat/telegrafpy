@@ -52,7 +52,7 @@ version = {attr = "base.__version__"}
 dependencies = {file = ["requirements.txt"]}
 
 [tool.setuptools.package-data]
-"*" = ["*.toml", "*.json", "*.md"]
+"*" = ["*.toml", "*.json", "*.md", "*.yaml"]
 
 [tool.pytest.ini_options]
 minversion = "7.0"

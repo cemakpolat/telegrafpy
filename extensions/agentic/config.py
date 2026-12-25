@@ -2,6 +2,7 @@
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import List, Optional
 
 
@@ -24,7 +25,7 @@ class AgenticConfig:
 
     # Memory
     episodic_db_path: str = "./data/incidents.db"
-    playbooks_dir: str = "./extensions/agentic/playbooks"
+    playbooks_dir: str = str(Path(__file__).resolve().parent / "playbooks")  # the bundled ones
 
     # Safety
     max_react_steps: int = 12
