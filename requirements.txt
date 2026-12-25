@@ -34,7 +34,7 @@ pysnmp>=4.4.12
 aiocoap>=0.4.5
 
 # Configuration hot reload
-watchdog>=3.0.0
+watchdog>=6.0.0
 
 # Secret management (optional)
 hvac>=1.0.0   # HashiCorp Vault
