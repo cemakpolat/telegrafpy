@@ -2,7 +2,7 @@
 
 `python agent.py --version` shows the version that is running.
 
-## Unreleased
+## 1.2.0 (2026-12-25)
 
 ### Added
 - The agentic extension reports an output as slow (`slow_output`) when its writes take more than a
@@ -16,6 +16,8 @@
 - The average write time of an output includes writes that timed out.
 - The pipeline statistics for AI agents count the errors of inputs, processors, aggregators and
   outputs separately. Before, all errors counted as input errors, and the others were always 0.
+- The programs, the `.deb` and `.rpm` packages and the Python package contain the playbooks of the AI
+  agents. Before, only the Docker image and the source code did. A missing `playbooks_dir` is logged.
 - The diagnosis agent gets the state of the pipeline at the time of the incident. Before, it was empty.
 - With `--debug`, S3, Kinesis and CloudWatch no longer write the temporary AWS session token to the log.
 - An unreachable Kafka server no longer floods the log with some 20 lines per second.

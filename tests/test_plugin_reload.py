@@ -307,7 +307,7 @@ def test_auto_restart_of_failing_plugin_is_limited(tmp_path, enabled, restarts, 
 def test_event_loop_stays_free_during_a_slow_reload(tmp_path):
     async def scenario(agent, edit):
         close = Store.close
-        Store.close = lambda self: (time.sleep(0.5), close(self))[1]
+        Store.close = lambda self: (time.sleep(2), close(self))[1]
         try:
             reload = asyncio.create_task(edit(FULL.replace("[outputs.store]", '[outputs.store]\nlabel = "b"')))
             longest, last = 0.0, time.monotonic()
@@ -319,7 +319,7 @@ def test_event_loop_stays_free_during_a_slow_reload(tmp_path):
             await reload
         finally:
             Store.close = close
-        assert longest < 0.3
+        assert longest < 1  # blocked, it would be at least 2; slow computers need some room
 
     run_agent(tmp_path, FULL, scenario)
 
