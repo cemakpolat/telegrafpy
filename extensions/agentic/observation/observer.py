@@ -1,6 +1,7 @@
 """SystemObserver — bridges the existing pipeline to the agentic layer."""
 
 import logging
+import math
 import threading
 import time
 from collections import OrderedDict, deque
@@ -28,6 +29,9 @@ _RATE_WINDOW_SECS = 300         # error and drop rates cover the last 5 minutes
 _SLOW_OUTPUT_RATIO = 0.20       # alert if a write takes >20% of the output timeout on average
 # ponytail: a share, whatever the size; add a limit in GB if large disks raise false alarms
 _DISK_USED_RATIO = 0.85         # alert if a disk the agent writes to is >85% full
+_BAD_DATA_RATIO = 0.10          # alert if >=10% of the metrics with one name are bad
+# ponytail: a source that reports less than 3 times in 5 minutes is never judged
+_BAD_DATA_MIN = 3               # but not for one or two of them
 
 # ponytail: fixed cap on remembered series, least recently updated goes first
 _MAX_SERIES = 10_000
@@ -82,6 +86,9 @@ class SystemObserver:
         # Latest collected value of every series, least recently updated first
         self._latest: "OrderedDict[tuple, Dict[str, Any]]" = OrderedDict()
         self._latest_lock = threading.Lock()
+        self._numeric: Dict[tuple, set] = {}     # series → fields that have been numbers
+        # (minute, {metric name: [all, bad, what is wrong with the last bad one]})
+        self._quality: Deque[tuple] = deque()
 
         # Initialize ML anomaly detector if available and enabled
         self._ml_detector: Optional[Any] = None
@@ -165,6 +172,7 @@ class SystemObserver:
         incidents.extend(self._check_plugin_health(snap))
         incidents.extend(self._check_slow_outputs(snap))
         incidents.extend(self._check_disk_pressure(snap))
+        incidents.extend(self._check_bad_data(snap))
 
         # ML-based detectors
         incidents.extend(self._check_ml_anomalies(snap))
@@ -183,16 +191,47 @@ class SystemObserver:
     def record_metrics(self, metrics: List[Any]) -> None:
         """Remember the newest value of each series (metric name + tags)."""
         now = time.time()
+        minute = int(time.monotonic() // 60)
         with self._latest_lock:
+            if not self._quality or self._quality[-1][0] != minute:
+                self._quality.append((minute, {}))
+            while minute - self._quality[0][0] >= _RATE_WINDOW_SECS / 60:
+                self._quality.popleft()
+            quality = self._quality[-1][1]
             for m in metrics:
                 tags = dict(m.tags or {})
                 key = (m.name, frozenset((k, str(v)) for k, v in tags.items()))
+                if m.name in quality or len(quality) < _MAX_SERIES:
+                    counts = quality.setdefault(m.name, [0, 0, ""])
+                    counts[0] += 1
+                    problem = self._problem(m.fields, self._numeric.setdefault(key, set()))
+                    if problem:
+                        counts[1] += 1
+                        counts[2] = f"{problem}, tags {tags}"
                 # Copied: later pipeline stages may modify the metric
                 self._latest[key] = {"name": m.name, "tags": tags, "fields": dict(m.fields),
                                      "timestamp": m.timestamp, "received_at": now}
                 self._latest.move_to_end(key)
             while len(self._latest) > _MAX_SERIES:
-                self._latest.popitem(last=False)
+                oldest, _ = self._latest.popitem(last=False)
+                self._numeric.pop(oldest, None)
+
+    @staticmethod
+    def _problem(fields: Dict[str, Any], numeric: set) -> str:
+        """What makes a metric useless for a database, or "". A single empty field is normal: many
+        sources lack some values. `numeric`: the fields of this series that have been numbers."""
+        problem = ""
+        for name, value in fields.items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                if math.isfinite(value):
+                    numeric.add(name)
+                else:
+                    problem = f"field '{name}' is {value}"
+            elif isinstance(value, str) and name in numeric:
+                problem = f"field '{name}' is text, but was a number before"
+        if all(value is None for value in fields.values()):
+            problem = "no values"
+        return problem
 
     def latest_metrics(self) -> List[Dict[str, Any]]:
         """The newest value of each series, in no particular order."""
@@ -327,6 +366,36 @@ class SystemObserver:
             description=f"The disk with {folder} is {used:.0%} full",
             context=snap.to_dict(),
         )]
+
+    def _check_bad_data(self, snap: PipelineSnapshot) -> List[Incident]:
+        """By metric name, or one broken sensor would go unnoticed among many good metrics.
+        Worst first: the monitoring agent opens one incident, for the first that is not silenced."""
+        since = time.monotonic() // 60 - _RATE_WINDOW_SECS / 60
+        total: Dict[str, list] = {}
+        with self._latest_lock:
+            for minute, quality in self._quality:
+                if minute <= since:
+                    continue
+                for name, (count, bad, problem) in quality.items():
+                    sums = total.setdefault(name, [0, 0, ""])
+                    sums[0] += count
+                    sums[1] += bad
+                    sums[2] = problem or sums[2]
+        incidents = []
+        for name, (count, bad, problem) in total.items():
+            if bad < _BAD_DATA_MIN or bad / count < _BAD_DATA_RATIO:
+                continue
+            score = 0.6 + 0.25 * bad / count
+            incidents.append(Incident(
+                anomaly_type=AnomalyType.BAD_DATA,
+                severity=Severity.from_score(score),
+                severity_score=score,
+                plugin="pipeline",
+                metric=name,
+                description=f"{bad} of {count} recent '{name}' metrics are bad, for example: {problem}",
+                context=snap.to_dict(),
+            ))
+        return sorted(incidents, key=lambda i: -i.severity_score)
 
     def _check_ml_anomalies(self, snap: PipelineSnapshot) -> List[Incident]:
         """Apply ML-based anomaly detection on throughput and error metrics."""

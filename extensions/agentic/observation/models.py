@@ -35,6 +35,7 @@ class AnomalyType(Enum):
     THROUGHPUT_DROP = "throughput_drop"
     SLOW_OUTPUT = "slow_output"
     DISK_PRESSURE = "disk_pressure"
+    BAD_DATA = "bad_data"
 
 
 class IncidentStatus(Enum):

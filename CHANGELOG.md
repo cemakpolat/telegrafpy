@@ -2,6 +2,12 @@
 
 `python agent.py --version` shows the version that is running.
 
+## Unreleased
+
+### Added
+- The agentic extension reports bad data (`bad_data`): when at least 10% of the metrics with one name
+  have no values, NaN or infinity, or text in a field that was a number before.
+
 ## 1.2.0 (2026-12-25)
 
 ### Added
