@@ -5,6 +5,7 @@ import json
 import logging
 from typing import Optional, List
 from base import Metric, OutputPlugin
+from plugins.kafka_security import kafka_security
 
 
 class KafkaOutputPlugin(OutputPlugin):
@@ -14,7 +15,15 @@ class KafkaOutputPlugin(OutputPlugin):
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
-                 fieldpass: Optional[List[str]] = None):
+                 fieldpass: Optional[List[str]] = None,
+                 username: Optional[str] = None,
+                 password: Optional[str] = None,
+                 sasl_mechanism: str = "PLAIN",
+                 tls: bool = False,
+                 tls_ca_cert: Optional[str] = None,
+                 tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None,
+                 tls_insecure: bool = False):
         self.bootstrap_servers = bootstrap_servers
         self.topic = topic
         self.producer = None
@@ -39,6 +48,8 @@ class KafkaOutputPlugin(OutputPlugin):
             linger_ms=linger_ms,
             compression_type=compression_type,
             request_timeout_ms=30000,
+            **kafka_security(username, password, sasl_mechanism, tls=tls, tls_ca_cert=tls_ca_cert,
+                             tls_cert=tls_cert, tls_key=tls_key, tls_insecure=tls_insecure),
         )
         try:
             self._connect()

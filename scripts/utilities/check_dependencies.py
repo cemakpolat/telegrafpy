@@ -232,7 +232,7 @@ def generate_comprehensive_requirements():
         'cryptography': '>=3.4.8',
         'watchdog': '>=3.0.0',
         'websockets': '>=10.0',
-        'kafka-python': '>=2.0.2',
+        'kafka-python': '>=3.0.13',
         'pika': '>=1.2.0',
         'aiocoap': '>=0.4.5',
         'hvac': '>=1.0.0',

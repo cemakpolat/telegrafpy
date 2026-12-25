@@ -4,6 +4,7 @@ import json
 import logging
 from typing import Optional, List
 from base import Metric, InputPlugin, ReadError
+from plugins.kafka_security import kafka_security
 
 class KafkaInputPlugin(InputPlugin):
     def __init__(self, bootstrap_servers: str, topic: str, group_id: str = "telegrafpy", timeout_ms: int = 1000,
@@ -12,7 +13,15 @@ class KafkaInputPlugin(InputPlugin):
                  fielddrop: Optional[List[str]] = None,
                  fieldpass: Optional[List[str]] = None,
                  session_timeout_ms: int = 30000,
-                 heartbeat_interval_ms: int = 10000):
+                 heartbeat_interval_ms: int = 10000,
+                 username: Optional[str] = None,
+                 password: Optional[str] = None,
+                 sasl_mechanism: str = "PLAIN",
+                 tls: bool = False,
+                 tls_ca_cert: Optional[str] = None,
+                 tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None,
+                 tls_insecure: bool = False):
         self.session_timeout_ms = session_timeout_ms
         self.heartbeat_interval_ms = heartbeat_interval_ms
         self.bootstrap_servers = bootstrap_servers
@@ -20,6 +29,8 @@ class KafkaInputPlugin(InputPlugin):
         self.group_id = group_id
         self.timeout_ms = timeout_ms
         self.consumer = None
+        self.security = kafka_security(username, password, sasl_mechanism, tls=tls, tls_ca_cert=tls_ca_cert,
+                                       tls_cert=tls_cert, tls_key=tls_key, tls_insecure=tls_insecure)
         self.namespace = namespace
         self.namedrop = namedrop
         self.fielddrop = fielddrop
@@ -40,7 +51,8 @@ class KafkaInputPlugin(InputPlugin):
                 auto_offset_reset='latest',  # Start from latest messages
                 enable_auto_commit=True,
                 session_timeout_ms=self.session_timeout_ms,
-                heartbeat_interval_ms=self.heartbeat_interval_ms
+                heartbeat_interval_ms=self.heartbeat_interval_ms,
+                **self.security
             )
             logging.info(f"Kafka consumer initialized for topic: {self.topic}")
         except Exception as e:

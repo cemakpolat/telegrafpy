@@ -287,6 +287,30 @@ def test_kafka_input_connects_late_and_reports_failed_reads(monkeypatch):
     assert state["created"] == 1  # the same consumer goes on, so no message is skipped
 
 
+@pytest.mark.parametrize("settings, expected", [
+    ({}, {"security_protocol": "PLAINTEXT"}),
+    ({"tls": True}, {"security_protocol": "SSL"}),
+    ({"username": "u", "password": "p"}, {
+        "security_protocol": "SASL_PLAINTEXT", "sasl_mechanism": "PLAIN",
+        "sasl_plain_username": "u", "sasl_plain_password": "p"}),
+    ({"username": "u", "password": "p", "sasl_mechanism": "SCRAM-SHA-512", "tls": True}, {
+        "security_protocol": "SASL_SSL", "sasl_mechanism": "SCRAM-SHA-512",
+        "sasl_plain_username": "u", "sasl_plain_password": "p"}),
+])
+def test_kafka_login_and_tls_settings_reach_the_client(monkeypatch, settings, expected):
+    kafka_input = pytest.importorskip("plugins.inputs.kafka_input")
+    from plugins.outputs import kafka_output
+    calls = []
+    monkeypatch.setattr(kafka_input, "KafkaConsumer", lambda *args, **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(kafka_output, "KafkaProducer", lambda **kwargs: calls.append(kwargs))
+    kafka_input.KafkaInputPlugin("broker:9093", "t", **settings)
+    kafka_output.KafkaOutputPlugin("broker:9093", "t", **settings)
+    assert len(calls) == 2
+    for call in calls:
+        assert (call.pop("ssl_context", None) is not None) == ("tls" in settings)
+        assert {k: v for k, v in call.items() if k.startswith(("sasl", "security"))} == expected
+
+
 def test_kafka_output_connects_late_and_reports_undelivered_metrics(monkeypatch):
     kafka_output = pytest.importorskip("plugins.outputs.kafka_output")
     from base import Metric

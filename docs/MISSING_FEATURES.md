@@ -35,7 +35,7 @@ PostgreSQL and MySQL are read with your own SQL queries; there are no ready-made
 |----------|-------|
 | Metrics kept across a restart | Waiting metrics are kept in memory only and are lost when the agent stops |
 | Remote control | The web API is read-only. Change the configuration file instead |
-| Encryption settings | AMQP, MQTT, Redis, TimescaleDB and VictoriaMetrics have the common `tls` settings. Other plugins have their own or none |
+| Encryption settings | AMQP, Kafka, MQTT, Redis, TimescaleDB and VictoriaMetrics have the common `tls` settings. Other plugins have their own or none |
 | OAuth2 logins | Not available |
 | Running as a service | No systemd or Windows service files are included. Docker, Compose and Kubernetes files are |
 | Installation | Needs Python and its packages; Telegraf is a single program |

@@ -214,6 +214,8 @@ tls = true                    # trust the system's certificate authorities
 
 AMQP brokers usually expect encrypted connections on port 5671. TimescaleDB calls the login name `user`. VictoriaMetrics also takes `bearer_token`, and uses encryption when its `url` starts with `https://`.
 
+The Kafka plugins take them as well. They log in with `sasl_mechanism = "PLAIN"` unless you set `"SCRAM-SHA-256"` or `"SCRAM-SHA-512"`. `PLAIN` sends the password in readable form, so use it together with `tls = true`.
+
 ### Time limit for a processor
 
 Processors run one after another, so one that hangs stops the pipeline. Set `process_timeout` (seconds, off by default) on any processor, including extension processors, to skip it when it takes too long:
