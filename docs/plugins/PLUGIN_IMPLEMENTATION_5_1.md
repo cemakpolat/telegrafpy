@@ -128,7 +128,6 @@ NetworkInput(
     interfaces=["eth0", "wlan0"],
     monitor_all=False,          # Monitor all interfaces
     compute_rates=True,         # Calculate bytes/sec and packets/sec
-    rate_interval=1.0,          # Rate calculation interval
 )
 ```
 

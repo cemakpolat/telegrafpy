@@ -40,7 +40,6 @@ class LogsInput(InputPlugin):
                  log_source: str = "journald",  # "journald" or "syslog"
                  syslog_path: str = "/var/log/syslog",
                  journald_unit: Optional[str] = None,
-                 follow: bool = True,
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
@@ -52,7 +51,6 @@ class LogsInput(InputPlugin):
             log_source: "journald" (systemd) or "syslog" for syslog file
             syslog_path: Path to syslog file if using syslog
             journald_unit: Optional specific systemd unit to monitor
-            follow: Whether to follow new log entries
             namespace: Optional namespace for metrics
             namedrop: Optional name drop filter
             fielddrop: Optional field drop filter
@@ -61,7 +59,6 @@ class LogsInput(InputPlugin):
         self.log_source = log_source
         self.syslog_path = syslog_path
         self.journald_unit = journald_unit
-        self.follow = follow
         self.namespace = namespace
         self.namedrop = namedrop
         self.fielddrop = fielddrop

@@ -134,15 +134,12 @@ class AsyncOutputManager:
 
     def __init__(self,
                  outputs: List[OutputPlugin],
-                 max_concurrent_outputs: int = 10,
                  output_timeout: float = 30.0,
                  enable_circuit_breaker: bool = True,
                  retry_attempts: int = 3,
                  retry_delay: float = 1.0,
                  metric_buffer_limit: int = 10000):
 
-        # Accepted for config compatibility only: concurrency is one write per output
-        self.max_concurrent_outputs = max_concurrent_outputs
         self.output_timeout = output_timeout
         self.enable_circuit_breaker = enable_circuit_breaker
         self.retry_attempts = retry_attempts

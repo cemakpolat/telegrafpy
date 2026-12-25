@@ -4,6 +4,7 @@ import json
 import logging
 from typing import Optional, List
 from base import Metric, InputPlugin, ReadError
+from plugins.tls import tls_context
 
 class AMQPInputPlugin(InputPlugin):
     def __init__(self, queue: str, host: str = "localhost", port: int = 5672,
@@ -12,7 +13,10 @@ class AMQPInputPlugin(InputPlugin):
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
                  fieldpass: Optional[List[str]] = None,
-                 max_messages: int = 1000):
+                 max_messages: int = 1000,
+                 tls: bool = False, tls_ca_cert: Optional[str] = None, tls_cert: Optional[str] = None,
+                 tls_key: Optional[str] = None, tls_insecure: bool = False):
+        """The tls settings are explained in plugins/tls.py; brokers usually use port 5671 for TLS"""
         self.queue = queue
         self.host = host
         self.port = port
@@ -26,15 +30,13 @@ class AMQPInputPlugin(InputPlugin):
         self.max_messages = max_messages  # read at most this many per interval
 
         # Setup connection parameters
+        options = {}
         if username and password:
-            credentials = pika.PlainCredentials(username, password)
-            self.connection_params = pika.ConnectionParameters(
-                host=host, port=port, virtual_host=vhost, credentials=credentials
-            )
-        else:
-            self.connection_params = pika.ConnectionParameters(
-                host=host, port=port, virtual_host=vhost
-            )
+            options["credentials"] = pika.PlainCredentials(username, password)
+        context = tls_context(tls, tls_ca_cert, tls_cert, tls_key, tls_insecure)
+        if context:
+            options["ssl_options"] = pika.SSLOptions(context, host)
+        self.connection_params = pika.ConnectionParameters(host=host, port=port, virtual_host=vhost, **options)
 
         try:
             self._initialize_connection()

@@ -277,3 +277,16 @@ def test_mysql_address_with_scheme():
     parse = DatabaseInput._parse_mysql_connection_string
     expected = {"host": "db", "port": 3307, "user": "u", "password": "p", "database": "d"}
     assert parse(None, "mysql://u:p@db:3307/d") == parse(None, "u:p@db:3307/d") == expected
+
+
+def test_amqp_tls(cert):
+    pytest.importorskip("pika")
+    from tests.test_network_inputs import free_port
+    from plugins.inputs.amqp_input import AMQPInputPlugin
+    port = free_port()
+    assert AMQPInputPlugin("q", "localhost", port).connection_params.ssl_options is None
+    params = AMQPInputPlugin("q", "localhost", port, username="u", password="p", tls_ca_cert=cert[0]).connection_params
+    assert params.ssl_options.server_hostname == "localhost" and params.credentials.username == "u"
+    assert params.ssl_options.context.verify_mode is ssl.CERT_REQUIRED
+    params = AMQPInputPlugin("q", "localhost", port, tls=True, tls_insecure=True).connection_params
+    assert params.ssl_options.context.verify_mode is ssl.CERT_NONE

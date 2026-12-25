@@ -1,5 +1,5 @@
 # TelegrafPy Phase 2 Configuration - Web API Extension
-# Demonstrates REST API for monitoring and management
+# Demonstrates REST API for monitoring (read-only)
 
 # Global settings (Phase 1 - unchanged)
 [global]

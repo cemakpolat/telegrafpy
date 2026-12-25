@@ -10,7 +10,6 @@ logger = logging.getLogger(__name__)
 class DockerInputPlugin(InputPlugin):
     def __init__(self,
                  endpoint: Optional[str] = None,
-                 gather_services: bool = False,
                  container_name_include: Optional[List[str]] = None,
                  container_name_exclude: Optional[List[str]] = None,
                  container_state_include: Optional[List[str]] = None,
@@ -22,7 +21,6 @@ class DockerInputPlugin(InputPlugin):
                  timeout: int = 60):
         self.container_names = container_names or []  # exact names; empty = all
         self.timeout = timeout  # seconds per Docker API call (docker SDK default is 60)
-        self.gather_services = gather_services
         self.container_name_include = container_name_include or []
         self.container_name_exclude = container_name_exclude or []
         self.container_state_include = container_state_include or ['running']

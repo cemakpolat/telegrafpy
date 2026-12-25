@@ -15,7 +15,6 @@ max_size = 50000
 backpressure_policy = "drop_oldest"
 
 [output_manager]
-max_concurrent = 10
 timeout = 30.0
 circuit_breaker = true
 retry_attempts = 3

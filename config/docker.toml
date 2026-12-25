@@ -17,7 +17,6 @@ backpressure_policy = "drop_oldest"
 
 # Output manager configuration
 [output_manager]
-max_concurrent = 10
 timeout = 30.0
 circuit_breaker = true
 retry_attempts = 3
@@ -54,7 +53,6 @@ mount_points = ["/", "/var/log", "/var/lib"]
 # Needs the Docker socket, which gives full control of the host: see docker-compose.yml
 # [inputs.docker]
 # endpoint = "unix:///var/run/docker.sock"
-# gather_services = true
 # timeout = 5
 
 # MQTT for IoT data

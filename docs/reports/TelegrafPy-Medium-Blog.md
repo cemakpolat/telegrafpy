@@ -256,7 +256,6 @@ interval = 5
 
 [inputs.docker]
 endpoint = "unix:///var/run/docker.sock"
-gather_services = true
 timeout = 5
 ```
 
@@ -697,7 +696,6 @@ totalcpu = true
 
 [inputs.docker]
 endpoint = "unix:///var/run/docker.sock"
-gather_services = true
 
 [inputs.kubernetes]
 url = "https://kubernetes.default.svc"

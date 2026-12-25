@@ -341,7 +341,6 @@ class TelegrafPyV2:
             output_config = self.config.get('output_manager', {})
             self.output_manager = AsyncOutputManager(
                 outputs=self.output_plugins,
-                max_concurrent_outputs=output_config.get('max_concurrent', 10),
                 output_timeout=output_config.get('timeout', 30.0),
                 enable_circuit_breaker=output_config.get('circuit_breaker', True),
                 retry_attempts=output_config.get('retry_attempts', 3),

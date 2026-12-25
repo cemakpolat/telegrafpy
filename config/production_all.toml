@@ -17,7 +17,6 @@ backpressure_policy = "drop_oldest"  # drop_oldest, drop_newest, block, sample
 
 # Output manager configuration
 [output_manager]
-max_concurrent = 20         # Maximum concurrent output operations
 timeout = 30.0              # Timeout per output operation (seconds)
 circuit_breaker = true      # Enable circuit breaker for fault tolerance
 retry_attempts = 3          # Retry attempts for failed outputs
@@ -121,7 +120,6 @@ timeout = 1.0
 # Container monitoring
 [inputs.docker]
 endpoint = "unix:///var/run/docker.sock"
-gather_services = false
 container_names = []
 container_name_include = []
 container_name_exclude = []

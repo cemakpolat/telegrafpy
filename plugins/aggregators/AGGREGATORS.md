@@ -30,7 +30,6 @@ agg = PercentileAggregator(
     drop_original=False,          # Keep original metrics
     percentiles=[50, 95, 99],     # Percentiles to calculate
     window_size_secs=60,          # Sliding window size
-    max_reservoir_size=1000,      # Max samples per field
     namepass=['cpu', 'memory'],   # Only process these metrics
     namedrop=[],                  # Skip these metrics
     fieldpass=['value'],          # Only process these fields

@@ -184,7 +184,6 @@ class PerformanceTestSuite:
 
         output_manager = AsyncOutputManager(
             outputs=outputs,
-            max_concurrent_outputs=10,
             output_timeout=5.0,
             enable_circuit_breaker=True,
             retry_attempts=2
@@ -249,7 +248,6 @@ class PerformanceTestSuite:
 
         output_manager = AsyncOutputManager(
             outputs=[failing_output, healthy_output],
-            max_concurrent_outputs=5,
             output_timeout=2.0,
             enable_circuit_breaker=True,
             retry_attempts=1

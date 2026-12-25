@@ -163,9 +163,8 @@ class TestNetworkInput(unittest.TestCase):
 
     def test_rate_computation(self):
         """Test rate computation configuration."""
-        network_input = NetworkInput(compute_rates=True, rate_interval=5.0)
+        network_input = NetworkInput(compute_rates=True)
         self.assertTrue(network_input.compute_rates)
-        self.assertEqual(network_input.rate_interval, 5.0)
 
 
 class TestCloudWatchInput(unittest.TestCase):

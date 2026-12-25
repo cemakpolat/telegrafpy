@@ -29,7 +29,6 @@ class NetworkInput(InputPlugin):
                  interfaces: Optional[List[str]] = None,
                  monitor_all: bool = False,
                  compute_rates: bool = False,
-                 rate_interval: float = 1.0,
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
@@ -41,7 +40,6 @@ class NetworkInput(InputPlugin):
             interfaces: List of interface names to monitor (e.g., ["eth0", "wlan0"])
             monitor_all: Monitor all interfaces (overrides interfaces list)
             compute_rates: Calculate bytes/sec and packets/sec rates
-            rate_interval: Interval for rate calculation in seconds
             namespace: Optional namespace for metrics
             namedrop: Optional name drop filter
             fielddrop: Optional field drop filter
@@ -50,7 +48,6 @@ class NetworkInput(InputPlugin):
         self.interfaces = interfaces or []
         self.monitor_all = monitor_all
         self.compute_rates = compute_rates
-        self.rate_interval = rate_interval
         self.namespace = namespace
         self.namedrop = namedrop
         self.fielddrop = fielddrop

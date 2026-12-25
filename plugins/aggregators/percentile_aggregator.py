@@ -54,7 +54,6 @@ class PercentileAggregator(AggregatorPlugin):
                  drop_original: bool = True,
                  percentiles: List[int] = None,
                  window_size_secs: int = 60,
-                 max_reservoir_size: int = 1000,
                  namepass: List[str] = None,
                  namedrop: List[str] = None,
                  fieldpass: List[str] = None,
@@ -67,7 +66,6 @@ class PercentileAggregator(AggregatorPlugin):
             drop_original: Whether to drop original metrics
             percentiles: List of percentiles to calculate (default: [50, 95, 99])
             window_size_secs: Size of sliding window in seconds
-            max_reservoir_size: Maximum samples per metric field
             namepass: Only process metrics matching these name patterns
             namedrop: Skip metrics matching these name patterns
             fieldpass: Only process these fields
@@ -77,7 +75,6 @@ class PercentileAggregator(AggregatorPlugin):
 
         self.percentiles = percentiles if percentiles else [50, 95, 99]
         self.window_size_secs = window_size_secs
-        self.max_reservoir_size = max_reservoir_size
 
         # Filters
         self.namepass = set(namepass) if namepass else None

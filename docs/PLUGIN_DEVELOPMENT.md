@@ -116,18 +116,14 @@ class MyServiceInput(InputPlugin):
         self.timeout = timeout
 
     def gather(self) -> List[Metric]:
-        try:
-            # ... fetch data from self.host:self.port ...
-            return [
-                Metric(
-                    name="my_service",
-                    tags={"host": self.host},
-                    fields={"latency_ms": 12.4, "status": "ok"},
-                )
-            ]
-        except Exception as exc:
-            logger.error("gather failed: %s", exc)
-            return []   # never raise — return empty list on error
+        # ... fetch data from self.host:self.port, and let errors raise ...
+        return [
+            Metric(
+                name="my_service",
+                tags={"host": self.host},
+                fields={"latency_ms": 12.4, "status": "ok"},
+            )
+        ]
 
     def is_healthy(self) -> bool:
         """Called by PluginHealthMonitor every 30s."""
@@ -140,18 +136,20 @@ class MyServiceInput(InputPlugin):
 
 **Config:**
 ```toml
-[inputs.my_service]
+[inputs.myservice]
 host    = "prod-svc-01"
 port    = 9000
 timeout = 10
 ```
 
+**On errors:** raise an exception. The agent logs and counts it, `/health` reports the
+plugin after three failures in a row, and the other plugins keep running. If only a part
+of a read failed, raise `base.ReadError(message, metrics)` with the metrics you did read.
+
 ### interval — who controls it?
 
-The pipeline calls `gather()` on every tick (default 10s). If your plugin has its
-own interval logic, implement it internally (track `last_run = 0` and skip if not
-enough time has passed). The `interval` key is a convention — it is passed to
-`__init__` as a plain integer; what you do with it is up to you.
+The agent does. It calls `gather()` every `interval` seconds of the plugin's section, or
+of `[global]` if the section has none. Your plugin does not need the setting.
 
 ---
 
@@ -193,14 +191,14 @@ class AddRegionProcessor(Processor):
 
 **Config:**
 ```toml
-[processors.add_region]
+[processors.addregion]
 region = "eu-west-1"
 ```
 
 **Tips:**
 - Create new `Metric` objects instead of mutating in place — metrics may be shared.
 - Return `[]` to drop all metrics; return `[m]` (unchanged) to pass through.
-- Never raise — log the error and return the original metric unchanged.
+- Raise on errors: the agent logs and counts them, and the batch continues without this processor's changes.
 
 ---
 
@@ -316,15 +314,15 @@ class MyHttpOutput(OutputPlugin):
 
 **Config:**
 ```toml
-[outputs.my_http]
+[outputs.myhttp]
 url        = "http://ingest.example.com/metrics"
 batch_size = 500
 timeout    = 15
 ```
 
 **On errors:** raise an exception — the circuit breaker will catch it, count the
-failure, and retry according to `output_manager.retry_attempts`. Don't swallow errors
-silently in outputs (unlike inputs/processors where you return empty and move on).
+failure, and retry according to `output_manager.retry_attempts`. Don't swallow errors:
+the agent would take the metrics as delivered and they would be lost.
 
 ---
 
@@ -442,13 +440,13 @@ These are exact — the framework does NOT do fuzzy matching.
 | `[aggregators.X]` | `class *Aggregator(AggregatorPlugin)` | `[aggregators.rate]` → `RateAggregator` |
 
 Each TOML key under the section is passed **by name** to `__init__`. Keys with no
-matching parameter are ignored. Parameters with no default are required.
+matching parameter are ignored, with a warning in the log. Parameters with no default are required.
 
 ```toml
-[inputs.my_service]
+[inputs.myservice]
 host    = "prod-01"    # → __init__(host=...)
 port    = 9000         # → __init__(port=...)
-unknown = "ignored"   # silently dropped
+unknown = "ignored"   # ignored, with a warning
 ```
 
 ---
@@ -459,7 +457,7 @@ unknown = "ignored"   # silently dropped
 |---|---|---|
 | `GPUInput` | [plugins/inputs/gpu_input.py](../plugins/inputs/gpu_input.py) | subprocess + fallback (nvidia-smi / rocm-smi) |
 | `RegexProcessor` | [plugins/processors/regex_processor.py](../plugins/processors/regex_processor.py) | capture group → new field |
-| `PercentileAggregator` | [plugins/aggregators/percentile_aggregator.py](../plugins/aggregators/percentile_aggregator.py) | reservoir sampling for p50/p95/p99 |
+| `PercentileAggregator` | [plugins/aggregators/percentile_aggregator.py](../plugins/aggregators/percentile_aggregator.py) | sliding window for p50/p95/p99 |
 | `TimescaleDBOutput` | [plugins/outputs/timescaledb_output.py](../plugins/outputs/timescaledb_output.py) | optional dep guard + batch insert |
 | `EnrichmentProcessor` | [plugins/processors/enrichment_processor.py](../plugins/processors/enrichment_processor.py) | GeoIP + DNS + API enrichment with LRU cache |
 
@@ -470,8 +468,7 @@ unknown = "ignored"   # silently dropped
 - [ ] One class per file, inheriting the correct base
 - [ ] All required `__init__` params are documented with types + defaults
 - [ ] Optional deps are guarded with `try/except ImportError` at module level; `ImportError` raised at `__init__` time with a clear `pip install` hint
-- [ ] `gather()` / `process()` / `aggregate()` never raises — errors are logged, empty/unchanged list returned
-- [ ] `write()` raises on failure so the circuit breaker can count it
+- [ ] `gather()`, `process()`, `aggregate()` and `write()` raise on failure, so the agent can log and count it
 - [ ] `is_healthy()` returns a `bool`, completes in <1s, never raises
 - [ ] Unit test covers: init, happy path, error path, health check
 - [ ] `--validate-config` passes: `python agent.py --config config/my.toml --validate-config`

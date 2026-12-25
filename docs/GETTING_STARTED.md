@@ -627,7 +627,6 @@ num_partitions = 8
 flush_interval = 2.0
 
 [output_manager]
-max_concurrent = 20
 timeout = 60.0
 ```
 

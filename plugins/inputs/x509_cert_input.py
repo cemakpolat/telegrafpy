@@ -35,10 +35,8 @@ class X509CertInput(InputPlugin):
                  warning_days: int = 30,
                  critical_days: int = 7,
                  verify_chain: bool = True,
-                 check_revocation: bool = False,
                  include_san: bool = True,
                  include_issuer: bool = True,
-                 user_agent: str = "TelegrafPy-X509-Monitor/1.0",
                  namespace: Optional[str] = None,
                  namedrop: Optional[List[str]] = None,
                  fielddrop: Optional[List[str]] = None,
@@ -53,10 +51,8 @@ class X509CertInput(InputPlugin):
             warning_days: Days before expiration to trigger warning
             critical_days: Days before expiration to trigger critical alert
             verify_chain: Verify certificate chain
-            check_revocation: Check certificate revocation status
             include_san: Include Subject Alternative Names in metrics
             include_issuer: Include issuer information in metrics
-            user_agent: User agent for HTTP requests
             namespace: Optional namespace filter
             namedrop: Optional name drop filter
             fielddrop: Optional field drop filter
@@ -70,10 +66,8 @@ class X509CertInput(InputPlugin):
         self.warning_days = warning_days
         self.critical_days = critical_days
         self.verify_chain = verify_chain
-        self.check_revocation = check_revocation
         self.include_san = include_san
         self.include_issuer = include_issuer
-        self.user_agent = user_agent
         self.namespace = namespace
         self.namedrop = namedrop
         self.fielddrop = fielddrop

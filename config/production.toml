@@ -119,7 +119,6 @@ timeout = 1.0
 # Container monitoring
 [inputs.docker]
 endpoint = "unix:///var/run/docker.sock"
-gather_services = false
 container_names = []
 container_name_include = []
 container_name_exclude = []

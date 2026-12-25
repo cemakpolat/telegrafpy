@@ -93,8 +93,8 @@ graph TB
     subgraph WEB[Web API Extension]
         WEB1[REST API]
         WEB2[Health Checks]
-        WEB3[Plugin Control]
-        WEB4[Config Reload]
+        WEB3[Plugin Status]
+        WEB4[Config Summary]
     end
 
     subgraph CLOUD[Cloud Extension]
@@ -196,7 +196,7 @@ fieldpass = ["used", "available"]
 A processor passes on metrics that do not match unchanged. Its `fieldpass` and `fielddrop` remove the fields for good, for all plugins after it. An aggregator only leaves them out of its calculation.
 
 ### Login and encryption
-The MQTT, Redis, TimescaleDB and VictoriaMetrics plugins take the same settings:
+The AMQP, MQTT, Redis, TimescaleDB and VictoriaMetrics plugins take the same settings:
 
 ```toml
 [outputs.mqtt]
@@ -212,7 +212,7 @@ tls = true                    # trust the system's certificate authorities
 # tls_insecure = true         # do not check the server's certificate, for tests only
 ```
 
-TimescaleDB calls the login name `user`. VictoriaMetrics also takes `bearer_token`, and uses encryption when its `url` starts with `https://`.
+AMQP brokers usually expect encrypted connections on port 5671. TimescaleDB calls the login name `user`. VictoriaMetrics also takes `bearer_token`, and uses encryption when its `url` starts with `https://`.
 
 ### Time limit for a processor
 
@@ -279,13 +279,13 @@ graph TD
     CONFIG --> BASIC[system_basic.toml<br/>Core Only]
     CONFIG --> ML[ml.toml<br/>+ Machine Learning]
     CONFIG --> STREAM[streaming.toml<br/>+ Real-time Processing]
-    CONFIG --> WEB[web_api.toml<br/>+ REST API Management]
+    CONFIG --> WEB[web_api.toml<br/>+ Read-only REST API]
     CONFIG --> CLOUD[cloud.toml<br/>+ AWS Integration]
 
     BASIC --> USE1[System Monitoring<br/>Beginner]
     ML --> USE2[Anomaly Detection<br/>Intermediate]
     STREAM --> USE3[Real-time Analytics<br/>Intermediate]
-    WEB --> USE4[Remote Management<br/>Intermediate]
+    WEB --> USE4[Remote Monitoring<br/>Intermediate]
     CLOUD --> USE5[Cloud Monitoring<br/>Advanced]
 
     style BASIC fill:#e8f5e8
@@ -387,40 +387,57 @@ No Anthropic API key is needed. See [MCP Server](docs/AGENTIC_API.md#mcp-server)
 
 ## 🔌 Plugin Development
 
+Put the file into the folder named in its first line. The agent finds it by the class name: `MyServerInput` becomes `[inputs.myserver]`. Settings of that section are passed to `__init__`.
+
 ### Creating an Input Plugin
 ```python
+# plugins/inputs/my_server_input.py
+from urllib.request import urlopen
+
 from base import InputPlugin, Metric
 
-class MyInputPlugin(InputPlugin):
-    def __init__(self, interval=10, custom_param="default"):
-        super().__init__(interval)
-        self.custom_param = custom_param
+class MyServerInput(InputPlugin):
+    def __init__(self, url, timeout=5):
+        self.url = url
+        self.timeout = timeout
 
     def gather(self):
-        # Collect your metrics
-        metric = Metric(
-            name="my_metric",
-            fields={"value": 42},
-            tags={"source": "my_plugin"}
-        )
-        return [metric]
+        # An error raised here is logged and counted by the agent
+        with urlopen(self.url, timeout=self.timeout) as response:
+            size = len(response.read())
+        return [Metric(name="my_server", tags={"url": self.url}, fields={"bytes": size})]
 ```
 
 ### Creating an Output Plugin
 ```python
-from base import OutputPlugin, Metric
+# plugins/outputs/my_server_output.py
+import json
+from urllib.request import Request, urlopen
 
-class MyOutputPlugin(OutputPlugin):
-    def __init__(self, endpoint, timeout=30):
-        self.endpoint = endpoint
+from base import OutputPlugin
+
+class MyServerOutput(OutputPlugin):
+    def __init__(self, url, timeout=5):
+        self.url = url
         self.timeout = timeout
 
     def write(self, metrics):
-        # Write metrics to your destination
-        for metric in metrics:
-            self.send_metric(metric)
-        return True
+        # If this raises, the agent keeps the metrics and sends them again later
+        data = [{"name": m.name, "tags": m.tags, "fields": m.fields, "time": m.timestamp} for m in metrics]
+        request = Request(self.url, json.dumps(data).encode(), {"Content-Type": "application/json"})
+        urlopen(request, timeout=self.timeout).close()
 ```
+
+```toml
+[inputs.myserver]
+url = "http://localhost:8000/"
+interval = 10              # handled by the agent, like the filters
+
+[outputs.myserver]
+url = "http://localhost:9000/metrics"
+```
+
+See the [Plugin Development Guide](docs/PLUGIN_DEVELOPMENT.md) for processors, aggregators and tests.
 
 ## 🐳 Docker Deployment
 
@@ -596,36 +613,30 @@ While TelegrafPy provides robust functionality, here are areas where it differs 
 
 | Feature | TelegrafPy | Telegraf |
 |---------|------------|----------|
-| Total Plugins | 32 | 300+ |
-| Aggregator Plugins | Not implemented | Available |
-| Secret Management | Basic | Advanced |
-| Configuration Reload | Not supported | Hot reload |
+| Total Plugins | 50+ | 300+ |
 | Binary Distribution | Python runtime required | Standalone binary |
 | Windows Support | Limited | Full |
 
 ## 🎯 Enhancement Opportunities
 
 ### Short-term Improvements
-1. **Aggregator Plugin Support**: Implement statistical aggregation capabilities
-2. **Configuration Hot Reload**: Enable runtime configuration updates
-3. **Secret Management**: Add encrypted configuration support
-4. **Windows Support**: Improve Windows-specific plugins
-5. **Web UI**: Add configuration and monitoring interface
+1. **Windows Support**: Improve Windows-specific plugins
+2. **Web UI**: Add configuration and monitoring interface
+
+See [Missing Features](docs/MISSING_FEATURES.md) for the comparison with Telegraf.
 
 ### Long-term Roadmap
 1. **Multi-tenant Support**: Support multiple isolated configurations
 2. **Custom Metrics**: Build-in custom metric collection framework
-3. **Machine Learning**: Anomaly detection and predictive analytics
-4. **Edge Computing**: Lightweight deployment for IoT gateways
-5. **Cloud Native**: Kubernetes operator and Helm charts
+3. **Edge Computing**: Lightweight deployment for IoT gateways
+4. **Cloud Native**: Kubernetes operator and Helm charts
 
 ## 📚 Documentation
 
-- [Plugin Development Guide](docs/plugin-development.md)
-- [Configuration Reference](docs/configuration.md)
+- [Plugin Development Guide](docs/PLUGIN_DEVELOPMENT.md)
+- [Getting Started and Configuration](docs/GETTING_STARTED.md)
 - [Docker Deployment Guide](docs/GETTING_STARTED.md#docker-deployment)
-- [Performance Tuning](docs/performance.md)
-- [Troubleshooting Guide](docs/troubleshooting.md)
+- [System Architecture](docs/SYSTEM_ARCHITECTURE.md)
 
 ## 🤝 Contributing
 
