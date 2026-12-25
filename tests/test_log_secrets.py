@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from aiocoap import CONTENT
 
-from agent import LogFormatter
+from agent import KafkaLogLimit, LogFormatter
 from base import hide_secrets
 from plugins.inputs.coap_input import CoAPInputPlugin
 from plugins.inputs.http_api_input import Http_apiInputPlugin
@@ -78,3 +78,19 @@ def test_secrets_do_not_get_into_tags():
     assert any("x509" in m.name for m in found) and len(found) == 8
     for metric in found:
         assert "S3CRET" not in str(metric.tags) and "***" in str(metric.tags), metric
+
+
+def test_kafka_does_not_flood_the_log(monkeypatch, caplog):
+    def passed(name, level, line):
+        return limit.filter(logging.LogRecord(name, level, "f", line, "m", (), None))
+    limit, now = KafkaLogLimit(), [5.0]
+    monkeypatch.setattr("agent.time.monotonic", lambda: now[0])
+    caplog.set_level(logging.INFO)
+    assert [passed("kafka.net.manager", logging.ERROR, 1) for _ in range(3)] == [True, False, False]
+    assert passed("kafka.net.manager", logging.ERROR, 2)
+    assert not passed("kafka.net.manager", logging.INFO, 3)
+    assert all(passed("plugins.inputs.kafka_input", logging.INFO, 1) for _ in range(3))
+    now[0] += 61
+    assert passed("kafka.net.manager", logging.ERROR, 1)
+    caplog.set_level(logging.DEBUG)
+    assert all(passed("kafka.net.manager", logging.DEBUG, 1) for _ in range(3))

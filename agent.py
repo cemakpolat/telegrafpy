@@ -9,6 +9,7 @@ import argparse
 import copy
 import logging
 import logging.handlers
+import math
 import os
 import signal
 import sys
@@ -96,6 +97,25 @@ def call_in_thread(func, *args) -> Future:
 class LogFormatter(logging.Formatter):
     def format(self, record):
         return hide_secrets(super().format(record))
+
+
+class KafkaLogLimit(logging.Filter):
+    """kafka-python logs some ten messages with a traceback for each attempt to connect, about one
+    per second. Outside debug mode, each of its warnings and errors comes once a minute at most."""
+    # ponytail: with several brokers down, the reason may appear for one of them only
+
+    def __init__(self):
+        super().__init__()
+        self.last = {}
+
+    def filter(self, record):
+        if not record.name.startswith("kafka.") or logging.getLogger().isEnabledFor(logging.DEBUG):
+            return True
+        place, now = (record.name, record.lineno), time.monotonic()
+        if record.levelno < logging.WARNING or now - self.last.get(place, -math.inf) < 60:
+            return False
+        self.last[place] = now
+        return True
 
 
 class TelegrafPyV2:
@@ -247,6 +267,7 @@ class TelegrafPyV2:
 
         root = logging.getLogger()
         root.setLevel(self._log_level())
+        logging.getLogger("botocore").setLevel(logging.INFO)  # debug shows whole requests, with the session token
         # Avoid duplicate handlers if called more than once
         if first:
             root.handlers.clear()
@@ -256,6 +277,7 @@ class TelegrafPyV2:
         self._log_handlers = handlers
         for handler in handlers:
             handler.setFormatter(fmt)
+            handler.addFilter(KafkaLogLimit())
             root.addHandler(handler)
 
     def validate_config_only(self) -> List[str]:
