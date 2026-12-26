@@ -7,7 +7,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from enum import Enum
 
-__version__ = "1.4.0"
+__version__ = "1.4.1"
 
 
 def call_in_thread(func, *args) -> Future:

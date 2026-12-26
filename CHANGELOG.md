@@ -2,7 +2,7 @@
 
 `python agent.py --version` shows the version that is running.
 
-## Unreleased
+## 1.4.1 (2026-12-26)
 
 ### Fixed
 - A server with secrets (Vault, AWS Secrets Manager) that does not answer no longer stops all metrics when
