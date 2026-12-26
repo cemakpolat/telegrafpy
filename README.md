@@ -749,7 +749,7 @@ While TelegrafPy provides robust functionality, here are areas where it differs 
 1. **Windows Support**: Improve Windows-specific plugins
 2. **Web UI**: Add configuration and monitoring interface
 
-See [Missing Features](docs/MISSING_FEATURES.md) for the comparison with Telegraf.
+See [TODO.md](TODO.md) for what is still open, and [Missing Features](docs/MISSING_FEATURES.md) for the comparison with Telegraf.
 
 ### Long-term Roadmap
 1. **Multi-tenant Support**: Support multiple isolated configurations
