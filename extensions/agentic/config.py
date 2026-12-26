@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
+from core.secret_manager import unresolved
+
 
 @dataclass
 class AgenticConfig:
@@ -82,4 +84,10 @@ class AgenticConfig:
     @classmethod
     def from_dict(cls, d: dict) -> "AgenticConfig":
         known = {k for k in cls.__dataclass_fields__}
-        return cls(**{k: v for k, v in d.items() if k in known})
+        settings = {k: v for k, v in d.items() if k in known}
+        if unresolved(settings.get("anthropic_api_key")):
+            del settings["anthropic_api_key"]  # the MCP server runs without it
+        if settings.get("enabled") and (missing := unresolved(settings)):
+            # A missing api_key would make its own text, which is in the config, the key
+            raise ValueError(f"secret not found: {', '.join(missing)}")
+        return cls(**settings)

@@ -4,6 +4,7 @@ REST API for monitoring a running agent and, only with an admin_key, for control
 """
 
 from base import __version__
+from core.secret_manager import unresolved
 import asyncio
 import hmac
 import logging
@@ -85,12 +86,12 @@ class WebAPIServer:
 
         if self.require_api_key and not api_key:
             raise ValueError("web: require_api_key is set but no api_key is configured")
-        if api_key and api_key.startswith("${secret:"):
+        if unresolved(api_key):
             # An unresolved reference would make its own text, public in the config, the key
             raise ValueError(f"web: the secret for api_key was not found: {api_key}")
 
         if admin_key is not None:
-            if admin_key.startswith("${secret:"):
+            if unresolved(admin_key):
                 raise ValueError(f"web: the secret for admin_key was not found: {admin_key}")
             if len(admin_key) < 16 or admin_key == api_key:
                 raise ValueError("web: admin_key needs at least 16 characters and must differ from api_key")

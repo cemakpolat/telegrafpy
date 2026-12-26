@@ -89,6 +89,19 @@ def test_web_request_timeout_answers_504():
 def test_web_refuses_an_unresolved_secret_as_api_key():
     with pytest.raises(ValueError, match="not found"):
         WebAPIServer(api_key="${secret:env:TELEGRAFPY_API_KEY}")
+    with pytest.raises(ValueError, match="secret for api_key was not found"):
+        WebAPIServer(api_key="prefix-${secret:env:TELEGRAFPY_API_KEY}")
+
+
+def test_ai_agents_refuse_a_missing_secret(monkeypatch):
+    from extensions.agentic.config import AgenticConfig
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    missing = "${secret:vault:app/key}"
+    for setting in ("api_key", "oncall_webhook_url"):
+        with pytest.raises(ValueError, match="secret not found.*app/key"):
+            AgenticConfig.from_dict({"enabled": True, setting: missing})
+    assert not AgenticConfig.from_dict({"enabled": False, "api_key": missing}).enabled
+    assert AgenticConfig.from_dict({"enabled": True, "anthropic_api_key": missing}).anthropic_api_key is None
 
 
 def test_ml_defaults_and_models_path():

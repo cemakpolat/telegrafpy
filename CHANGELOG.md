@@ -10,6 +10,10 @@
 - A plugin whose secret was not found at the start is started as soon as the secret is there, also without
   `auto_restart_failed`. The agent asks again every `health_check_interval`.
 - If a changed configuration was rejected, saving the same file again gives it another try.
+- **Security:** if the secret for the `api_key` of the AI agents was not found, their API and MCP server
+  accepted the text of the reference (`${secret:...}`) as the key. Now the AI agents do not start and the log
+  names the missing secret. The web API, which already refused this, now also does so if the reference is only
+  a part of the key.
 
 ## 1.4.0 (2026-12-26)
 
