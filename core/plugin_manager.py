@@ -53,6 +53,8 @@ class HealthChecker:
         self.check_interval = check_interval
         self.health_checks: Dict[str, Callable] = {}
         self.failures: Dict[str, int] = {}  # failed checks in a row; no entry: not checked yet
+        self.timeout = 5.0  # seconds; a check that takes longer counts as failed
+        self._checks: Dict[str, threading.Thread] = {}  # the latest check of each plugin
         self._running = False
         self._thread: Optional[threading.Thread] = None
 
@@ -65,6 +67,7 @@ class HealthChecker:
     def unregister_plugin(self, plugin_name: str):
         self.health_checks.pop(plugin_name, None)
         self.failures.pop(plugin_name, None)
+        self._checks.pop(plugin_name, None)
 
     def passed(self, plugin_name: str) -> bool:
         """False if the plugin has a check that failed or has not run yet"""
@@ -91,17 +94,33 @@ class HealthChecker:
         logging.info("Plugin health checker stopped")
 
     def check_all(self):
-        # ponytail: one after another, so a check that hangs stops the others; a thread each if that happens
+        """Check all plugins at the same time, so that one that hangs does not stop the others"""
+        started = {}
         for plugin_name, health_check in list(self.health_checks.items()):
-            try:
-                is_healthy = health_check()
-                if not is_healthy:
-                    logging.warning(f"Plugin {plugin_name} failed health check")
-            except Exception as e:
-                is_healthy = False
-                logging.error(f"Health check error for {plugin_name}: {hide_secrets(str(e))}")
-            if self.health_checks.get(plugin_name) == health_check:  # not replaced meanwhile
-                self.failures[plugin_name] = 0 if is_healthy else self.failures.get(plugin_name, 0) + 1
+            thread = self._checks.get(plugin_name)
+            if thread is None or not thread.is_alive():  # no second check while one hangs
+                thread = threading.Thread(target=self._check, args=(plugin_name, health_check),
+                                          name=f"HealthCheck-{plugin_name}", daemon=True)
+                self._checks[plugin_name] = thread
+                thread.start()
+            started[plugin_name] = thread
+        deadline = time.monotonic() + self.timeout
+        for plugin_name, thread in started.items():
+            thread.join(max(0, deadline - time.monotonic()))
+            if thread.is_alive() and self._checks.get(plugin_name) is thread:  # not replaced meanwhile
+                logging.warning(f"Health check of {plugin_name} has not answered within {self.timeout:g}s")
+                self.failures[plugin_name] = self.failures.get(plugin_name, 0) + 1
+
+    def _check(self, plugin_name: str, health_check: Callable):
+        try:
+            is_healthy = health_check()
+            if not is_healthy:
+                logging.warning(f"Plugin {plugin_name} failed health check")
+        except Exception as e:
+            is_healthy = False
+            logging.error(f"Health check error for {plugin_name}: {hide_secrets(str(e))}")
+        if self._checks.get(plugin_name) is threading.current_thread():  # not replaced meanwhile
+            self.failures[plugin_name] = 0 if is_healthy else self.failures.get(plugin_name, 0) + 1
 
     def _health_check_worker(self):
         """Background health check worker"""

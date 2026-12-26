@@ -1,11 +1,12 @@
 """The plugin guide keeps its promises: its samples run, and a plugin's own health check counts"""
 import asyncio
 import re
+import threading
 from pathlib import Path
 
 from agent import TelegrafPyV2
 from base import InputPlugin, Metric
-from core.plugin_manager import PluginManager
+from core.plugin_manager import HealthChecker, PluginManager
 from extensions.agentic.observation.observer import SystemObserver
 from extensions.agentic.observation.v2_adapter import V2PipelineAdapter, V2PluginManagerAdapter
 
@@ -98,3 +99,26 @@ def test_the_same_network_input_everywhere(monkeypatch):
         manager = PluginManager(enable_health_checks=False)
         manager.registry.discover_plugins()
         assert manager.registry.get_input_class("network").__name__ == "NetworkInputPlugin"
+
+
+def test_a_hanging_health_check_does_not_stop_the_others():
+    checker, release, calls = HealthChecker(), threading.Event(), []
+    checker.timeout = 0.3
+    checker.register_plugin("hangs", lambda: calls.append(1) or release.wait(20))
+    checker.register_plugin("ok", lambda: True)
+    checker.register_plugin("bad", lambda: False)
+    rounds = threading.Thread(target=lambda: [checker.check_all() for _ in range(3)], daemon=True)
+    try:
+        rounds.start()
+        rounds.join(10)
+        assert checker.failures == {"hangs": 3, "ok": 0, "bad": 3}
+        assert calls == [1]  # not started again while it hangs
+
+        old = checker._checks["hangs"]
+        checker.register_plugin("hangs", lambda: True)  # restarted: the old check no longer counts
+        checker.check_all()
+        assert checker.passed("hangs")
+    finally:
+        release.set()
+    old.join(5)
+    assert checker.passed("hangs")

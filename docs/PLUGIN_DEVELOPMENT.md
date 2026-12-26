@@ -382,7 +382,7 @@ def is_healthy(self) -> bool:
 
 **Rules:**
 - Must complete in <1s (it's called on a health-check thread, not the main loop)
-- An exception counts as a failed check
+- An exception counts as a failed check, and so does no answer within 5s
 - If your plugin has no meaningful health concept, leave the method out
 
 ---

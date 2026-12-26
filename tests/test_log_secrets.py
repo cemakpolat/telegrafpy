@@ -25,6 +25,8 @@ from plugins.inputs.x509_cert_input import X509CertInput
     ("url: /services/T0A/B0B/S3CRET (Caused", "url: /services/T0A/B0B/*** (Caused"),
     ("https://discord.com/api/webhooks/12/S3-CR_ET", "https://discord.com/api/webhooks/12/***"),
     ("https://api.telegram.org/bot12:S3-CR_ET/sendMessage", "https://api.telegram.org/bot12:***/sendMessage"),
+    ("https://a.webhook.office.com/webhookb2/1-2@3-4/IncomingWebhook/S3CRET/5-6/V2S3-CR_ET, next",
+     "https://a.webhook.office.com/webhookb2/1-2@3-4/IncomingWebhook/***, next"),
 ])
 def test_secrets_in_urls_are_hidden(text, hidden):
     assert hide_secrets(text) == hidden

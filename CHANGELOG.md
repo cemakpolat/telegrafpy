@@ -2,6 +2,14 @@
 
 `python agent.py --version` shows the version that is running.
 
+## Unreleased
+
+### Fixed
+- A plugin whose health check hangs no longer stops the checks of the other plugins. A check that takes
+  longer than 5 seconds counts as failed.
+- The on-call alert of the AI agents is logged as sent only if PagerDuty or the webhook accepted it.
+- The secret part of Microsoft Teams webhook addresses no longer appears in the log.
+
 ## 1.3.1 (2026-12-26)
 
 ### Fixed

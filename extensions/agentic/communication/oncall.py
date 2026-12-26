@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict
 
+from base import hide_secrets
 from extensions.agentic.config import AgenticConfig
 from extensions.agentic.observation.models import AgentEvent
 
@@ -82,8 +83,8 @@ class OnCallNotifier:
             },
             "links": [],
         }
-        self._post(_PAGERDUTY_EVENTS_V2, body, timeout=self.config.oncall_webhook_timeout_secs)
-        logger.info("PagerDuty alert triggered for gate request (incident=%s)", dedup_key)
+        if self._post(_PAGERDUTY_EVENTS_V2, body, timeout=self.config.oncall_webhook_timeout_secs):
+            logger.info("PagerDuty alert triggered for gate request (incident=%s)", dedup_key)
 
     # ── Generic webhook (Slack-compatible) ────────────────────────────────────
 
@@ -110,24 +111,23 @@ class OnCallNotifier:
                 }
             ],
         }
-        self._post(self.config.oncall_webhook_url, body, timeout=self.config.oncall_webhook_timeout_secs)
-        logger.info("On-call webhook fired for gate request")
+        if self._post(self.config.oncall_webhook_url, body, timeout=self.config.oncall_webhook_timeout_secs):
+            logger.info("On-call webhook fired for gate request")
 
     # ── HTTP helper ───────────────────────────────────────────────────────────
 
-    def _post(self, url: str, body: Dict[str, Any], timeout: float) -> None:
-        """POST JSON to a URL. Never raises — logs errors instead."""
+    def _post(self, url: str, body: Dict[str, Any], timeout: float) -> bool:
+        """POST JSON to a URL. Never raises — logs errors and returns False instead."""
         try:
             data = json.dumps(body).encode()
             req = urllib.request.Request(
                 url, data=data, method="POST",
                 headers={"Content-Type": "application/json"},
             )
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                status = resp.status
-                if status not in (200, 201, 202):
-                    logger.warning("On-call webhook returned unexpected status %s", status)
+            with urllib.request.urlopen(req, timeout=timeout):  # raises unless the status is 2xx
+                return True
         except urllib.error.HTTPError as exc:
-            logger.warning("On-call POST HTTP error %s → %s", exc.code, url)
+            logger.warning("On-call POST HTTP error %s → %s", exc.code, hide_secrets(url))
         except Exception as exc:
-            logger.warning("On-call POST failed (%s) → %s", exc, url)
+            logger.warning("On-call POST failed (%s) → %s", exc, hide_secrets(url))
+        return False

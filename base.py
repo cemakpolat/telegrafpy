@@ -10,8 +10,8 @@ __version__ = "1.3.1"
 
 _URL_LOGIN = re.compile(r"(://)[^\s/\"']*@")
 _URL_TOKEN = re.compile(r"([?&](?:[^=&?\s]{0,64}(?:token|key|secret|pass|auth|sig|credential)[^=&?\s]{0,64}|p|pwd)=)[^&\s\"']+", re.I)
-# Slack, Discord and Telegram have the secret in the path
-_URL_WEBHOOK = re.compile(r"(/services/T\w+/B\w+/|/api/webhooks/\d+/|/bot\d+:)[\w-]+")
+# Slack, Discord, Telegram and Teams have the secret in the path
+_URL_WEBHOOK = re.compile(r"(/services/T\w+/B\w+/|/api/webhooks/\d+/|/bot\d+:)[\w-]+|(?<=/IncomingWebhook/)[\w/-]+")
 
 
 def hide_secrets(text: str) -> str:
