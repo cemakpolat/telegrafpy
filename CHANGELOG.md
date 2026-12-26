@@ -2,7 +2,7 @@
 
 `python agent.py --version` shows the version that is running.
 
-## Unreleased
+## 1.3.1 (2026-12-26)
 
 ### Fixed
 - The console output shows metrics at once in Docker, under systemd and in pipes. Before, they were held
