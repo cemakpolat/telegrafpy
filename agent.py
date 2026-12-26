@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 import json
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Any, Optional
@@ -25,13 +25,14 @@ import toml
 
 import functools
 
-from base import Metric, __version__, hide_secrets
+from base import Metric, __version__, call_in_thread, hide_secrets
 from filter import Filter
 from core.buffer import MetricBuffer, BackpressurePolicy
 from core.pipeline_journal import STATE, WINDOWS, PipelineJournal, fingerprint
 from core.output_manager import AsyncOutputManager
 from core.plugin_manager import PluginManager, PluginState
 from core.config_manager import ConfigManager, ConfigChangeEvent, unknown_settings
+from core.secret_manager import unresolved
 
 # Phase 2 - Optional extension manager
 try:
@@ -81,21 +82,6 @@ class LoadedPlugin:
 
 # Seconds to wait for an input or output to be created before going on without it
 START_LIMIT = 5.0
-
-
-def call_in_thread(func, *args) -> Future:
-    """Run func in a daemon thread, which unlike a pool thread cannot block exit"""
-    future = Future()
-    future.set_running_or_notify_cancel()  # so that a caller giving up cannot cancel it
-
-    def work():
-        try:
-            future.set_result(func(*args))
-        except BaseException as e:
-            future.set_exception(e)
-
-    threading.Thread(target=work, name="plugin-call", daemon=True).start()
-    return future
 
 
 class LogFormatter(logging.Formatter):
@@ -851,6 +837,13 @@ class TelegrafPyV2:
         except asyncio.TimeoutError:
             pass
 
+    async def _find_secrets(self, config: Dict[str, Any]) -> Dict[str, Any]:
+        """Ask again for the secrets that were not found when the configuration was loaded"""
+        if not unresolved(config):
+            return config
+        return await asyncio.wrap_future(call_in_thread(
+            self.config_manager.secret_manager.resolve_config_secrets, config))
+
     async def _restart_plugin(self, name: str) -> bool:
         async with self._reload_lock:
             if self._stopped or name not in self._loaded or name in self._late:
@@ -860,8 +853,8 @@ class TelegrafPyV2:
             if info and current.plugin:  # keep settings changed at runtime
                 current.config = copy.deepcopy(info.config)
             wanted = dict(self._loaded)
-            wanted[name] = LoadedPlugin(current.section, current.plugin_type, current.config,
-                                        current.default_interval)
+            wanted[name] = LoadedPlugin(current.section, current.plugin_type,
+                                        await self._find_secrets(current.config), current.default_interval)
             await self._replace_plugins(wanted, {name})
             return self._loaded[name].plugin is not None
 
@@ -905,16 +898,26 @@ class TelegrafPyV2:
                 if not spec.plugin or self._failures.get(name, 0) >= 3 or unhealthy.get(name, 0) >= 3]
 
     async def _supervisor(self):
-        """[plugin_manager] auto_restart_failed: every health_check_interval, restart
-        the failing plugins, at most max_restart_attempts times until they work again."""
+        """Every health_check_interval, start the plugins whose missing secrets can be found now.
+        [plugin_manager] auto_restart_failed: also restart the failing plugins, at most
+        max_restart_attempts times until they work again."""
         while self.running:
             settings = self.config.get("plugin_manager", {})
             await asyncio.sleep(settings.get("health_check_interval", 30.0))
-            if not settings.get("auto_restart_failed", False):
-                continue
             limit = settings.get("max_restart_attempts", 3)
-            for name in self.failing_plugins():
-                if name in self._late:  # still being created
+            failing = [n for n in self.failing_plugins() if n not in self._late]  # those are still being created
+            missing = await self._find_secrets({n: self._loaded[n].config for n in failing
+                                                if unresolved(self._loaded[n].config)})
+            for name in failing:
+                if name in missing:
+                    if not unresolved(missing[name]):
+                        logging.info(f"The secrets of plugin {name} are there now, starting it")
+                        try:
+                            await asyncio.shield(asyncio.ensure_future(self._restart_plugin(name)))
+                        except Exception as e:
+                            logging.error(f"Starting plugin {name} failed: {e}")
+                    continue
+                if not settings.get("auto_restart_failed", False):
                     continue
                 attempt = self._restarts.get(name, 0) + 1
                 if attempt > limit:
@@ -1322,6 +1325,7 @@ class TelegrafPyV2:
             self.config = old
             if self.extension_manager:
                 self.extension_manager.extensions_config = old_extensions
+            self.config_manager.reject(change_event)
             logging.error(f"New configuration rejected, still running the previous one: {e}")
             return
         except Exception as e:

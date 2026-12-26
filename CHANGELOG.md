@@ -2,6 +2,15 @@
 
 `python agent.py --version` shows the version that is running.
 
+## Unreleased
+
+### Fixed
+- A server with secrets (Vault, AWS Secrets Manager) that does not answer no longer stops all metrics when
+  the configuration changes, and delays the start by 5 seconds at most. All secrets are read at the same time.
+- A plugin whose secret was not found at the start is started as soon as the secret is there, also without
+  `auto_restart_failed`. The agent asks again every `health_check_interval`.
+- If a changed configuration was rejected, saving the same file again gives it another try.
+
 ## 1.4.0 (2026-12-26)
 
 ### Fixed

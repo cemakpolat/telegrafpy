@@ -229,6 +229,8 @@ port = 8125                          # UDP, also with DogStatsD tags
 ### Secrets
 Every setting can contain `${secret:env:NAME}`, `${secret:file:name}`, `${secret:vault:path/field}` or `${secret:aws:name:field}`, also inside a longer text such as a connection address. A plugin whose secret is not found does not start, and `--validate-config` reports it.
 
+All secrets are read at the same time, for 5 seconds at most. If Vault or AWS is not available when the agent starts, the plugins that need it start as soon as it is; the agent asks again every `health_check_interval` (`[plugin_manager]`, default: 30 seconds). Secrets outside of plugins, such as the keys of the web API, are only read at the start and when the configuration file changes.
+
 For `file`, write the secrets into a JSON file and encrypt it. The command takes the key from `TELEGRAFPY_SECRET_KEY`, or asks for it:
 
 ```bash

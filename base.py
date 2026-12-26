@@ -1,11 +1,28 @@
 import re
+import threading
 from abc import ABC, abstractmethod
 from typing import Dict, Any, List, Optional, Iterable
 import time
+from concurrent.futures import Future
 from dataclasses import dataclass
 from enum import Enum
 
 __version__ = "1.4.0"
+
+
+def call_in_thread(func, *args) -> Future:
+    """Run func in a daemon thread, which unlike a pool thread cannot block exit"""
+    future = Future()
+    future.set_running_or_notify_cancel()  # so that a caller giving up cannot cancel it
+
+    def work():
+        try:
+            future.set_result(func(*args))
+        except BaseException as e:
+            future.set_exception(e)
+
+    threading.Thread(target=work, name="plugin-call", daemon=True).start()
+    return future
 
 
 _URL_LOGIN = re.compile(r"(://)[^\s/\"']*@")

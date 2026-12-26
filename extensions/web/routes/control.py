@@ -49,8 +49,7 @@ def replace_config(request: Request, text: str = Body(media_type="application/to
         raise HTTPException(422, {"errors": [str(e) for e in errors]})
 
     def apply():
-        asyncio.run_coroutine_threadsafe(manager.reload_config(), agent.event_loop).result(120)
-        return agent.config == manager.get_config()  # the agent keeps its old one if it rejects this
+        return asyncio.run_coroutine_threadsafe(manager.reload_config(), agent.event_loop).result(120)
 
     with _config_lock:
         _log(request, "new configuration")

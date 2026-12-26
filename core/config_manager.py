@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
 import hashlib
+from base import call_in_thread
 from .secret_manager import SecretManager, SecretConfig, unresolved
 
 
@@ -214,6 +215,7 @@ class ConfigManager:
         # State
         self.reload_enabled = False
         self._lock = threading.Lock()
+        self._reload_lock = asyncio.Lock()  # one reload after the other
 
         # Setup signal handlers
         self._setup_signal_handlers()
@@ -227,14 +229,14 @@ class ConfigManager:
         if hasattr(signal, 'SIGHUP'):  # not on Windows; the file watcher still reloads there
             signal.signal(signal.SIGHUP, reload_handler)
 
-    def _initialize_secret_manager(self):
+    def _initialize_secret_manager(self, config: Dict[str, Any]):
         """Initialize secret manager with configuration"""
         secret_configs = []
 
         # Check if secret management is configured
-        if 'secrets' in self.current_config:
+        if 'secrets' in config:
             # Their own keys and tokens may come from environment variables
-            secrets_config = SecretManager().resolve_config_secrets(self.current_config['secrets'])
+            secrets_config = SecretManager().resolve_config_secrets(config['secrets'])
 
             # Parse secret backend configurations
             for backend_name, backend_config in secrets_config.items():
@@ -257,7 +259,7 @@ class ConfigManager:
                 self.current_config = toml.loads(config_content)
 
                 # Initialize secret manager
-                self._initialize_secret_manager()
+                self._initialize_secret_manager(self.current_config)
 
                 # Resolve secrets in configuration
                 self.current_config = self.secret_manager.resolve_config_secrets(self.current_config)
@@ -362,38 +364,38 @@ class ConfigManager:
 
         await self.reload_config()
 
-    async def reload_config(self) -> bool:
-        """Reload configuration from file"""
+    def _read_config(self) -> tuple[str, Optional[Dict[str, Any]]]:
+        """(hash, configuration with its secrets), without the latter if the file has not changed"""
+        content = self.config_path.read_text(encoding='utf-8')
+        new_hash = self._calculate_config_hash(content)
+        if new_hash == self.config_hash:
+            return new_hash, None
+        config = toml.loads(content)
+        if config.get('secrets', {}) != self.current_config.get('secrets', {}):
+            self._initialize_secret_manager(config)
+        return new_hash, self.secret_manager.resolve_config_secrets(config)
+
+    def reject(self, change_event: ConfigChangeEvent):
+        """The agent keeps the previous configuration. Saving the same file again gives it
+        another try: a server with secrets may have been down."""
         with self._lock:
-            try:
-                # Read new configuration
-                with open(self.config_path, 'r', encoding='utf-8') as f:
-                    new_content = f.read()
-                    new_config = toml.loads(new_content)
+            self.current_config = change_event.old_config
+            self.config_hash = ""
 
-                # Update secret manager if secrets configuration changed
-                if 'secrets' in new_config or 'secrets' in self.current_config:
-                    old_secrets = self.current_config.get('secrets', {})
-                    new_secrets = new_config.get('secrets', {})
-                    if old_secrets != new_secrets:
-                        # Reinitialize secret manager with new config
-                        temp_config = self.current_config
-                        self.current_config = new_config
-                        self._initialize_secret_manager()
-                        self.current_config = temp_config
+    async def reload_config(self) -> bool:
+        """Reload configuration from file. False if it was not accepted"""
+        async with self._reload_lock:
+            return await self._reload()
 
-                # Resolve secrets in new configuration
-                if self.secret_manager:
-                    new_config = self.secret_manager.resolve_config_secrets(new_config)
+    async def _reload(self) -> bool:
+        try:
+            # In a thread: a server with secrets may not answer
+            new_hash, new_config = await asyncio.wrap_future(call_in_thread(self._read_config))
+            if new_config is None:
+                logging.debug("Configuration file changed but content is identical")
+                return True
 
-                # Calculate new hash
-                new_hash = self._calculate_config_hash(new_content)
-
-                # Check if configuration actually changed
-                if new_hash == self.config_hash:
-                    logging.debug("Configuration file changed but content is identical")
-                    return True
-
+            with self._lock:
                 # Validate new configuration
                 is_valid, errors = self.validator.validate(new_config)
                 if not is_valid:
@@ -418,15 +420,15 @@ class ConfigManager:
                 self.current_config = new_config
                 self.config_hash = new_hash
 
-            except Exception as e:
-                logging.error(f"Failed to reload configuration: {e}")
-                return False
+        except Exception as e:
+            logging.error(f"Failed to reload configuration: {e}")
+            return False
 
         # Outside the lock: handlers may take seconds, and anything on the event loop
         # that called get_config() meanwhile would freeze the agent.
         logging.info(f"Configuration file reloaded. Changed sections: {changed_sections}")
         await self._notify_change_handlers(change_event)
-        return True
+        return self.config_hash == new_hash  # see reject()
 
     async def _notify_change_handlers(self, change_event: ConfigChangeEvent):
         """Notify all registered change handlers"""

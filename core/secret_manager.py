@@ -9,12 +9,19 @@ import json
 import base64
 import hashlib
 import re
+import threading
 import time
+from concurrent.futures import Future, wait
 from typing import Dict, Any, Optional, Union, List
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
+from base import call_in_thread
+
+
+# Seconds for all secrets of a configuration together, before going on without the missing ones
+SECRET_LIMIT = 5.0
 
 REFERENCE = re.compile(r"\$\{secret:([^:}]+):([^}]+)\}")
 
@@ -213,9 +220,11 @@ class AWSSecretsManagerBackend(SecretBackend):
         """Get secret from AWS Secrets Manager"""
         try:
             import boto3
+            from botocore.config import Config
 
             session = boto3.Session(profile_name=self.profile) if self.profile else boto3.Session()
-            client = session.client('secretsmanager', region_name=self.region)
+            client = session.client('secretsmanager', region_name=self.region, config=Config(
+                connect_timeout=10, read_timeout=10, retries={'total_max_attempts': 2}))
 
             # Parse secret reference (e.g., "db-credentials:password")
             if ':' in secret_ref:
@@ -274,6 +283,9 @@ class SecretManager:
         self.backends: Dict[str, SecretBackend] = {}
         self.secret_cache: Dict[str, str] = {}
         self.cache_timestamps: Dict[str, float] = {}
+        self._running: Dict[tuple, Future] = {}  # a request that takes long is not sent again
+        self._missing: set = set()  # reported once
+        self._lock = threading.Lock()
 
         # Initialize default backends
         self._initialize_backends(config or [])
@@ -316,7 +328,21 @@ class SecretManager:
         Returns:
             The text with the secrets; a reference that was not found stays in it
         """
-        return REFERENCE.sub(lambda m: self._find(m[1], m[2]) or m[0], secret_ref)
+        return self.resolve_config_secrets(secret_ref)
+
+    def _find_all(self, references: set) -> Dict[tuple, Optional[str]]:
+        """All secrets at the same time, those that arrive within SECRET_LIMIT. A later one
+        goes into the cache, for the next time somebody asks."""
+        with self._lock:
+            for ref in references:
+                if ref not in self._running or self._running[ref].done():
+                    self._running[ref] = call_in_thread(self._find, *ref)
+            running = {ref: self._running[ref] for ref in references}
+        wait(running.values(), timeout=SECRET_LIMIT)
+        found = {ref: future.result() for ref, future in running.items() if future.done()}
+        for backend, name in sorted(references - set(found)):
+            logging.error(f"No answer within {SECRET_LIMIT:g}s, going on without the secret: {backend}:{name}")
+        return found
 
     def _find(self, backend_name: str, reference: str) -> Optional[str]:
         """One secret, from the cache or its backend; None if there is no such secret"""
@@ -347,10 +373,13 @@ class SecretManager:
                 self.secret_cache[cache_key] = secret_value
                 self.cache_timestamps[cache_key] = time.time()
 
+                self._missing.discard(cache_key)
                 logging.debug(f"Resolved secret: {backend_name}:{reference}")
                 return secret_value
             else:
-                logging.warning(f"Secret not found: {secret_ref}")
+                if cache_key not in self._missing:
+                    self._missing.add(cache_key)
+                    logging.warning(f"Secret not found: {secret_ref}")
                 return None
 
         except Exception as e:
@@ -359,19 +388,19 @@ class SecretManager:
 
     def resolve_config_secrets(self, config: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Recursively resolve secrets in configuration dictionary
+        Resolve the secrets in a configuration dictionary, with everything inside it
         """
-        if isinstance(config, dict):
-            resolved_config = {}
-            for key, value in config.items():
-                resolved_config[key] = self.resolve_config_secrets(value)
-            return resolved_config
-        elif isinstance(config, list):
-            return [self.resolve_config_secrets(item) for item in config]
-        elif isinstance(config, str):
-            return self.resolve_secret(config)
-        else:
-            return config
+        def walk(value, change):
+            if isinstance(value, dict):
+                return {key: walk(item, change) for key, item in value.items()}
+            if isinstance(value, list):
+                return [walk(item, change) for item in value]
+            return REFERENCE.sub(change, value) if isinstance(value, str) else value
+
+        references = set()
+        walk(config, lambda m: references.add((m[1], m[2])) or m[0])
+        found = self._find_all(references) if references else {}
+        return walk(config, lambda m: found.get((m[1], m[2])) or m[0])
 
     def clear_cache(self):
         """Clear the secret cache"""
