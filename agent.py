@@ -79,6 +79,10 @@ class LoadedPlugin:
                 == (other.section, other.plugin_type, other.config, other.default_interval))
 
 
+# Seconds to wait for an input or output to be created before going on without it
+START_LIMIT = 5.0
+
+
 def call_in_thread(func, *args) -> Future:
     """Run func in a daemon thread, which unlike a pool thread cannot block exit"""
     future = Future()
@@ -143,6 +147,10 @@ class TelegrafPyV2:
         self.processor_plugins = []
         self.aggregator_plugins = []
         self.output_plugins = []
+        # Inputs and outputs still being created: name -> (future, spec, settings to go back to)
+        self._late: Dict[str, tuple] = {}
+        self._join_tasks = set()
+        self._stop_by: Optional[float] = None  # see _stop_time_left()
         self._loaded: Dict[str, LoadedPlugin] = {}  # by plugin name, in config order
 
         # Changing plugins at runtime (config reload, restart)
@@ -378,10 +386,9 @@ class TelegrafPyV2:
             self._initialize_extensions()
 
             # Initialize plugins
-            self._initialize_input_plugins()
-            self._initialize_processor_plugins()
-            self._initialize_aggregator_plugins()
-            self._initialize_output_plugins()
+            self._initialize_section("processors")
+            self._initialize_section("aggregators")
+            self._initialize_connections("inputs", "outputs")
 
             # Initialize output manager
             output_config = self.config.get('output_manager', {})
@@ -395,6 +402,10 @@ class TelegrafPyV2:
                 undelivered_path=output_config.get('undelivered_path'),
                 crash_safe=output_config.get('crash_safe', False)
             )
+
+            for name, (_, spec, _) in self._late.items():
+                if spec.section == "outputs":
+                    self.output_manager.add_output(None, name)  # keeps the metrics until it is ready
 
             self.journal = (PipelineJournal(self.output_manager.undelivered_path / "pipeline")
                             if self.output_manager.crash_safe else None)
@@ -586,24 +597,95 @@ class TelegrafPyV2:
                 for _, name, plugin_type, config in self._plugin_specs(section)}
 
     def _initialize_section(self, section: str):
-        """Create a section's plugins (core and extensions) from the configuration"""
+        """Create the processors or aggregators (core and extensions) from the configuration.
+        They are waited for: without one of them, wrong data would be sent."""
         for name, spec in self._configured(section).items():
             spec.plugin = self._build_plugin(name, spec)
             self._loaded[name] = spec
             if spec.plugin:
                 getattr(self, f"{SECTIONS[section][0]}_plugins").append(spec.plugin)
 
-    def _initialize_input_plugins(self):
-        self._initialize_section("inputs")
+    def _initialize_connections(self, *sections: str):
+        """Create inputs and outputs all at the same time: many connect to a server at once,
+        and one that does not answer must not hold up the others"""
+        for section in sections:
+            for name, spec in self._configured(section).items():
+                self._loaded[name] = spec
+                self._late[name] = (call_in_thread(self._build_plugin, name, spec), spec, None)
+        wait([future for future, _, _ in self._late.values()], timeout=START_LIMIT)
+        for name, (future, spec, _) in list(self._late.items()):
+            if not future.done():
+                self._log_late(name)
+                continue
+            del self._late[name]
+            spec.plugin = future.result()
+            if spec.plugin:
+                getattr(self, f"{SECTIONS[spec.section][0]}_plugins").append(spec.plugin)
 
-    def _initialize_processor_plugins(self):
-        self._initialize_section("processors")
+    @staticmethod
+    def _log_late(name: str):
+        logging.warning(f"Plugin {name} is still starting after {START_LIMIT:g}s, "
+                        "the others run without it until it is ready")
 
-    def _initialize_aggregator_plugins(self):
-        self._initialize_section("aggregators")
+    async def _build_limited(self, name: str, spec: LoadedPlugin, fallback: Optional[LoadedPlugin] = None):
+        """Create a plugin while the agent runs. If an input or output takes too long, return
+        None; _join_late() adds it later, or `fallback` if it fails. Needs _reload_lock."""
+        future = call_in_thread(self._build_plugin, name, spec)
+        waiting = asyncio.wrap_future(future)
+        if spec.section in ("inputs", "outputs"):
+            await asyncio.wait([waiting], timeout=START_LIMIT)
+            if not waiting.done():
+                self._log_late(name)
+                self._late[name] = (future, spec, fallback)
+                self._watch_late(name)
+                return None
+        return await waiting
 
-    def _initialize_output_plugins(self):
-        self._initialize_section("outputs")
+    def _watch_late(self, name: str):
+        def done(task):
+            self._join_tasks.discard(task)
+            if not task.cancelled() and task.exception():
+                logging.error(f"Could not add plugin {name}: {task.exception()!r}")
+        task = asyncio.get_running_loop().create_task(self._join_late(name))
+        self._join_tasks.add(task)
+        task.add_done_callback(done)
+
+    async def _join_late(self, name: str):
+        """Add a plugin that took long to start. Until then its name stays in _late and nobody
+        creates it again, so there are never two attempts at once."""
+        future, spec, fallback = self._late[name]
+        plugin = await asyncio.wrap_future(future)
+        async with self._reload_lock:
+            del self._late[name]
+            if self._stopped:
+                return
+            current = self._loaded.get(name)
+            unchanged = current is not None and current.same_config(spec)
+            if plugin and unchanged:
+                current.plugin = plugin
+                if spec.section == "inputs":
+                    self.input_plugins.append(plugin)
+                    self._start_input(name, plugin)
+                else:
+                    async def swap():
+                        return plugin
+                    self.output_plugins.append(plugin)
+                    await self.output_manager.replace_output(name, swap)
+                logging.info(f"Plugin {name} is ready now")
+                return
+            if plugin:
+                await self._close_plugin(name)
+            if current is None:  # removed from the configuration meanwhile
+                return
+            if unchanged:
+                if not fallback:
+                    if spec.section == "outputs":
+                        await self.output_manager.remove_output(name)
+                    return
+                logging.error(f"Plugin {name} does not start with its new settings, going back to the old ones")
+                current = fallback
+            wanted = LoadedPlugin(current.section, current.plugin_type, current.config, current.default_interval)
+            await self._replace_plugins({**self._loaded, name: wanted}, {name})
 
     # ── Changing plugins while running ───────────────────────────────────────
 
@@ -655,25 +737,29 @@ class TelegrafPyV2:
                 await self._close_plugin(name)
             if name in gone:
                 return None
+            if name in self._late:  # _join_late() will see the new settings
+                return None
             spec = result[name]
-            spec.plugin = await asyncio.wrap_future(call_in_thread(self._build_plugin, name, spec))
-            if not spec.plugin and previous and previous.plugin and not spec.same_config(previous):
+            fallback = previous if previous and previous.plugin and not spec.same_config(previous) else None
+            spec.plugin = await self._build_limited(name, spec, fallback)
+            if not spec.plugin and fallback and name not in self._late:
                 logging.error(f"Plugin {name} does not start with its new settings, going back to the old ones")
-                previous.plugin = await asyncio.wrap_future(call_in_thread(self._build_plugin, name, previous))
+                previous.plugin = await self._build_limited(name, previous)
                 result[name] = previous
             self._failures.pop(name, None)
             return result[name].plugin
 
         for name in touched("outputs"):
-            running = name in old and old[name].plugin
-            if running and name not in gone:
-                await self.output_manager.replace_output(name, functools.partial(rebuild, name))
+            known = self.output_manager.has_output(name)
+            if known and name not in gone:
+                await self.output_manager.replace_output(name, functools.partial(rebuild, name),
+                                                         still_starting=lambda: name in self._late)
                 continue
-            if running:
+            if known:
                 await self.output_manager.remove_output(name)
             plugin = await rebuild(name)
-            if plugin:
-                self.output_manager.add_output(plugin)
+            if plugin or (name in self._late and name not in gone):
+                self.output_manager.add_output(plugin, name)
 
         def running_plugins(section):
             return [s.plugin for s in result.values() if s.section == section and s.plugin]
@@ -717,8 +803,9 @@ class TelegrafPyV2:
         if leftovers:
             await self._send_metrics_to_outputs(leftovers)
         # Not created, or running again with its old settings
-        failed = {n for n in changed if result[n] is not wanted[n] or not result[n].plugin}
-        logging.info(f"Plugins (re)started: {sorted(changed - failed) or 'none'}, removed: {sorted(gone) or 'none'}")
+        late = changed & set(self._late)
+        failed = {n for n in changed - late if result[n] is not wanted[n] or not result[n].plugin}
+        logging.info(f"Plugins (re)started: {sorted(changed - failed - late) or 'none'}, removed: {sorted(gone) or 'none'}")
         if failed:
             logging.error(f"Plugins that did not start with their new settings: {sorted(failed)}, see the errors above")
 
@@ -748,9 +835,10 @@ class TelegrafPyV2:
         if not task:
             return
         self._input_stop(plugin).set()
-        _, pending = await asyncio.wait([task], timeout=5.0)
+        limit = min(5.0, self._stop_time_left()) if self._stopped or self.shutdown_event.is_set() else 5.0
+        _, pending = await asyncio.wait([task], timeout=limit)
         for t in pending:
-            logging.warning(f"Input {name} did not finish within 5s, what it still held is lost")
+            logging.warning(f"Input {name} did not finish within {limit:.0f}s, what it still held is lost")
             t.cancel()
         self._input_stops.pop(id(plugin), None)
 
@@ -765,7 +853,7 @@ class TelegrafPyV2:
 
     async def _restart_plugin(self, name: str) -> bool:
         async with self._reload_lock:
-            if self._stopped or name not in self._loaded:
+            if self._stopped or name not in self._loaded or name in self._late:
                 return False
             current = self._loaded[name]
             info = self.plugin_manager.get_plugin_info(name)
@@ -826,6 +914,8 @@ class TelegrafPyV2:
                 continue
             limit = settings.get("max_restart_attempts", 3)
             for name in self.failing_plugins():
+                if name in self._late:  # still being created
+                    continue
                 attempt = self._restarts.get(name, 0) + 1
                 if attempt > limit:
                     continue
@@ -873,6 +963,9 @@ class TelegrafPyV2:
         names = {id(spec.plugin): name for name, spec in self._loaded.items()}
         for i, plugin in enumerate(self.input_plugins):
             self._start_input(names.get(id(plugin), f"input_{i}"), plugin)
+
+        for name in list(self._late):
+            self._watch_late(name)
 
         # Start monitoring tasks
         monitor_tasks = [asyncio.create_task(self._monitoring_worker()),
@@ -1288,6 +1381,13 @@ class TelegrafPyV2:
             logging.getLogger().setLevel(new_level)
             logging.info(f"Log level updated to {logging.getLevelName(new_level)}")
 
+    def _stop_time_left(self) -> float:
+        """Seconds left of [global] shutdown_timeout; the first call starts the clock.
+        The default fits into the 10 seconds after which Docker kills a container."""
+        if self._stop_by is None:
+            self._stop_by = time.monotonic() + self.config.get("global", {}).get("shutdown_timeout", 8.0)
+        return max(0.5, self._stop_by - time.monotonic())
+
     async def stop(self):
         """Stop the TelegrafPy agent gracefully"""
         if self._stopped:
@@ -1300,17 +1400,28 @@ class TelegrafPyV2:
         self.shutdown_event.set()
 
         # Let a plugin change that is under way finish; later ones see _stopped
-        async with self._reload_lock:
-            pass
+        try:
+            await asyncio.wait_for(self._reload_lock.acquire(), self._stop_time_left())
+            self._reload_lock.release()
+        except asyncio.TimeoutError:
+            logging.error("A plugin change did not finish in time, stopping anyway")
 
         if self.output_manager:
             self.output_manager.save_undelivered()
 
         # Stop components in reverse order
+        stuck = False
         if self.metric_buffer:
             # Off the event loop: stop() joins the flush thread, and the loop has to
             # stay free to run the output writes that the final flush schedules.
-            await asyncio.to_thread(self.metric_buffer.stop, 30.0)
+            left = self._stop_time_left()
+            try:
+                await self._call_limited(left, self.metric_buffer.stop, left)
+            except asyncio.TimeoutError:
+                stuck = True
+                logging.error("A processor or aggregator is stuck, "
+                              + ("the metrics waiting for it are kept for the next start"
+                                 if getattr(self, "journal", None) else "the metrics waiting for it are lost"))
 
         if getattr(self, "_input_executor", None):
             self._input_executor.shutdown(wait=False, cancel_futures=True)
@@ -1323,23 +1434,27 @@ class TelegrafPyV2:
             final = []
             for plugin in self.processor_plugins + self.aggregator_plugins:
                 flush = getattr(plugin, "flush", None)
-                if not flush:
+                if not flush or stuck:
                     continue
                 try:
-                    final.extend(flush() or [])
+                    final.extend(await self._call_limited(self._stop_time_left(), flush) or [])
                 except Exception as e:
-                    logging.error(f"Error flushing {plugin.__class__.__name__}: {e}")
+                    logging.error(f"Error flushing {plugin.__class__.__name__}: {e!r}")
+            sends = [asyncio.wrap_future(f) for f in list(self._pending_sends)]
             if final:
-                await self._send_metrics_to_outputs(final)
-            if self._pending_sends:
-                await asyncio.gather(*(asyncio.wrap_future(f) for f in list(self._pending_sends)),
-                                     return_exceptions=True)
-            await self.output_manager.close()
-            if getattr(self, "journal", None):
+                sends.append(asyncio.ensure_future(self._send_metrics_to_outputs(final)))
+            # The event loop starts tasks in order: after this one, all of the above have
+            # reached their outputs, and close() waits for each output on its own
+            await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(
+                asyncio.sleep(0), asyncio.get_running_loop()))
+            await self.output_manager.close(self._stop_time_left())
+            if sends:
+                await asyncio.wait(sends, timeout=1.0)
+            if getattr(self, "journal", None) and not stuck:
                 self.journal.clear()
 
         if self.plugin_manager:
-            self.plugin_manager.stop()
+            await asyncio.wrap_future(call_in_thread(self.plugin_manager.stop, self._stop_time_left()))
 
         if self.config_manager:
             self.config_manager.shutdown()
@@ -1465,11 +1580,24 @@ def cli():
     """Sync entry point (console script: telegrafpy)"""
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")  # Windows code pages cannot print every symbol
+    code = 0
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
         logging.info("Shutdown complete")
-        sys.exit(0)
+    except SystemExit as e:
+        code = e.code
+    # Python would wait for ever for a thread that hangs in a plugin
+    deadline = time.monotonic() + 0.5
+    threads = [t for t in threading.enumerate() if not t.daemon and t is not threading.current_thread()]
+    for thread in threads:
+        thread.join(max(0, deadline - time.monotonic()))
+    if any(t.is_alive() for t in threads) and isinstance(code, (int, type(None))):
+        logging.info("Not waiting for plugin calls that are still running")
+        logging.shutdown()
+        sys.stdout.flush()
+        os._exit(code or 0)
+    sys.exit(code)
 
 
 if __name__ == "__main__":

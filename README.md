@@ -316,6 +316,18 @@ max_restart_attempts = 3       # until the plugin works again
 
 A plugin counts as failing after three errors in a row, or after three failed health checks if it has its own (`is_healthy()`). Outputs report failed deliveries and inputs report failed reads. If only a part of a read fails, such as one of several database queries, the rest is still delivered; this counts as an error, but does not cause a restart.
 
+### Servers that do not answer
+
+One unavailable server does not hold up the other plugins:
+
+- **Start:** the agent waits 5 seconds for its inputs and outputs, then starts without those that are not ready. They join as soon as they are. Until then, metrics for such an output wait in memory, like those of an output that is down. `/health` reports `degraded` meanwhile. Processors and aggregators are always waited for, because without them wrong data would be sent.
+- **Stop:** outputs have 8 seconds in total to send the last metrics, which fits into the 10 seconds that Docker allows. What remains is lost unless `undelivered_path` is set. If your outputs are slow and your system waits longer (systemd and Kubernetes do with the files in this repository), allow more:
+
+```toml
+[global]
+shutdown_timeout = 25          # seconds, default: 8
+```
+
 ### Docker Deployment
 
 1. **Basic Setup**

@@ -192,9 +192,13 @@ class AsyncOutputManager:
     def _new_executor(name: str) -> ThreadPoolExecutor:
         return ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"output-{name}")
 
-    def add_output(self, output: OutputPlugin):
-        """Start sending to an output"""
-        name = getattr(output, 'name', f"{output.__class__.__name__}_{len(self._slots)}")
+    def has_output(self, name: str) -> bool:
+        return any(slot.name == name for slot in self._slots)
+
+    def add_output(self, output: Optional[OutputPlugin], name: str = None):
+        """Start sending to an output. None: it is still starting; metrics wait for it
+        until replace_output() brings it."""
+        name = name or getattr(output, 'name', f"{output.__class__.__name__}_{len(self._slots)}")
         self.output_stats[name] = OutputStats(name=name, state=OutputState.HEALTHY)
         self.circuit_breakers[name] = CircuitBreaker()
         slot = OutputSlot(name, output, self._new_executor(name))
@@ -214,10 +218,10 @@ class AsyncOutputManager:
         self.output_stats.pop(name, None)
         self.circuit_breakers.pop(name, None)
 
-    async def replace_output(self, name: str, swap: Callable):
+    async def replace_output(self, name: str, swap: Callable, still_starting: Callable = lambda: False):
         """Exchange an output without losing data: batches that arrive while
         `await swap()` closes the old one and returns the new one wait for the new one.
-        If swap() returns None the output is dropped."""
+        If swap() returns None the output is dropped, unless it is still starting."""
         slot = next(s for s in self._slots if s.name == name)
         async with slot.lock:  # held by a running write until it ends or times out
             await self._flush_output(slot)
@@ -225,8 +229,9 @@ class AsyncOutputManager:
             slot.executor.shutdown(wait=False, cancel_futures=True)
             slot.executor = self._new_executor(name)  # a hung write may own the old thread
             if slot.output is None:
-                self._slots.remove(slot)
-                self._save(slot)
+                if not still_starting():
+                    self._slots.remove(slot)
+                    self._save(slot)
                 return
         self.enable_output(name)
 
@@ -243,6 +248,11 @@ class AsyncOutputManager:
             name = slot.name
 
             if self.output_stats[name].state is OutputState.DISABLED:
+                continue
+
+            if slot.output is None:  # still starting
+                self._journal(slot, metrics)
+                self._keep(slot, metrics)
                 continue
 
             # Check circuit breaker
@@ -276,7 +286,9 @@ class AsyncOutputManager:
         # Process results
         output_results = {}
         for name, result in zip(output_names, results):
-            if isinstance(result, Exception):
+            if isinstance(result, asyncio.CancelledError):  # by close(), which logs it
+                output_results[name] = False
+            elif isinstance(result, Exception):
                 logging.error(f"Output {name} failed: {result}")
                 output_results[name] = False
                 self._record_output_failure(name, str(result))
@@ -350,6 +362,12 @@ class AsyncOutputManager:
                 error = "timed out"
             except Exception as e:
                 error = str(e) or repr(e)
+        self._take_collected(slot, error)
+
+    def _take_collected(self, slot: OutputSlot, error: str):
+        """Take over what an output has collected for a larger upload but cannot send"""
+        if not getattr(slot.output, "metric_buffer", None) or not hasattr(slot.output, "flush"):
+            return
         collected, slot.output.metric_buffer = slot.output.metric_buffer, []
         logging.error(f"Output {slot.name} could not send {len(collected)} collected metrics: {error}")
         slot.backlog[:0] = collected  # they are older than what waits
@@ -615,26 +633,40 @@ class AsyncOutputManager:
             } for name, stats in self.output_stats.items()}
         }
 
-    async def close(self):
-        """Close the output manager and cleanup resources"""
+    async def close(self, timeout: float = 30.0):
+        """Deliver what is on its way or waiting, for `timeout` seconds at most, and save the
+        rest. Each output has the whole time: one that hangs takes none from the others."""
         logging.info("Closing AsyncOutputManager...")
 
-        async def last_try(slot):
+        async def finish(slot):
+            if slot.tasks:
+                await asyncio.wait(slot.tasks)
             try:
                 await asyncio.wait_for(self._send_backlog(slot, attempts=1), min(self.output_timeout, 10.0))
             except asyncio.TimeoutError:
                 pass
             await self._flush_output(slot)
+
+        async def last_try(slot):
+            try:
+                await asyncio.wait_for(finish(slot), timeout)
+            except asyncio.TimeoutError:
+                logging.warning(f"Output {slot.name} did not finish within {timeout:.0f}s")
+                running = list(slot.tasks)
+                for task in running:
+                    task.cancel()  # puts its metrics back into the backlog
+                await asyncio.gather(*running, return_exceptions=True)
+                slot.backlog.extend(m for batch, _ in slot.pending for m in batch)
+                slot.pending = []
+                self._take_collected(slot, "timed out")
             if not self._save(slot):
                 logging.error(f"Output {slot.name}: {len(slot.backlog)} metrics lost, not delivered before shutdown")
             elif slot.backlog:
                 logging.warning(f"Output {slot.name}: {len(slot.backlog)} undelivered metrics saved for the next start")
 
-        await asyncio.gather(*(last_try(s) for s in self._slots if s.output is not None))
+        await asyncio.gather(*(last_try(s) for s in self._slots))
 
-        # Callers await in-flight writes first; whatever is left is a hung write.
-        # ponytail: a write that never returns still delays interpreter exit (pool
-        # threads are joined at exit); outputs need their own socket timeouts.
+        # Whatever still runs is a hung write; see agent.cli() for how the program ends then
         for slot in self._slots:
             slot.executor.shutdown(wait=False, cancel_futures=True)
 

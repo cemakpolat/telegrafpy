@@ -307,23 +307,30 @@ class PluginManager:
 
         logging.info("PluginManager started")
 
-    def stop(self):
-        """Stop the plugin manager and all plugins"""
+    def stop(self, timeout: float = 10.0):
+        """Stop the plugin manager and all plugins, all at once: one that hangs while it
+        closes does not keep the others from closing"""
         logging.info("Stopping PluginManager...")
 
         self._shutdown_event.set()
 
-        # Stop all plugins
-        with self._lock:
-            for plugin_name, plugin_info in self.plugins.items():
-                try:
-                    self._stop_plugin(plugin_info)
-                except Exception as e:
-                    logging.error(f"Error stopping plugin {plugin_name}: {e}")
+        def stop_plugin(name, info):
+            try:
+                self._stop_plugin(info)
+            except Exception as e:
+                logging.error(f"Error stopping plugin {name}: {e}")
 
-        # Stop health checker
+        threads = {name: threading.Thread(target=stop_plugin, args=(name, info), daemon=True)
+                   for name, info in self.get_all_plugins().items()}
         if self.health_checker:
-            self.health_checker.stop()
+            threads["health checker"] = threading.Thread(target=self.health_checker.stop, daemon=True)
+        for thread in threads.values():
+            thread.start()
+        deadline = time.monotonic() + timeout
+        for name, thread in threads.items():
+            thread.join(max(0, deadline - time.monotonic()))
+            if thread.is_alive():
+                logging.error(f"Closing {name} takes too long, leaving it behind")
 
         logging.info("PluginManager stopped")
 

@@ -2,6 +2,18 @@
 
 `python agent.py --version` shows the version that is running.
 
+## Unreleased
+
+### Fixed
+- An input or output whose server does not answer no longer holds up the start of the agent. Inputs and
+  outputs are created at the same time, and after 5 seconds the agent starts without those that are not
+  ready. They join as soon as they are; until then, metrics for such an output wait for it.
+- The same applies when the configuration changes while the agent runs, and to restarts of single plugins.
+- The agent stops within some 9 seconds, even if a plugin hangs. Before, an output that did not answer
+  could delay this for minutes, longer than Docker waits. If you want outputs to have more time for the
+  last metrics, set `shutdown_timeout` in `[global]`.
+- An agent with a processor that hangs can be stopped.
+
 ## 1.3.2 (2026-12-26)
 
 ### Fixed

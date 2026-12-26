@@ -21,7 +21,7 @@ from .secret_manager import SecretManager, SecretConfig, unresolved
 
 # Sections with fixed settings, and what kind of value each takes
 KNOWN_SETTINGS = {
-    "global": {"interval": "number", "log_level": "level", "debug": "bool"},
+    "global": {"interval": "number", "log_level": "level", "debug": "bool", "shutdown_timeout": "number"},
     "logging": {"log_file": "text", "max_bytes": "number", "backup_count": "number", "level": "level"},
     "buffer": {"max_size": "number", "batch_size": "number", "flush_interval": "number",
                "num_partitions": "number", "backpressure_policy": "text"},

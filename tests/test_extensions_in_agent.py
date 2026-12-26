@@ -42,8 +42,8 @@ def make_agent(config):
     agent.config = config
     agent.plugin_manager = PluginManager(enable_health_checks=False)
     agent._initialize_extensions()
-    agent._initialize_input_plugins()
-    agent._initialize_processor_plugins()
+    agent._initialize_connections("inputs")
+    agent._initialize_section("processors")
     return agent
 
 

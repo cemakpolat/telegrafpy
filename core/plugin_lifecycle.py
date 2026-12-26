@@ -45,11 +45,17 @@ class PluginLifecycle:
         Returns:
             True if initialization succeeded, False otherwise
         """
+        error = None
+        if hasattr(plugin, 'initialize'):
+            try:
+                plugin.initialize(config or {})  # outside the lock: it may block
+            except Exception as e:
+                error = e
+
         with self._lock:
             try:
-                # Call plugin's initialize method if it exists
-                if hasattr(plugin, 'initialize'):
-                    plugin.initialize(config or {})
+                if error:
+                    raise error
 
                 self._states[name] = PluginState.INITIALIZED
                 self._start_times[name] = time.time()
