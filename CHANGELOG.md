@@ -2,7 +2,7 @@
 
 `python agent.py --version` shows the version that is running.
 
-## Unreleased
+## 1.3.2 (2026-12-26)
 
 ### Fixed
 - A plugin whose health check hangs no longer stops the checks of the other plugins. A check that takes
