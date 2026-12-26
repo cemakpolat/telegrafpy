@@ -2,7 +2,7 @@
 
 `python agent.py --version` shows the version that is running.
 
-## Unreleased
+## 1.4.0 (2026-12-26)
 
 ### Fixed
 - An input or output whose server does not answer no longer holds up the start of the agent. Inputs and
